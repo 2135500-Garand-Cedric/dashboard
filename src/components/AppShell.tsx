@@ -14,10 +14,12 @@ export default function AppShell({
   children,
   timeZone,
   permissions,
+  assistantVisible,
 }: {
   children: React.ReactNode;
   timeZone: string;
   permissions?: readonly string[];
+  assistantVisible: boolean;
 }) {
   return (
     <>
@@ -33,7 +35,10 @@ export default function AppShell({
                 <div
                   className={`app-shell flex ${process.env.NODE_ENV === "development" ? "development-shell" : ""}`}
                 >
-                        <SideMenu memberPermissions={permissions} />
+                        <SideMenu
+                          memberPermissions={permissions}
+                          assistantVisible={assistantVisible}
+                        />
                         <main className="min-w-0 flex-1 px-4 pb-4 pt-20 md:p-6">
                           {children}
                         </main>

@@ -33,9 +33,11 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       NODE_ENV: test
+      NEXT_TELEMETRY_DISABLED: "1"
       DATABASE_URL: postgresql://work_test:work_test_local_only@work-db:5432/work_test
       WORK_MANAGEMENT_DISPOSABLE: "1"
       RUN_ROLES_DB_TEST: "1"
+      RUN_ASSISTANT_DB_TEST: "1"
       RUN_NOTEPAD_DB_TEST: "1"
       RUN_MULTI_USER_DB_TEST: "1"
       RUN_NOTIFICATION_DB_TEST: "1"
@@ -56,11 +58,12 @@ jobs:
           npx prisma migrate deploy
           node tests/helpers/access-test-baseline.mjs
       - name: Verify unit regressions
-        run: node --test tests/*.test.mjs
+        run: node --import ./tests/helpers/offline-network.mjs --test tests/*.test.mjs
       - name: Verify role policies and database authorization
-        run: node --test --test-concurrency=1 tests/roles.test.mjs tests/roles.integration.mjs tests/module-authority.integration.mjs tests/notepad.test.mjs tests/notepad.integration.mjs tests/auth-security.test.mjs tests/audit-log.test.mjs tests/multi-user.integration.mjs tests/notifications.integration.mjs tests/notification-inbox.integration.mjs tests/email.integration.mjs tests/email-settings.integration.mjs tests/email-server.integration.mjs tests/statement-allocations.integration.mjs
+        run: node --import ./tests/helpers/offline-network.mjs --test --test-concurrency=1 tests/roles.test.mjs tests/roles.integration.mjs tests/module-authority.integration.mjs tests/notepad.test.mjs tests/notepad.integration.mjs tests/auth-security.test.mjs tests/audit-log.test.mjs tests/multi-user.integration.mjs tests/notifications.integration.mjs tests/notification-inbox.integration.mjs tests/email.integration.mjs tests/email-settings.integration.mjs tests/email-server.integration.mjs tests/statement-allocations.integration.mjs tests/assistant.integration.mjs
       - name: Verify live route authorization
         run: |
+          export NODE_OPTIONS="--import=$PWD/tests/helpers/offline-network.mjs ${NODE_OPTIONS:-}"
           npm run dev > /tmp/access-app.log 2>&1 &
           access_app_pid=$!
           trap 'kill "$access_app_pid" 2>/dev/null || true' EXIT
@@ -68,6 +71,7 @@ jobs:
           RUN_AUTH_HTTP_TEST=1 node --test tests/auth-security.integration.mjs
           node tests/helpers/module-access-fixture.mjs
           RUN_MODULE_ACCESS_HTTP_TEST=1 node --test tests/module-access.integration.mjs
+          RUN_ASSISTANT_HTTP_TEST=1 node --test tests/assistant.http.mjs
 
   publish:
     needs: verify-access

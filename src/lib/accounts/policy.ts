@@ -16,6 +16,15 @@ export class AccessError extends Error {
   }
 }
 
+export function accountAccessStamp(user: {
+  role: string;
+  accessVersion: number;
+  accessRoleId: number | null;
+  accessRole: { revision: number; active: boolean } | null;
+}) {
+  return `${user.role}:${user.accessVersion}:${user.accessRoleId ?? 0}:${user.accessRole?.revision ?? 0}:${user.accessRole?.active ?? false}`;
+}
+
 export async function assertWriteAccess(
   db: Prisma.TransactionClient,
   capability: Capability,
@@ -78,6 +87,7 @@ export async function assertWriteAccess(
     throw new AccessError(
       "Your access changed. Reload the page before continuing.",
     );
+  return accountAccessStamp(user);
 }
 
 export async function assertOwnerAdministration(

@@ -43,6 +43,48 @@
       "scope": "owner"
     }
   },
+  "/api/assistant/reconcile": {
+    "POST": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    }
+  },
+  "/api/assistant/requests/[key]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "assistant.use",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "assistant.use",
+      "scope": "own"
+    }
+  },
+  "/api/assistant/requests": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "assistant.use",
+      "scope": "own"
+    }
+  },
+  "/api/assistant/settings": {
+    "GET": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    },
+    "PUT": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    }
+  },
+  "/api/assistant/usage": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "assistant.usage.read",
+      "scope": "own"
+    }
+  },
   "/api/auth/[...nextauth]": {
     "GET": {
       "guard": "NextAuth",

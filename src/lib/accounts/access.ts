@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { sameOrigin } from "./security";
+import { accountAccessStamp } from "./policy";
 import type { Actor } from "./context.mjs";
 import type { Capability } from "./capabilities";
 import { CAPABILITIES, effectivePermissions } from "./capabilities";
@@ -36,7 +37,7 @@ export async function getActor(): Promise<Actor | null> {
         accessRoleId: row.user.accessRoleId,
         accessRoleName: row.user.accessRole?.name ?? null,
         accessVersion: row.user.accessVersion,
-        accessStamp: `${row.user.role}:${row.user.accessVersion}:${row.user.accessRoleId ?? 0}:${row.user.accessRole?.revision ?? 0}:${row.user.accessRole?.active ?? false}`,
+        accessStamp: accountAccessStamp(row.user),
         initialized: !!row.user.initialization,
       }
     : null;

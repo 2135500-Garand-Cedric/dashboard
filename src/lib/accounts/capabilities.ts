@@ -58,6 +58,10 @@ export const CAPABILITIES = [
   "search.read",
   "music.read",
   "logs.read",
+  "assistant.use",
+  "assistant.actions",
+  "assistant.transcribe",
+  "assistant.usage.read",
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number] | "knowledge.publish";
 
@@ -233,6 +237,16 @@ export const CAPABILITY_GROUPS = [
     scope: "Own records only",
     capabilities: [{ key: "logs.read", label: "Read own activity logs" }],
   },
+  {
+    name: "Assistant",
+    scope: "Own requests and usage",
+    capabilities: [
+      { key: "assistant.use", label: "Use the Assistant pilot" },
+      { key: "assistant.usage.read", label: "Read own Assistant usage" },
+      { key: "assistant.actions", label: "Approve Assistant actions (future phase)" },
+      { key: "assistant.transcribe", label: "Transcribe recordings (future phase)" },
+    ],
+  },
 ] as const;
 
 export const OWNER_ONLY_MODULES = ["User and role administration"] as const;
@@ -246,6 +260,9 @@ export const prerequisites: Partial<Record<Capability, readonly Capability[]>> =
     "notepad.delete": ["notepad.read"],
   };
 Object.assign(prerequisites, {
+  "assistant.actions": ["assistant.use"],
+  "assistant.transcribe": ["assistant.use"],
+  "assistant.usage.read": ["assistant.use"],
   "work.create": ["work.read", "people.read"],
   "work.update": ["work.read", "people.read"],
   "work.delete": ["work.read"],

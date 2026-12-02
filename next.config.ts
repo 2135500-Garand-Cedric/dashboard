@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
       ignore: [
         /^\/(?:api\/)?(?:finance|projects|my-work)(?:[/?]|$)/,
         /^\/(?:api\/)?todos(?:[/?]|$)/,
+        /^\/(?:api\/)?assistant(?:[/?]|$)/,
         /^\/(?:api\/)?notepad(?:[/?]|$)/,
         /^\/api\/work-(?:items|contacts|contexts)(?:[/?]|$)/,
       ],

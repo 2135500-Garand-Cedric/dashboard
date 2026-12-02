@@ -51,6 +51,7 @@ model User {
   knowledgeFolders KnowledgeFolder[]
   knowledgeArticles KnowledgeArticle[]
   notepadNotes NotepadNote[]
+  assistantRequests AssistantRequest[]
   activityTypes ActivityType[]
   knowledgeTags KnowledgeTag[]
   calendarHolidays CalendarHoliday[]
@@ -1725,4 +1726,66 @@ model KnowledgePublication {
   publishedAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   @@index([active, publishedAt])
+}
+
+model AssistantPolicy {
+  id                Int     @id @default(1)
+  pilotEnabled      Boolean @default(false)
+  paused            Boolean @default(false)
+  gateVersion       Int     @default(0)
+  monthlyGlobalUsd  Decimal @default(5) @db.Decimal(16, 8)
+  monthlyUserUsd    Decimal @default(1) @db.Decimal(16, 8)
+  maxRequestUsd     Decimal @default(0.10) @db.Decimal(16, 8)
+}
+
+model AssistantRequest {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        Int
+  user          User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  requestKey    String   @db.Uuid
+  inputHash     String   @db.Char(64)
+  feature       String   @db.VarChar(24)
+  promptVersion String   @db.VarChar(24)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  attempts      AssistantAttempt[]
+
+  @@unique([userId, requestKey])
+  @@unique([userId, id])
+}
+
+enum AssistantAttemptStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELED
+  DISCARDED
+  UNKNOWN
+  RECONCILED
+}
+
+model AssistantAttempt {
+  id             String                 @id @default(uuid()) @db.Uuid
+  userId         Int
+  requestId      String                 @db.Uuid
+  request        AssistantRequest       @relation(fields: [userId, requestId], references: [userId, id], onDelete: Cascade)
+  number         Int
+  period         DateTime               @db.Date
+  status         AssistantAttemptStatus @default(PENDING)
+  provider       String                 @db.VarChar(24)
+  requestedModel String                 @db.VarChar(32)
+  resolvedModel  String?                @db.VarChar(32)
+  rateVersion    String                 @db.VarChar(24)
+  reservedUsd    Decimal                @db.Decimal(16, 8)
+  costUsd        Decimal?               @db.Decimal(16, 8)
+  inputTokens    Int?
+  outputTokens   Int?
+  outcomeCode    String?                @db.VarChar(32)
+  startedAt      DateTime               @default(now()) @db.Timestamptz(3)
+  leaseUntil     DateTime               @db.Timestamptz(3)
+  cancelAt       DateTime?              @db.Timestamptz(3)
+  finishedAt     DateTime?              @db.Timestamptz(3)
+
+  @@unique([requestId, number])
+  @@index([period, userId])
+  @@index([status, leaseUntil])
 }

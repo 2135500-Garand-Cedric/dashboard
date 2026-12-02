@@ -10,8 +10,15 @@ import {
   ArrowRightIcon,
   EnvelopeIcon,
   UsersIcon,
+  ChatBubbleLeftRightIcon,
 } from "@heroicons/react/24/outline";
 const sections = [
+  {
+    href: "/settings/assistant",
+    title: "Assistant pilot",
+    icon: ChatBubbleLeftRightIcon,
+    tone: "text-cyan-400 bg-cyan-500/10",
+  },
   {
     href: "/settings/activity-types",
     title: "Activity types",
@@ -78,7 +85,8 @@ export default async function SettingsPage() {
           .filter(
             (section) =>
               section.href === "/settings/account" ||
-              (section.href === "/admin/users"
+              (section.href === "/admin/users" ||
+              section.href === "/settings/assistant"
                 ? actor.id === 1 && actor.role === "OWNER"
                 : hasPermission(
                     actor,

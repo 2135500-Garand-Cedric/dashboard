@@ -22,12 +22,15 @@ import {
   CalendarDaysIcon,
   LanguageIcon,
   ClockIcon,
+  ChatBubbleLeftRightIcon,
 } from "@heroicons/react/24/solid";
 
 export default function SideMenu({
   memberPermissions,
+  assistantVisible,
 }: {
   memberPermissions?: readonly string[];
+  assistantVisible: boolean;
 }) {
   const notifications = useCapability("notifications.read"),
     search = useCapability("search.read");
@@ -41,6 +44,7 @@ export default function SideMenu({
     { name: "All Work", href: "/todos", icon: DocumentTextIcon },
     { name: "Projects", href: "/projects", icon: FolderIcon },
     { name: "Knowledge", href: "/knowledge", icon: BookOpenIcon },
+    { name: "Assistant", href: "/assistant", icon: ChatBubbleLeftRightIcon },
     { name: "Notepad", href: "/notepad", icon: PencilSquareIcon },
     { name: "Calendar", href: "/events", icon: FolderIcon },
     { name: "Finance", href: "/finance", icon: BanknotesIcon },
@@ -60,6 +64,7 @@ export default function SideMenu({
   ];
 
   const visibleItems = menuItems.filter((item) => {
+    if (item.href === "/assistant") return assistantVisible;
     return ownerNavigation || memberCanVisit(item.href, memberPermissions);
   });
   // Vocabulary-only members still need an entry point when practice is not granted.
