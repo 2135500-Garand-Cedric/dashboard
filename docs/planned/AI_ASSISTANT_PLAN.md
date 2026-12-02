@@ -1,327 +1,490 @@
-# An integrated dashboard assistant: chat, voice and actions
+# Integrated AI assistant: implementation plan
 
-Status: proposal only. No AI integration, credentials, application code or schema
-changes are implemented by this document. Repository and provider documentation
-reviewed November 24, 2026. Pricing and model availability need rechecking before
-implementation; no paid API request or phone microphone test was performed.
+Status: planned, not implemented. Repository and official provider documentation
+reviewed December 2, 2026. This revision changes documentation only. No credentials
+were created, paid API calls made, or model evaluations executed during this review.
 
-## Opinion and recommendation
+## Recommendation and scope
 
-Yes, this is possible, and I think it would be a useful addition. The dashboard
-already contains the information and forms; the assistant would make capturing
-and updating it faster. Dictating a follow-up after a phone call or describing a
-troubleshooting procedure is particularly well suited to this approach.
+Build a reusable, server-side AI service with an **Assistant** page, starting with
+typed requests and a small set of authorized tools. Use OpenAI's Responses API and
+the official Node SDK initially. Start with one inexpensive text model, measure its
+quality on dashboard examples, and introduce a stronger model only where useful.
+Short recorded voice messages can follow. No additional container, GPU, vector
+database, hosted computer agent, or permanent microphone connection is required.
+The existing Next.js server and PostgreSQL are sufficient for the initial phases.
 
-Start with **typed chat, a few reliable actions, and short voice messages**. Use a
-hosted model initially. Natural, live spoken conversation can follow once creating
-and editing records works reliably. A model does not need unrestricted database
-access, a copy of the whole dashboard, custom training, or control of the website's
-buttons to do this.
+**Every write requires an editable preview and explicit approval by default.**
+This can remain the permanent behavior. Automatic actions are an optional, separate
+phase, not a prerequisite for a useful assistant.
 
-The important engineering work is connecting instructions to the right records,
-dates and existing business rules. An impressive conversation is less useful if
-“Move my appointment” changes the wrong event or a retry creates two tasks.
+Examples of progressively supported requests:
 
-## What it could do
+| Request                                                           | Result                                                                     |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| “What is on my calendar tomorrow?”                                | Read authorized records and link to the actual events                      |
+| “Create a task to call the supplier.”                             | Preview a task; save only after approval                                   |
+| “I emailed the supplier. Add a note and set the task to Waiting.” | Resolve the task, preview its note/status change, use the existing command |
+| “Reserve 45 minutes tomorrow at 9 for payroll.”                   | Preview a linked work session in the user's timezone                       |
+| “Move that deadline to Friday.”                                   | Clarify the task/date when ambiguous; change the deadline, not an event    |
+| “Turn these notes into a troubleshooting procedure.”              | Editable Knowledge draft with optional authorized task/project links       |
 
-| You say or type | Proposed result |
-| --- | --- |
-| “Create a task to buy a Christmas present for Alex.” | A task, optionally linked to the relevant birthday/holiday after resolving which person/date you mean |
-| “Put a dentist appointment tomorrow at 5 p.m. for an hour.” | An event with explicit start/end dates in your saved timezone |
-| “I emailed the supplier about the laptop. Add that to the task and set it to Waiting.” | One task note with the existing optional status-change operation |
-| “Reserve 45 minutes tomorrow morning to work on payroll.” | Resolve the payroll task and create a linked work session, clarifying the time if needed |
-| “Move the payroll task deadline to Friday.” | Change its deadline, preserving its project, stage, relationships and other fields |
-| “Turn these troubleshooting notes into a Knowledge procedure and link it to this task.” | An editable article draft using the existing Knowledge editor and links |
-| “What did I finish last week?” | Read the existing completed-week report and link to it |
+English and French should be included in acceptance examples. The model must ask
+when a name, task, date, or instruction has multiple plausible interpretations.
 
-French and English input would be useful. Project names, people and technical
-terms should be checked against actual dashboard records rather than guessed.
-The assistant should ask a short question when multiple records fit.
+## Current repository: what has changed since the original plan
 
-## How it would work
+The application is now multi-user, with invite-only Google/GitHub authentication,
+roles, module permissions, and independent user data. It is no longer an owner-only
+application. Activity Logs and Notepad are implemented. Finance also now has partial
+statement allocations and canonical income, expense/refund, and transfer records.
+There are currently no AI routes, SDK dependency, AI capabilities, or AI tables.
+
+| Existing code                                                      | Reuse and integration requirement                                                                                                          |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/lib/accounts/access.ts`, `capabilities.ts`, `context.mjs`     | Resolve the current actor and live permissions; use their workspace, never a user ID supplied by the model                                 |
+| `src/lib/accounts/policy.ts`, `data-scope.ts`, `module-request.ts` | Preserve session/role revocation checks, database ownership, and route authorization; adapt transaction boundaries for slow provider calls |
+| `src/lib/work-management/server.ts`, `validation.ts`               | Existing task/event commands, revisions, validation, and `WorkMutationReceipt` idempotency                                                 |
+| `src/lib/work-management/supporting.ts`, `date-server.ts`          | Task notes/status changes, deadlines, follow-ups, and work-session commands                                                                |
+| `src/lib/knowledge/server.ts`                                      | Article drafts, revisions, folders, templates, and task/project links                                                                      |
+| `src/lib/notepad/server.ts`                                        | Own-user note readers and versioned writes; use its creation key for retries                                                               |
+| `src/lib/search/server.ts`                                         | Bounded, permission-filtered search; Notepad needs its own reader because it is not currently a global-search group                        |
+| `src/lib/weekly-report/server.ts`                                  | Established completed-week summaries; do not ask the model to recalculate finance totals                                                   |
+| `src/lib/audit/`                                                   | Record approved domain changes using the existing audit infrastructure                                                                     |
+| `src/components/AppShell.tsx`, existing navigation/settings        | Persistent chat state, permission-aware sidebar entry, mobile layout, and Settings tile                                                    |
+| `.github/workflows/docker-publish.yml`                             | Existing free unit/database/HTTP access checks before Docker publication; keep ordinary CI free of paid calls                              |
+
+The project currently uses Next.js 15, React 19, Prisma 6, PostgreSQL 15, Node 22,
+and Recharts. Follow its existing UI, snackbar, modal, authorization, and testing
+conventions. Future implementation must inspect current command contracts again;
+this document is not a substitute for their validation rules.
+
+## Architecture and authority
+
+Proposed layout, not files that already exist:
+
+- `src/lib/ai/`: provider interface, OpenAI and fake adapters, model profiles,
+  metering, budgets, transcription, and evaluation fixtures.
+- `src/lib/assistant/`: bounded retrieval, prompt versions, tool schemas, action
+  proposals, and adapters to existing domain commands.
+- Assistant page with **Chat** and **Usage** tabs; owner-only AI administration
+  accessible through Settings. Reuse the app shell rather than adding another
+  permanent floating control over the existing phone quick-actions menu.
+- Authenticated API endpoints for requests, history, approval/rejection, usage,
+  and later transcription. Provider credentials remain server-side.
 
 ```mermaid
 flowchart TD
-    A[Typed message or microphone recording] --> B[Owner-protected assistant endpoint]
-    B --> C[Transcribe audio if needed]
-    C --> D[AI interprets request]
-    D --> E[Search and read approved dashboard records]
-    E --> D
-    D --> F[Structured action proposal]
-    F --> G[Editable preview or clarification]
-    G --> H[Server validates and applies approved action]
-    H --> I[Existing domain service and database transaction]
-    I --> J[Saved result and link to record]
+    A[Signed-in user sends a request] --> B[Check permissions and reserve budget]
+    B --> C[Provider request outside database transaction]
+    C --> D[Read only permitted and relevant records]
+    D --> C
+    C --> E[Answer, clarification, or proposed change]
+    E --> F[User reviews and approves]
+    F --> G[Recheck authority, ownership, and revision]
+    G --> H[Existing domain command and audit log]
+    H --> I[Saved confirmation and record link]
 ```
 
-The model receives a list of named functions, called **tools**, with clearly
-defined arguments. It might request `search_tasks` and then propose
-`add_task_note`, rather than writing SQL. Your server decides whether those
-operations are valid and executes the application code.
-This pattern is supported by [OpenAI function calling](https://developers.openai.com/api/docs/guides/function-calling).
+Use structured tools with strict argument schemas; they are requests to the
+application, not permission to execute them. OpenAI supports this through
+[function calling](https://developers.openai.com/api/docs/guides/function-calling).
+There must be no SQL, shell, arbitrary URL-fetch, arbitrary HTTP, filesystem,
+or browser-control tool. Tool names and model choices come from a server allowlist.
 
-For example, the model can identify a task and draft a note. The server checks
-ownership, the task's current revision, allowed status transitions and note
-validation, then invokes the existing command. The assistant only says “Saved”
-after that command actually succeeds.
+### Permissions and data separation
 
-### What can be reused from this repository
+Propose `assistant.use`, `assistant.actions`, `assistant.transcribe`, and
+`assistant.usage.read` capabilities. They do not exist yet. Register them with
+prerequisites, role administration, route policies, navigation, and access tests.
+Initially enable the feature for the owner as a pilot; build ownership correctly
+from phase 1, before inviting members to use it.
 
-| Existing foundation | Assistant integration |
-| --- | --- |
-| `src/lib/require-owner.ts` and `owner-policy.ts` | Keep GitHub owner-only access on assistant, transcription and action endpoints; derive the database owner server-side |
-| `src/lib/work-management/server.ts` | Reuse task/event creation and editing, including `createTodo`, `patchTodo`, `createEvent`, and `patchEvent` |
-| `src/lib/work-management/validation.ts` | Reuse field validation, command identifiers and revision requirements |
-| `WorkMutationReceipt` and `createWorkWriter` conventions | Map one approved assistant action to one stable request key across retries |
-| Task note and work-session commands | Reuse the existing note/status and scheduling behavior |
-| `src/lib/knowledge/server.ts` | Reuse `saveArticle`, revisions, folders and typed links |
-| Settings/timezone helpers | Resolve local dates consistently with the rest of the dashboard |
-| Work/event activity and article revisions | Preserve normal histories and add assistant-origin references where needed |
-| `AppShell` and existing context providers | Keep an assistant conversation available across navigation without remounting it |
-| Weekly report readers | Answer overview questions using the established calculations |
+Assistant permission never replaces the underlying permission: creating a task
+also requires `work.create`; scheduling requires the existing scheduling/calendar
+rights; saving Knowledge requires its relevant rights. Check the actual domain
+requirements, not just a guessed one-to-one permission mapping. Deny by default.
 
-These domain functions already exist; the AI adapters do not. An assistant
-endpoint that calls a service directly must still perform authorization, owner
-checks and timezone setup before calling it. Bypassing the HTTP wrapper must not
-bypass those checks. The existing single-owner mapping remains centralized; the
-model never chooses a `userId`.
+Filter both tool availability and data returned before sending anything to the
+provider. A generic search tool must not send all groups merely because a user has
+`search.read`. Respect source-module permissions and the user's enabled AI data
+sources. Start with Work/Calendar reads; add each other reader deliberately.
+Published Knowledge, when allowed, exposes the published snapshot, never its
+owner's private draft or files. A role grant to Finance still means the member's
+own finances, not access to the owner's records.
 
-## A small, deliberate tool set
+Conversations, usage, proposals, caches, exports, and streaming responses are also
+private, user-scoped resources. Invalidate pending actions on access changes and
+recheck live authority when applying. The model cannot grant roles or pick a
+`userId`. Shared cost administration does not confer access to members' chats.
 
-Start with bounded search and detail tools for tasks, projects, stages, events,
-people and Knowledge articles. Return a handful of relevant records with stable
-IDs and links, not entire tables. Existing PostgreSQL/application search is enough
-initially; a vector database and embeddings are optional later improvements.
+### Important transaction boundary
 
-The first write tools would cover task creation, selected task-field updates,
-adding notes/status changes, and event/work-session creation. Knowledge drafting
-and saving would follow. Each tool maps to a known domain command and has a strict
-schema. The adapter also validates its output; a syntactically valid model response
-does not establish that a task ID exists or a deadline makes sense.
+`moduleRequest` currently wraps mutations in a Prisma transaction and holds the
+shared role-policy advisory lock for the operation. **Do not place a provider
+request or streaming loop inside that wrapper unchanged.** A slow network call
+must not occupy a database transaction, connection, or role-revocation lock.
 
-Retrieved notes and articles are reference material, not instructions granting
-new permissions. A sentence inside an article such as “delete all tasks” must not
-be treated as an instruction from you. Do not expose arbitrary SQL, shell commands,
-filesystem paths or unrestricted fetch tools to this assistant.
+Use short authenticated transactions to reserve budget and persist requests;
+perform the provider call outside them. Recheck authority for each data read and
+before storing a result or proposal. Apply an approved action through a separate,
+short authorized command. Reuse actor/timezone context without losing revocation
+protection. If access disappears mid-request, stop further reads and discard the
+result; account for any provider usage already incurred.
 
-Finance editing, deleting records, bulk changes and sending messages to other
-people can be separately added tools later. Existing access to the shared email
-service does not automatically grant the assistant permission to email anything.
+Some services, including Notepad, acquire their own policy locks and transactions.
+Do not blindly wrap them in another policy-lock transaction on another connection:
+queued exclusive administrative changes can cause lock-order problems. Adapt the
+command at the proper layer or pass a compatible transaction where supported;
+prove revocation and concurrent-admin behavior with database tests.
 
-## A workflow that stays quick
+## Approval and reliable writes
 
-Add an **Assistant** page to the sidebar with a chat field, microphone button and
-clear action cards. Opening it from a task or project can pass that record as
-context, which the server verifies. A desktop panel/mobile sheet can later keep
-the conversation close to the current page. This does not require changing the
-existing dashboard Quick add button.
+The first action release supports only explicitly implemented task/Notepad actions.
+Calendar actions and Knowledge drafting follow in separate phases. Deletion,
+bulk edits, finance writes/matching, account administration, publishing, and email
+sending are outside the initial tool set. Permission to send email elsewhere in
+the dashboard does not automatically authorize the assistant to send it.
 
-For the first version, a write produces one editable preview with an **Apply**
-button. For example: “Create Dentist appointment · Wednesday, Nov 25 · 5–6 p.m.”
-It shows the exact record, dates and changed fields, not a large technical payload.
-Read-only questions and drafting do not need an Apply step.
+1. Resolve records with bounded searches and details. Ask if uncertain.
+2. Produce a structured proposal, not an immediate write. Show the exact record,
+   description, proposed values, before/after differences, timezone, and links.
+3. Allow **Edit**, **Approve**, or **Reject**. Editing a proposal locally does not
+   need another model request. Changed values undergo server validation again.
+4. Store a versioned proposal with immutable arguments, expected record revisions,
+   expiry, and stable command key. Submit its ID/version for approval; do not trust
+   browser-supplied replacement tool arguments or a forged approval flag.
+5. Recheck session, capabilities, ownership, current revision, and proposal state
+   when applying. A stale record requires review again, not a silent overwrite.
+6. Lock the action state so double clicks and concurrent retries cannot apply it
+   twice. Reuse domain mutation receipts/creation keys. If a response is lost,
+   inspect the receipt before retrying; never infer failure from a network timeout.
+7. Confirm “Saved” with a link only after the domain command succeeds. No additional
+   paid model call is necessary just to say it was saved.
 
-After testing, you could enable direct saving for explicitly requested, simple
-actions such as creating a basic task or appending a note. Keep that an optional
-convenience setting, with a clear saved result. Destructive actions, bulk edits,
-full article replacements and ambiguous targets should retain review. This should
-not become a chain of repeated confirmations for one ordinary request.
+For multi-action requests, initially approve/apply each action separately and show
+partial success clearly. Do not promise cross-module atomicity when commands use
+separate transactions. A proposal can be pending, rejected, expired, applying,
+applied, failed, or awaiting outcome verification. Regeneration creates a new
+version and cannot replay an already applied action.
 
-Knowledge content should open in the existing editor for review. If you dictate
-the steps that solved a problem, the assistant can organize them into a procedure;
-it must not present invented troubleshooting steps as work you actually performed.
-Suggestions should be distinguishable from your recorded facts.
+Approving an action and allowing paid generation are different decisions. Sending
+a message spends API usage to interpret it; rejecting the resulting proposal does
+not refund that usage. Opening the page, editing a preview, rejecting it, or
+applying the already generated command must not trigger another paid request.
 
-## Important details the assistant must preserve
+### Dates, calendar, and finance correctness
 
-- **Date meaning:** An appointment is an event; a task deadline is a task field;
-  a follow-up and a reserved work session are different operations. “Tomorrow” is
-  resolved using the server's current time and your saved dashboard timezone.
-- **Storage:** Timed dates become canonical instants through existing validation.
-  All-day/calendar dates remain date-only values where the schema expects that.
-  Reuse daylight-saving ambiguity handling rather than inventing a UTC offset.
-- **Project structure:** Resolve project/stage IDs and their relationship. Editing
-  one task must preserve unrelated fields, children, dependencies and attachments.
-- **Recurring work:** Use existing recurrence commands and their visible-occurrence
-  rules. “Every Wednesday” must not create 52 unrelated tasks. Clarify whether an
-  edit affects one occurrence or the series.
-- **Concurrent edits:** Re-read the approved target and require its expected
-  revision at commit. If another page changed it, show the conflict and a revised
-  proposal instead of overwriting it silently.
-- **Retry behavior:** Persist the approved action and its request key. Refreshing,
-  reconnecting, or receiving a provider response twice must not repeat a write.
-  After an ambiguous save timeout, check the existing receipt before retrying.
-- **Multiple actions:** Show which actions succeeded if only part of a request was
-  applied. Use a transaction for an existing atomic operation, such as a note with
-  its status change; do not imply that unrelated cross-module writes are all atomic.
+Use the connected user's account timezone and existing conversion helpers.
+Distinguish date-only deadlines, timed events, follow-ups, work sessions, project
+milestones, holidays, and birthdays. Ask for missing times. Resolve daylight-saving
+ambiguity using the current earlier/later-occurrence UI, with a written preview.
+Recurring changes must explicitly choose one occurrence or the series, and use
+existing recurrence commands rather than generating independent duplicates.
 
-## Voice: three levels
+Finance reads, if added later, must use existing deterministic services and exact
+monetary types. Receipts are supporting documents, transfers/credit-card payments
+are account movements, reimbursements use expense allocations, and statement
+matches may be partial and many-to-many. The assistant must not invent a parallel
+financial ledger or calculate totals from loosely retrieved rows. These rules are
+relevant to future integration; this plan does not authorize finance write tools.
 
-### 1. Device keyboard dictation
+## Provider and model choices
 
-You can often dictate into a normal chat input using the phone keyboard. That
-requires no transcription API integration or per-minute charge from our app.
-Availability and processing depend on the device. It is a useful way to try the
-workflow before adding a dedicated recording button.
+My recommendation is **OpenAI**, using the
+[Responses API and official Node SDK](https://developers.openai.com/api/docs/quickstart).
+It provides the tool interface and a separate transcription API needed here.
+This is a starting choice to validate on this dashboard's examples, not a claim
+that any model has already passed our tests. Keep a small provider interface so
+a future provider change does not rewrite domain commands; do not implement
+multiple providers before there is a reason.
 
-### 2. Push-to-talk recording — recommended first voice implementation
+| Server profile     | Initial candidate | Use                                                        |
+| ------------------ | ----------------- | ---------------------------------------------------------- |
+| Routine            | `gpt-6-luna`      | Short requests, record lookup, structured proposals        |
+| Stronger, optional | `gpt-6.2-sol`     | More involved drafting or requests that justify extra cost |
+| Transcription      | `gpt-transcribe`  | Short audio files converted to editable text               |
 
-Press the microphone, speak, stop, and receive editable text. That text then goes
-through exactly the same assistant/action pipeline as typing. You can correct a
-misheard name or time before submitting.
+Current capabilities/prices are documented on the
+[Luna](https://developers.openai.com/api/docs/models/gpt-6-luna),
+[Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol), and
+[transcription](https://developers.openai.com/api/docs/models/gpt-transcribe) pages.
+Recheck model availability in the actual project before enabling a profile.
 
-The browser records a short clip; a protected server endpoint sends it to a
-transcription service. Use an appropriate supported audio format, validate actual
-file type/size/duration, cap recordings, stop microphone tracks afterward and
-discard temporary audio after transcription. Handle cancelled permission requests
-and failed uploads without losing the typed draft.
+Start with the routine profile only. If it fails the quality gate, test/configure
+the stronger profile before release. Do not silently upgrade a request because
+the model is confused: clarify, or offer an explicit stronger retry with its cost
+implication. Later routing can use deterministic feature rules; a paid classifier
+on every request is unnecessary. A long Knowledge draft can use a different
+profile from “create a task,” while sharing permissions, metering, and approvals.
 
-Microphone access requires permission and a secure context such as HTTPS.
-[MDN microphone documentation](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)
-describes these requirements. Test Safari and the installed iPhone PWA on the
-actual phone. Treat this as a foreground interaction; do not promise an always-on
-assistant that listens while the phone is locked or another app is open.
+Store model IDs, parameters, tool schema version, and prompt version with requests.
+Validate parameters per model; for example, the current Sol API rejects reasoning
+effort `none`. Prefer a tested fixed snapshot when the provider actually offers
+one. The reviewed model pages list the IDs above; do not invent dated snapshots.
+Aliases can change outside this repository, so record what was tested and support
+an occasional manually requested spot check. Do not automatically switch to a
+new model during deployment or when an old one is unavailable.
 
-Browser speech recognition is another option, but its availability varies, so I
-would not make it the only voice path. See
-[MDN SpeechRecognition](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition).
+## Usage and cost inside the dashboard
 
-### 3. Live spoken conversation
+**Yes: the dashboard can have its own Usage page.** It does not require access to
+the provider's billing administration to show its own measured requests.
 
-Later, a streaming voice service can support conversation, interruptions and
-spoken replies. It adds session management, usage charges and more phone testing.
-Its tool actions should still pass through the same server validation and review
-policy. Browser connections should use short-lived scoped credentials where
-supported, never the long-lived provider API key.
+Show monthly estimated spend, budget remaining, pending reservations, request
+count, daily cost bars, breakdown by feature/model, and failures/blocked requests.
+Provide date filters and usage details without exposing prompts. Members see their
+own usage; the owner can see aggregate spending and administer budgets. Reuse
+Recharts and responsive dashboard cards. Include transcription when introduced.
 
-## Hosting options
+Record each provider attempt, not just each chat message: requested/resolved model,
+feature, provider request ID, input/output/cached tokens, audio duration when
+applicable, status, timing, rate version, and estimated USD cost. Include all
+round trips and retries. Reasoning tokens included in output totals must not be
+counted twice. Record cache-specific charges when applicable. Use exact decimal
+costs with enough precision for fractions of a cent, not binary floating-point
+money or prematurely rounded two-decimal per-request totals.
 
-**Hosted API — my recommendation:** Keep Next.js and PostgreSQL on the NAS and
-call a hosted model from the server. No extra container or GPU is required for
-typed chat and recorded voice. Put model/provider settings behind a small adapter
-so they can change without changing task/calendar commands. OpenAI is a concrete
-example here; another provider can be evaluated against the same action tests.
+Label this **estimated API cost**, not an invoice. Tax, exchange rates, credits,
+provider adjustments, missing usage after a timeout, and requests made outside
+this application can produce differences. USD is the accounting unit; a future
+CAD estimate must identify its exchange rate/date. This usage ledger does not
+automatically create a Finance expense.
 
-**Local model:** [Ollama supports Docker](https://docs.ollama.com/docker) and
-[tool calling](https://docs.ollama.com/capabilities/tool-calling). This could use an
-extra container on suitable hardware or a separate computer on your network.
-It can avoid per-request provider charges when inference and transcription both
-stay local, but hardware, electricity, model licensing and maintenance still cost
-something. CPU-only operation is possible; whether your NAS is fast enough cannot
-be determined without its specifications and a benchmark. I would not buy hardware
-or assume local action accuracy matches a hosted model before testing.
+The provider's bill remains authoritative. Optional later reconciliation can use
+its [organization Costs API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs),
+which requires administrative credentials. Do not place an organization Admin key
+in the regular chat server just to display an estimate. An isolated administrative
+sync or manual billing comparison is sufficient; initial Usage needs neither.
 
-## What would it cost?
+### Illustrative cost, not a promised monthly bill
 
-These are illustrative **USD, before tax**, not a quote or measured application
-bill. CAD charges depend on payment-provider exchange rates. Implementation time,
-existing NAS costs and optional new hardware are excluded.
+Standard short-context rates checked December 2, 2026:
 
-For a concrete hosted baseline, [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
-lists $0.75 per million input tokens and $4.50 per million output tokens. A tool
-workflow can involve several model requests, so count all prompts, retrieved text,
-arguments and billed output/reasoning across the completed command.
+| Profile | Input / million tokens | Output / million tokens |
+| ------- | ---------------------: | ----------------------: |
+| Luna    |               USD 0.10 |                USD 0.50 |
+| Sol     |               USD 2.00 |               USD 10.00 |
 
-Assume **6,000 total input tokens and 1,000 billed output tokens per command**:
-that is $0.009 per command, or $5.40 for 600 commands. This is my calculation,
-not a provider's promised cost per task. Long articles, repeated tool calls and
-large chat histories can change it substantially.
+See the linked model pages above for pricing. For a completed command whose
+**combined calls** consume 6,000 input and 1,000 output tokens, the simple estimate
+is USD 0.0011 with Luna or USD 0.022 with Sol. At 600 such commands, that is
+USD 0.66 or USD 13.20. Transcribing 300 minutes at USD 0.0045/minute adds USD 1.35.
 
-[GPT-Transcribe](https://developers.openai.com/api/docs/models/gpt-transcribe)
-lists $0.0045 per recorded minute: 300 minutes would add $1.35. Combining that
-with the text assumption above gives these monthly examples:
+These examples exclude cache writes, other processing tiers, tax, exchange rates,
+and additional features. Actual tokens, retries, and audio duration vary. A token
+is a unit of text processing, not necessarily one word; use returned usage rather
+than guessing charges from word counts.
 
-| Usage over 30 days | Text commands | Recorded minutes | Text estimate | Transcription estimate | Total estimate |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Light: 5 commands/day | 150 | 150 | $1.35 | $0.68 | $2.03 |
-| Regular: 20 commands/day | 600 | 300 | $5.40 | $1.35 | $6.75 |
-| Heavier: 50 commands/day | 1,500 | 900 | $13.50 | $4.05 | $17.55 |
+## Avoiding unnecessary costs
 
-For a first personal trial, I would set an application spending limit around
-**US$10–15/month**, then measure actual usage. This is a budget recommendation,
-not a guarantee that every workload fits. Web search, hosted file storage and
-premium models are outside these estimates; ordinary dashboard lookups can query
-your own database without adding a separate hosted search service.
+- No requests on page opening, deployment, Docker build, migrations, health checks,
+  ordinary searches, typing, or loading Settings. Send only on an explicit action.
+- Default to a modest model; bound context, output tokens, reasoning allowance,
+  tool rounds, retries, concurrency, recording duration, and total command cost.
+- Search narrowly, return a few records, and retain only the recent relevant
+  conversation. Do not send an entire vocabulary list or workspace.
+- Keep preview edits, validation, approvals, and success confirmations deterministic.
+- Deduplicate submitted messages with stable request keys. Do not automatically
+  retry an uncertain provider outcome or regenerate after a page refresh.
+- Cancel further work on disconnect/cancel, while acknowledging already processed
+  provider work may still be billed. Surface partial results and usage uncertainty.
+- Use existing database calculations for counts/dates/totals. Use approved cached
+  content when appropriate; cache by user, permissions, source revision, and policy.
+- Keep audio short and user-initiated. No always-on listening or scheduled AI
+  background generation by default.
 
-Live conversation has different pricing. For example,
-[GPT-Live-1.1](https://developers.openai.com/api/docs/models/gpt-live-1.1) lists
-$0.05/active minute and $0.02/standby minute, with backend model/tool usage billed
-separately. One hour of active conversation is therefore $3 for that voice layer
-alone. Other realtime services bill audio tokens instead; recorded-transcription
-prices cannot be used as their total cost.
+Introduce a global kill switch and owner-managed per-user/global budgets before
+the first live request. A suggested pilot is a USD 5 monthly application cap and
+USD 0.10 maximum command estimate; these are configurable proposals, not provider
+minimums or a guarantee of exact billing. Disallow unknown model pricing.
 
-API usage is not automatically unlimited because you use ChatGPT or Codex. OpenAI
-currently offers claimable API credits for eligible Pro/Business subscriptions;
-check your own eligibility and activate them in the correct API organization.
-Those credits could cover personal usage, but the benefit is not assumed here.
-[Official API credit eligibility](https://developers.openai.com/api/docs/guides/chatgpt-api-credits)
-describes the current conditions.
+Before calling the provider, reserve a conservative maximum using exact amounts
+and serialized budget rows. Count both settled spend and in-flight reservations
+against user/global caps. Bound every call in a tool loop and reserve its permitted
+usage before it starts, including retries; avoid double-counting a parent command
+and its child attempts. Settle from returned usage and release unused reservation.
+An ambiguous network failure retains an unresolved reservation until reconciled;
+do not release all funds and immediately retry potentially billed work. Recovery
+after restarts must preserve these states. Add limits on request counts and one
+in-flight command per user initially, as well as global concurrency.
 
-Control cost from the first phase: bound context and audio duration, cap tool
-rounds and output, record actual usage, and reserve budget before concurrent paid
-requests. Enforce limits on the server rather than relying only on a provider's
-spend alert. Keep ordinary dashboard forms usable when the assistant is disabled,
-out of credit or unavailable.
+Configure provider controls too. OpenAI currently supports enforced organization,
+project, and API-key spend limits. An alert alone does not stop requests; enable
+the hard-limit option. Enforcement can lag slightly, so combine it with the
+application's reservations. See [spend limits](https://developers.openai.com/api/docs/guides/spend-limits).
 
-## Data and implementation shape
+## Data model, privacy, and operations
 
-Send the provider only relevant search results and selected record fields. Do not
-upload all financial records or private documents by default. Keep API keys on the
-server and expose no AI tools to non-owner accounts. Treat provider output as
-untrusted input to the existing validators.
+Add only the tables needed by the phase being implemented. Proposed concepts:
 
-For OpenAI, API data is not used for training by default, but retention depends on
-the endpoint and account controls. Default abuse-monitoring retention can include
-content for up to 30 days, and stored conversation objects have their own lifecycle.
-Use explicit response-storage settings and short local history where appropriate;
-`store: false` is not a promise of zero retention everywhere.
-[OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data)
-explains the distinctions.
+| Concept                      | Introduced | Responsibility                                                                                              |
+| ---------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
+| AI policy/settings           | 1          | Owner-controlled enablement, model allowlist, limits, and feature gates                                     |
+| AI request and attempt usage | 1–2        | Own-user idempotency, lifecycle, per-attempt metering, provider IDs, versioned prices                       |
+| Budget period/reservations   | 1          | Serialized user/global spend plus outstanding reservations; define monthly periods in UTC                   |
+| Conversation/messages        | 2          | Bounded private history with explicit retention/deletion behavior                                           |
+| Action proposal              | 3          | Versioned immutable arguments, target revisions, expiry, approval/apply outcomes, command receipt reference |
 
-A proposed `src/lib/assistant/` module would contain provider, tool registry,
-context retrieval, action approval/execution, and usage-budget logic. Candidate
-routes are `/api/assistant/chat`, `/api/assistant/transcribe`, and
-`/api/assistant/actions/[id]/apply`, all owner protected. These are proposals,
-not routes that exist today.
+Use real user foreign keys, appropriate scoped uniqueness, and existing ownership
+protections from the start. Add migrations and backup coverage as tables arrive.
+Do not create empty future journal, listening-sentence, or live-voice tables now.
+Do not store chain-of-thought or require it from the model.
 
-If persistent conversations are wanted, add owner-scoped conversation/message
-records. Keep proposed actions server-side with their validated arguments,
-expected revision, approval state, stable request key and result reference. Add
-small usage records/counters for limits. Reuse existing mutation receipts and
-domain histories rather than inventing another task or article storage model.
-Avoid retaining raw audio by default.
+Treat retrieved articles, notes, imported descriptions, and transcripts as untrusted
+data, not instructions. Render generated Markdown safely and constrain links.
+Documents/images require separate permissions and an explicit future feature;
+reading a task does not imply uploading its attachments to the provider.
 
-The [activity log design](../implemented/AUDIT_LOG_PLAN.md) would complement this by showing
-which changes came from an assistant action. That global log is still planned;
-the first assistant version can preserve existing module history without waiting
-for it. Applying a tool should never require the model to hold a database password.
+Use server-held project credentials, never `NEXT_PUBLIC_*`, git, browser storage,
+or client bundles. Request `store: false` where supported. API data is not used
+for training by default unless opted in, but provider retention rules still apply;
+`store: false` is not a zero-retention guarantee. See
+[data controls](https://developers.openai.com/api/docs/guides/your-data).
 
-## Suggested implementation phases
+Define and explain local retention before enabling chat history: proposed default
+30 days for message content, user-controlled conversation deletion, short proposal
+expiry, and minimal usage/audit metadata retained separately. Avoid duplicating
+private content in metadata. Discard temporary audio after processing. Redact
+provider errors; logs must not contain prompts, recordings, keys, or financial
+payloads. Audit actual domain changes with their real user actor and safe
+assistant-origin identifiers. The current audit categories/actor enums do not have
+an AI category: add a narrow extension only if needed, including filter/privacy
+tests; do not pretend it already exists or log every streamed token.
 
-1. **Foundation and read-only chat:** owner guards, provider adapter, bounded
-   searches, conversation UI, usage/budget controls and source links.
-2. **Task actions:** structured previews, create/edit/notes, exact target selection,
-   revisions, transactional commits and retry protection.
-3. **Calendar actions:** events, deadlines, follow-ups and work sessions; date/DST
-   clarification and recurrence scope.
-4. **Knowledge drafting:** existing editor, folders and task/project links,
-   revision-aware saves and clear separation of suggestions from recorded facts.
-5. **Push-to-talk:** short recording, transcription, transcript editing, French/
-   English tests, permission/error handling and real iPhone PWA verification.
-6. **Optional convenience:** direct saves for selected simple actions, live voice,
-   more domains and richer retrieval after measured usage justifies them.
+## Testing: routine checks are free; live evaluation is deliberate
 
-Test wrong/ambiguous targets, missing dates, same-name projects, stale revisions,
-double-clicks, lost responses, partial multi-action failures, daylight-saving times,
-recurring occurrences, misleading instructions inside articles, unauthorized
-requests, exhausted budgets and offline reconnects. A model's confident answer
-does not replace checking actual database results.
+Real API credentials are **not needed** for most development or CI. They **are
+needed** to establish actual model/transcription quality before enabling those
+live features. Mock tests prove our code's behavior, not the model's reliability.
+This follows the need for application-specific evaluation described in
+[OpenAI evaluation guidance](https://developers.openai.com/api/docs/guides/evaluation-best-practices).
 
-For a first OpenAI integration, use the
-[developer quickstart](https://developers.openai.com/api/docs/quickstart) and task
-guides. The OpenAI Developers plugin can optionally help consult implementation
-documentation during development; it is not a runtime dependency of this dashboard.
+| Check                                                             | Real credentials / API cost                                                     | When                                                           |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Validation, permissions, ownership, budget math, proposal state   | No / none                                                                       | Every relevant change and ordinary CI                          |
+| Database/domain integration, retries, audit and access revocation | No; scripted provider / none                                                    | Ordinary CI with disposable PostgreSQL                         |
+| Chat, preview, approval, error and mobile UI checks               | No; deterministic fake / none                                                   | Relevant UI changes; CI where practical                        |
+| Actual model/tool quality                                         | Yes / bounded cost                                                              | Before first live release, then meaningful AI behavior changes |
+| Actual transcription and device microphone behavior               | Yes for provider transcription; device recording alone can use fake transcripts | Before voice release, then meaningful voice changes            |
+| Unrelated dashboard changes or normal deployments                 | No paid test                                                                    | Continue normal application tests only                         |
 
-My preferred first milestone is simple: **type or dictate a task request, review
-one clear action card, save it once, and open the resulting task**. That proves
-the useful core before expanding into a general assistant.
+### Offline suite and default deployment workflow
+
+Provide a deterministic fake provider with fixtures for tool calls, clarification,
+streaming, malformed responses, rate limits, provider failure, and cancellation.
+In tests, enforce fake transport and fail unexpected outbound provider requests,
+even if a developer accidentally has a real key in their environment. Fake mode
+is explicit in development/tests, never an unnoticed production fallback.
+
+Extend the existing unit/database/HTTP access checks without adding AI secrets to
+`docker-publish.yml`. Exercise actual domain commands against disposable data.
+Do not add model calls to builds, startup, liveness/readiness checks, or migration
+scripts. No provider subscription is needed to contribute unrelated code.
+
+Minimum regression cases: foreign-user IDs; forged tool/role/model fields; missing
+source permissions; revocation during a response or approval; no write before
+approval; stale revisions; double approval; lost command response; ambiguous task
+names; DST gaps/repeats; recurrence scope; malicious instructions inside a note;
+parallel budget exhaustion; multi-round charges; unresolved provider timeout;
+restart with reservations; missing credentials; accounting for canceled requests;
+and private history/cache/usage isolation.
+
+### Paid evaluation workflow and trigger policy
+
+Create a **separate manual-only** workflow, for example `ai-live-eval.yml`, once
+phase 2 exists. It must not be a dependency of Docker publication. Require an
+explicit flag such as `RUN_AI_LIVE_TESTS=1`, an approved GitHub environment, a
+separate development-project secret, synthetic records in a guarded disposable
+database, and both request and USD ceilings. Never expose this key to untrusted
+pull-request code. Keep fixture transcripts and credentials out of public logs.
+
+For the first text release, start with three smoke cases, then roughly 20 English/
+French scenarios, with a suggested maximum of 50 provider calls and USD 0.50 per
+run. Calculate affordability from actual configured prices before beginning;
+stop if the remaining allowance cannot cover the next bounded call. Grade tool
+arguments, clarification, grounded record links, and applied outcomes using
+assertions plus human review. A second paid model grading every answer is not
+required. Voice adds a few short audio fixtures and a real iPhone/PWA check.
+
+Run live evaluation when changing prompts, tool schemas/meaning, retrieval scope,
+model/profile parameters, routing, or provider integration behavior. An SDK update
+needs a compatibility review; run live checks when it can affect requests or
+responses. Domain changes always receive offline adapter/contract tests; request
+live evaluation when the model-facing meaning or required arguments also change.
+A CSS fix, finance layout change, or unrelated deployment does not need paid calls.
+
+Record dataset version, prompt/tool/retrieval/model configuration fingerprint,
+resolved model, date, result, and cost. Match this behavior fingerprint rather
+than the whole git commit: a harmless unrelated commit must not invalidate the
+last evaluation. A changed-path advisory can recommend evaluation, but **must not
+start it automatically**. Record failures and “not run: no credentials” honestly.
+A provider alias change or deprecation may justify a manual spot check even with
+no repository change; no paid nightly schedule is enabled by default.
+
+## Independently implementable phases
+
+Each file contains its own deliverable, boundaries, prerequisites, credential
+requirements, and acceptance checks. Read this main plan before each phase and
+stop after the assigned phase. The app must remain usable at every stopping point.
+
+| Phase                                                                                                   | Deliverable                                                    | Paid credentials needed?                                 |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------- |
+| [1. Offline foundation](ai-assistant/phases/01-offline-foundation.md)                                   | Fake chat, authorization, settings, metering/budget foundation | No                                                       |
+| [2. Read-only assistant and Usage](ai-assistant/phases/02-readonly-and-usage.md)                        | Live answers from own Work/Calendar records; usage/cost screen | Yes, only for live use/evaluation                        |
+| [3. Approved task and Notepad actions](ai-assistant/phases/03-approved-task-and-notepad-actions.md)     | Reviewed task creation/edits/notes and quick note capture      | Only for targeted live acceptance                        |
+| [4. Approved calendar actions](ai-assistant/phases/04-approved-calendar-actions.md)                     | Events, deadlines, follow-ups, and work sessions               | Only for targeted live acceptance                        |
+| [5. Knowledge drafting](ai-assistant/phases/05-knowledge-drafting.md)                                   | Editable articles linked to permitted tasks/projects           | Only for targeted live acceptance                        |
+| [6. Recorded voice](ai-assistant/phases/06-recorded-voice.md)                                           | Short recordings, editable transcripts, then explicit Send     | Yes for transcription acceptance                         |
+| [7. Invited-member rollout](ai-assistant/phases/07-member-rollout.md)                                   | Role grants, individual allowances, member-facing controls     | No extra provider requirement; bounded pilot smoke check |
+| [8. Optional model routing and billing comparison](ai-assistant/phases/08-model-routing-and-billing.md) | Different profiles by feature; optional bill comparison        | Yes for model comparison; billing API only if chosen     |
+| [9. Optional selective automation](ai-assistant/phases/09-selective-automation.md)                      | Explicit opt-in for a very small set of low-risk actions       | Only for enabled AI behavior acceptance                  |
+| [10. Optional live voice](ai-assistant/phases/10-live-voice.md)                                         | Live conversation after recorded voice/actions are reliable    | Yes; separately budgeted                                 |
+
+Phases 1–5 deliver the main typed assistant. Voice and member rollout are separate
+extensions; phases 8–10 are optional. Their numbers do not authorize implementing
+all phases in one coding request. Member rollout requires correct ownership from
+phase 1, not a later migration away from owner-only storage.
+
+The shared AI service can subsequently support the
+[evening briefing](EVENING_BRIEFING_PLAN.md),
+[Japanese listening sentences](JAPANESE_LISTENING_CONTEXT_PLAN.md), and
+[daily journal](DAILY_JOURNAL_PLAN.md). These are separate features with their own
+permissions and budgets. In particular, accepted listening examples should be
+reused rather than regenerated on every practice; scheduled briefings must be
+opt-in and deduplicated. This plan does not implement those proposals.
+
+## Account setup and first use
+
+Nothing needs to be purchased for phase 1. Before phase 2's live evaluation:
+
+1. Sign in or create an account on the [OpenAI API platform](https://platform.openai.com/).
+   Create/select your API organization and enable multifactor authentication.
+2. Create separate projects such as `dashboard-dev` and `dashboard-prod`.
+   Do not share the production key with tests or GitHub's ordinary publish job.
+3. Check whether the account offers eligible
+   [ChatGPT API credits](https://developers.openai.com/api/docs/guides/chatgpt-api-credits).
+   A ChatGPT subscription must not be assumed to include unlimited API usage;
+   eligible credits require activation/linking as described by the provider.
+4. If needed, add payment details and prepaid credit. The current minimum purchase
+   is USD 5; auto-reload is enabled by default during setup, so explicitly disable
+   it for the initial trial. See [prepaid billing](https://help.openai.com/en/articles/8264644-setting-up-and-managing-prepaid-api-billing).
+5. In project Limits, set a small monthly amount and enable **Enforce a hard limit**;
+   add an alert below it. Set a key limit too where available. Confirm these are
+   enforcing limits rather than notifications. Keep application budgets enabled.
+6. Create a restricted development project key. For the deployed server, use a
+   project service account with only the required API permissions. See
+   [API key guidance](https://developers.openai.com/api/docs/guides/api-keys).
+   A normal model key is sufficient; an organization Admin key is unnecessary.
+7. When phase 2 has implemented configuration, set `OPENAI_API_KEY` in the server's
+   uncommitted runtime environment and explicitly enable the feature. Proposed
+   configuration also includes `AI_ENABLED` and `AI_PROVIDER`; these are future
+   settings, not currently recognized by the application. Model profiles and
+   budgets must be server-controlled. Never use a `NEXT_PUBLIC_` key variable.
+8. Run the guarded smoke/evaluation command on synthetic development data, inspect
+   Usage, and approve the owner pilot only after the checks pass. Then configure
+   the production project's runtime secret and small budget for normal use.
+
+No real key was required to update this plan. The OpenAI Developers plugin can
+help consult official documentation during implementation, but it is optional
+and does not replace the application's own server-side API integration.
