@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import {
   PencilSquareIcon,
   TrashIcon,
-  MagnifyingGlassIcon,
   CheckIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
@@ -62,8 +61,6 @@ export default function Notepad() {
   const { draft, setDraft, edit, setEdit, busy, perform } = useNotepad();
   const { showMessage } = useSnackbar();
   const { formatInstant } = useDateTime();
-  const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<NotesPage | null>(null);
@@ -83,19 +80,11 @@ export default function Notepad() {
     );
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setQuery(search.trim());
-      setPage(1);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [search]);
-
-  useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setError("");
     void request<NotesPage>(
-      `/api/notepad?${new URLSearchParams({ q: query, page: String(page) })}`,
+      `/api/notepad?${new URLSearchParams({ page: String(page) })}`,
       {
         signal: controller.signal,
       },
@@ -117,7 +106,7 @@ export default function Notepad() {
         setLoading(false);
       });
     return () => controller.abort();
-  }, [query, page, refresh]);
+  }, [page, refresh]);
 
   const saveNew = () =>
     perform(async () => {
@@ -429,19 +418,6 @@ export default function Notepad() {
         </form>
       )}
 
-      <div className="relative max-w-xl">
-        <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-3 h-5 w-5 text-foreground/60" />
-        <input
-          aria-label="Search notes"
-          type="search"
-          className={`${field} pl-10`}
-          placeholder="Search notes"
-          maxLength={200}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-      </div>
-
       {edit &&
         (loading ||
           error ||
@@ -495,9 +471,7 @@ export default function Notepad() {
         </>
       ) : (
         <div className={`${card} py-12 text-center text-foreground/60`}>
-          {query
-            ? "No notes match your search."
-            : "No notes yet. Save your first thought above."}
+          {"No notes yet. Save your first thought above."}
         </div>
       )}
 

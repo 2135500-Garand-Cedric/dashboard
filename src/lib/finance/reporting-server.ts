@@ -81,7 +81,20 @@ export async function financeReport(filters: ReportFilters, recentLimit = 8) {
           account: { userId: financeUserId() },
         },
         include: {
-          entries: { select: { normalized: true, transactionId: true } },
+          entries: {
+            select: {
+              normalized: true,
+              transactionId: true,
+              matches: {
+                where: {
+                  userId: financeUserId(),
+                  kind: "STATEMENT",
+                  status: "CONFIRMED",
+                },
+                select: { transactionId: true },
+              },
+            },
+          },
         },
       });
       const allocations = await db.financialReimbursement.findMany({
@@ -105,6 +118,18 @@ export async function financeReport(filters: ReportFilters, recentLimit = 8) {
           contact: { select: { name: true } },
         },
       });
+      const statementAmounts = new Map<number, bigint>();
+      for (const link of matches)
+        if (
+          link.kind === "STATEMENT" &&
+          link.status === "CONFIRMED" &&
+          link.transactionId
+        )
+          statementAmounts.set(
+            link.transactionId,
+            (statementAmounts.get(link.transactionId) ?? BigInt(0)) +
+              moneyUnits(link.amount.toFixed(4)),
+          );
       const data: OverviewData = {
         today: reportingToday(),
         reimbursements: allocations.map((row) => ({
@@ -130,6 +155,10 @@ export async function financeReport(filters: ReportFilters, recentLimit = 8) {
                 ? (entry.normalized as { date: string }).date
                 : null,
             transactionId: entry.transactionId,
+            transactionIds: entry.matches.flatMap((link) =>
+              link.transactionId ? [link.transactionId] : [],
+            ),
+            matched: entry.matches.length > 0 || entry.transactionId !== null,
           })),
         })),
         accounts,
@@ -143,7 +172,10 @@ export async function financeReport(filters: ReportFilters, recentLimit = 8) {
         transactions: transactions.map((row) => ({
           id: row.id,
           transferId: row.transferId,
-          statementMatched: !!row.importEntries.length,
+          statementMatched: statementAmounts.has(row.id)
+            ? statementAmounts.get(row.id)! >=
+              moneyUnits(row.amount.abs().toFixed(4))
+            : !!row.importEntries.length,
           accountId: row.accountId,
           categoryId: row.categoryId,
           date: row.occurredOn.toISOString().slice(0, 10),
@@ -153,7 +185,9 @@ export async function financeReport(filters: ReportFilters, recentLimit = 8) {
           type: row.type,
           source: row.source,
           statementBacked:
-            row.source === "IMPORTED" || !!row.importEntries.length,
+            row.source === "IMPORTED" ||
+            !!row.importEntries.length ||
+            statementAmounts.has(row.id),
           description: row.description,
           counterparty: row.counterparty,
         })),

@@ -4,7 +4,7 @@
 
 - `src/app/finance`: owner-protected App Router pages and Finance navigation.
 - `src/app/api/finance`: authenticated route handlers. Every exported handler must call `requireOwner(request)` **before** reading input, querying data or accessing documents. Pages inherit `ProtectedLayout` through the Finance layout. This application intentionally supports one GitHub owner, with existing database data under user ID 1.
-- `src/lib/finance`: pure validation/money rules; owner-scoped Prisma services; CSV parsing/imports; matching/allocation ledger; reporting; private file storage; CSV export serialization.
+- `src/lib/finance`: pure validation/money rules; user-scoped Prisma services; CSV parsing/imports; matching/allocation ledger; reporting; private file storage; CSV export serialization.
 - `src/components/finance`: entry forms, history, statement matching, reports, shared document/camera controls and request/error helpers. `useHistoryFilters` retains **applied** transaction/receipt/income filters and page in the URL, including after opening a detail and going back. Unsaved draft fields do not change exported filters. Entry drafts and selected files are held only in memory until saved; refreshing or leaving a form can discard them. URL filters may be retained in browser history; avoid private notes in shared links.
 - `prisma/schema.prisma` and additive migrations: financial records, supporting documents, imports, confirmed allocations and immutable matching audit events. Phase 8 changes no database schema.
 - `scripts/finance-backup.mjs`: host-side combined database/finance/work-file backup and isolated restore verification using Docker/PostgreSQL 15.
@@ -219,7 +219,6 @@ Phase 8 removes the unused Phase 1 `FinanceLanding` component and uses one `Fina
 
 Recommended operational improvements: encrypted scheduled off-host backups and regular restore drills; external log policy and TLS review; periodic dependency updates; orphan-file audits after crashes. If history grows substantially, add streaming/cursor exports and bounded database-side report aggregation. Exports currently cap at 5,000 records, reporting reads owner history into memory, and backup checksums read files into memory. Optional future hardening includes malware scanning and signed backup manifests. None of these imply AI, OCR, Outlook ingestion or new financial modules.
 
-
 ## Work-management Phase 04 backup extension
 
 The combined tool now protects notes, revision/activity history and work attachment
@@ -286,7 +285,6 @@ The final schema-diff check returned an empty migration after removing the unuse
 The combined follow-up regression run also passed 49 project/relationship/note/attachment/date/reliability checks, including concurrent edits and a 1,000-task synthetic workload. Temporary browser/fixture services were stopped after verification; their isolated volumes and the pre-cleanup backup were retained.
 
 Correction to the initial cleanup assessment: `ActivityVocab.lastPracticed` is required for Japanese per-activity review scheduling and has been restored by `20261118122000_restore_activity_review_timers`. Its former lack of callers was missing behavior, not an obsolete feature. Exact saved-session word history restores known timers; unknown dates stay due for review. The field is now written on practice save and used for 14-day review selection without changing ratings, borders or averages.
-
 
 ## Finance refinements — account balances and expense-based reimbursements
 
@@ -409,3 +407,41 @@ and `finance-refinements.browser.mjs`
 Database fixtures roll back; browser mutations are mocked. No real income,
 expense, transfer or balance was created for verification. Physical iPhone testing
 and production NAS performance remain manual checks.
+
+## Statement allocations and outstanding records
+
+Statement rows can allocate their full signed amount across several existing
+records, and a record can receive several statement rows over time. Allocations
+live in the existing `FinancialMatch` ledger (`kind=STATEMENT`); they never add
+money movements. `FinancialImportEntry.transactionId` remains a compatibility
+projection for a single target; split rows use their allocation links.
+
+A row may stay unmatched, but once allocated its positive allocations must sum
+exactly to its absolute CSV amount. Owner, account, currency, direction and record
+type must agree. All confirmed allocations across every import share the record's
+capacity. Each transfer movement has its own capacity, so outgoing and incoming
+account statements can independently match the two sides. Partially matched
+records remain available; fully matched records are omitted from new suggestions.
+Existing selections remain visible while viewing/editing their own row.
+
+Saving uses exact integer monetary units and serializable transactions, with a
+per-user allocation lock. Migration `20261204120000_statement_allocations` reuses
+existing records/links, backfills old direct-only statement links, adds an index
+and deferred database guards for row totals and per-record capacity. Existing
+historical overmatching is not silently deleted or rewritten; unlink/correct
+such matches before assigning more money to that record. Match events preserve
+allocation changes. Any statement-linked record, including a partially matched
+one, keeps the existing protection against changing financial facts; notes remain
+editable through the existing notes path.
+
+Income, expense and transfer histories have an outstanding-statement quick
+filter (including partial records) and partial/full badges. Statement rows default
+to Unmatched; progress bars summarize saved matches. Import history sorts by
+latest covered period, not upload time. Periods are editable separately, with
+revision checks and validation that every source row stays inside the period.
+
+Regression coverage: `tests/statement-allocations.integration.mjs` exercises split
+rows, installments, both transfer accounts, cross-import/concurrent limits,
+foreign owner/account/currency/direction rejection, retries, unlinking, period
+edits, filters, candidate exhaustion and direct database constraint enforcement.
+Run with `RUN_STATEMENT_ALLOCATIONS_DB_TEST=1` only in disposable test data.

@@ -174,11 +174,11 @@ test(
             );
             assert.deepEqual(
               new Set(batch.rows[0].candidates.map((row) => row.id)),
-              new Set([expense.id, identical.id]),
+              new Set([expense.id, identical.id, transfer.id]),
             );
             assert.deepEqual(
-              batch.rows[1].candidates.map((row) => row.id),
-              [income.id],
+              new Set(batch.rows[1].candidates.map((row) => row.id)),
+              new Set([income.id, refund.id, inbound.id]),
             );
             await assert.rejects(
               services.statements.commitStatement(batch.id, {
@@ -188,7 +188,23 @@ test(
             );
             const patch = (row, review = row.review, action = "MATCH") => ({
               expectedRevision: batch.revision,
-              rows: [{ id: row.id, action, review }],
+              rows: [
+                {
+                  id: row.id,
+                  action,
+                  review: {
+                    ...review,
+                    allocations: review.matchId
+                      ? [
+                          {
+                            transactionId: review.matchId,
+                            amount: review.amount.replace(/^-/, ""),
+                          },
+                        ]
+                      : [],
+                  },
+                },
+              ],
             });
             await assert.rejects(
               services.statements.updateStatement(
@@ -222,7 +238,7 @@ test(
                   matchId: wrongAccount.id,
                 }),
               ),
-              /same signed amount/i,
+              /owned|account|direction/i,
             );
             assert.equal(
               (await services.transactions.getTransaction(expense.id))
@@ -305,6 +321,12 @@ test(
                 action: "MATCH",
                 review: {
                   ...row.review,
+                  allocations: [
+                    {
+                      transactionId: ids[index],
+                      amount: row.review.amount.replace(/^-/, ""),
+                    },
+                  ],
                   matchId: ids[index],
                   type: index > 1 ? "TRANSFER" : row.review.type,
                 },
@@ -591,7 +613,7 @@ test(
                   review: { ...row.review, matchId: identical.id },
                 })),
               }),
-              /same financial record/i,
+              /exceed/i,
             );
             assert.equal(
               (await services.statements.getStatement(duplicate.id)).status,
@@ -602,7 +624,10 @@ test(
           },
           { timeout: 120000 },
         ),
-        (error) => error === rollback,
+        (error) => {
+          if (error !== rollback) throw error;
+          return true;
+        },
       );
     } finally {
       if (previous === undefined) delete process.env.FINANCE_UPLOAD_DIR;

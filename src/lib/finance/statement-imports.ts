@@ -1,4 +1,13 @@
-import { CURRENCIES, FinanceValidationError, financeId, type FinanceAccount } from "./validation";
+import {
+  allocationInput,
+  type StatementAllocation,
+} from "./statement-allocation";
+import {
+  CURRENCIES,
+  FinanceValidationError,
+  financeId,
+  type FinanceAccount,
+} from "./validation";
 import { TRANSACTION_TYPES, type TransactionType } from "./transactions";
 import {
   DATE_FORMATS,
@@ -40,6 +49,7 @@ export interface ImportMapping {
   confirmed: boolean;
 }
 export interface ImportReview {
+  allocations?: StatementAllocation[];
   date: string;
   description: string;
   amount: string;
@@ -55,6 +65,7 @@ export interface ImportReview {
   allowDuplicate: boolean;
 }
 export interface ImportCandidate {
+  remainingAmount?: string;
   id: number;
   date: string;
   description: string;
@@ -66,6 +77,7 @@ export interface ImportCandidate {
   otherAccount: string | null;
 }
 export interface ImportRow {
+  allocations?: StatementAllocation[];
   id: number;
   rowNumber: number;
   original: { cells: string[]; line: number };
@@ -88,7 +100,9 @@ export interface ImportBatch {
   createdAt: string;
   completedAt: string | null;
   headers: string[];
-  parsing: (CsvParsing & { detectedDelimiter?: string; detectedEncoding?: string }) | null;
+  parsing:
+    | (CsvParsing & { detectedDelimiter?: string; detectedEncoding?: string })
+    | null;
   mapping: ImportMapping | null;
   rows: ImportRow[];
   documentAvailable: boolean;
@@ -117,11 +131,14 @@ export function strictObject(value: unknown, fields: string[]) {
     Array.isArray(value) ||
     Object.keys(value).some((key) => !fields.includes(key))
   )
-    throw new FinanceValidationError("The statement request contains unsupported fields.");
+    throw new FinanceValidationError(
+      "The statement request contains unsupported fields.",
+    );
   return value as Record<string, unknown>;
 }
 export function statementId(value: unknown) {
-  if (typeof value !== "number") throw new FinanceValidationError("Choose a valid record.");
+  if (typeof value !== "number")
+    throw new FinanceValidationError("Choose a valid record.");
   return financeId(String(value));
 }
 function optionalId(value: unknown) {
@@ -189,28 +206,48 @@ export function mappingInput(value: unknown, width: number): ImportMapping {
   const column = (key: string, required = false) => {
     const index = body[key];
     if (index == null && !required) return null;
-    if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= width)
-      throw new FinanceValidationError(`Choose a valid ${key.replace("Column", " column")}.`);
+    if (
+      typeof index !== "number" ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= width
+    )
+      throw new FinanceValidationError(
+        `Choose a valid ${key.replace("Column", " column")}.`,
+      );
     return index;
   };
   if (body.amountMode !== "SIGNED" && body.amountMode !== "DEBIT_CREDIT")
-    throw new FinanceValidationError("Choose signed amounts or debit/credit columns.");
+    throw new FinanceValidationError(
+      "Choose signed amounts or debit/credit columns.",
+    );
   if (
-    !["INFLOW_POSITIVE", "OUTFLOW_POSITIVE"].includes(String(body.signConvention)) ||
+    !["INFLOW_POSITIVE", "OUTFLOW_POSITIVE"].includes(
+      String(body.signConvention),
+    ) ||
     !["OUTFLOW", "INFLOW"].includes(String(body.debitDirection))
   )
-    throw new FinanceValidationError("Confirm the statement's amount direction convention.");
+    throw new FinanceValidationError(
+      "Confirm the statement's amount direction convention.",
+    );
   if (body.confirmed !== true)
     throw new FinanceValidationError(
       "Confirm how this statement's amounts affect the selected account before previewing.",
     );
-  if (typeof body.dateFormat !== "string" || !Object.hasOwn(DATE_FORMATS, body.dateFormat))
+  if (
+    typeof body.dateFormat !== "string" ||
+    !Object.hasOwn(DATE_FORMATS, body.dateFormat)
+  )
     throw new FinanceValidationError("Choose an explicit date format.");
   if (body.decimal !== "." && body.decimal !== ",")
     throw new FinanceValidationError("Choose dot or comma decimals.");
   if (
-    !["REVIEW", "EXPENSE", "TRANSFER", "ADJUSTMENT"].includes(String(body.outflowType)) ||
-    !["REVIEW", "INCOME", "REFUND", "TRANSFER", "ADJUSTMENT"].includes(String(body.inflowType))
+    !["REVIEW", "EXPENSE", "TRANSFER", "ADJUSTMENT"].includes(
+      String(body.outflowType),
+    ) ||
+    !["REVIEW", "INCOME", "REFUND", "TRANSFER", "ADJUSTMENT"].includes(
+      String(body.inflowType),
+    )
   )
     throw new FinanceValidationError(
       "Choose valid suggested types for money leaving/entering the account.",
@@ -226,11 +263,18 @@ export function mappingInput(value: unknown, width: number): ImportMapping {
       typeof item.type !== "string" ||
       !Object.hasOwn(TRANSACTION_TYPES, item.type)
     )
-      throw new FinanceValidationError("Each CSV type mapping needs a value and transaction type.");
+      throw new FinanceValidationError(
+        "Each CSV type mapping needs a value and transaction type.",
+      );
     return { value: item.value.trim(), type: item.type as TransactionType };
   });
-  if (new Set(typeRules.map((rule) => normalizedText(rule.value))).size !== typeRules.length)
-    throw new FinanceValidationError("CSV type mappings must use distinct values.");
+  if (
+    new Set(typeRules.map((rule) => normalizedText(rule.value))).size !==
+    typeRules.length
+  )
+    throw new FinanceValidationError(
+      "CSV type mappings must use distinct values.",
+    );
   const result: ImportMapping = {
     dateColumn: column("dateColumn", true)!,
     descriptionColumn: column("descriptionColumn", true)!,
@@ -255,12 +299,21 @@ export function mappingInput(value: unknown, width: number): ImportMapping {
     typeRules,
     confirmed: true,
   };
-  if (result.amountMode === "DEBIT_CREDIT" && result.debitColumn === result.creditColumn)
-    throw new FinanceValidationError("Debit and credit must use different columns.");
+  if (
+    result.amountMode === "DEBIT_CREDIT" &&
+    result.debitColumn === result.creditColumn
+  )
+    throw new FinanceValidationError(
+      "Debit and credit must use different columns.",
+    );
   return result;
 }
 export function normalizedText(value: string) {
-  return value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en-CA");
+  return value
+    .normalize("NFKC")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLocaleLowerCase("en-CA");
 }
 export function reviewInput(value: unknown): ImportReview {
   const body = strictObject(value, [
@@ -277,20 +330,31 @@ export function reviewInput(value: unknown): ImportReview {
     "otherAmount",
     "matchId",
     "allowDuplicate",
+    "allocations",
   ]);
   const text = (key: string, max: number) => {
-    if (typeof body[key] !== "string" || body[key].length > max || body[key].includes("\0"))
+    if (
+      typeof body[key] !== "string" ||
+      body[key].length > max ||
+      body[key].includes("\0")
+    )
       throw new FinanceValidationError(`Invalid ${key} field.`);
     return body[key].trim();
   };
   if (
     body.type !== null &&
-    (typeof body.type !== "string" || !Object.hasOwn(TRANSACTION_TYPES, body.type))
+    (typeof body.type !== "string" ||
+      !Object.hasOwn(TRANSACTION_TYPES, body.type))
   )
     throw new FinanceValidationError("Choose a valid transaction type.");
   if (typeof body.allowDuplicate !== "boolean")
-    throw new FinanceValidationError("Duplicate confirmation must be true or false.");
+    throw new FinanceValidationError(
+      "Duplicate confirmation must be true or false.",
+    );
   return {
+    ...(body.allocations !== undefined
+      ? { allocations: allocationInput(body.allocations) }
+      : {}),
     date: text("date", 100),
     description: text("description", 10000),
     amount: text("amount", 100),
@@ -311,7 +375,8 @@ export function mappedReview(
   mapping: ImportMapping,
   currency: string,
 ): ImportReview {
-  const cell = (index: number | null) => (index === null ? "" : (cells[index] ?? "").trim());
+  const cell = (index: number | null) =>
+    index === null ? "" : (cells[index] ?? "").trim();
   const rowCurrency = cell(mapping.currencyColumn).toUpperCase() || currency;
   let amount = cell(mapping.amountColumn);
   try {
@@ -321,15 +386,21 @@ export function mappedReview(
         amount = amount.startsWith("-") ? amount.slice(1) : `-${amount}`;
     } else {
       const debit = cell(mapping.debitColumn)
-        ? statementAmount(cell(mapping.debitColumn), mapping.decimal, rowCurrency).replace(/^-/, "")
+        ? statementAmount(
+            cell(mapping.debitColumn),
+            mapping.decimal,
+            rowCurrency,
+          ).replace(/^-/, "")
         : "0.0000";
       const credit = cell(mapping.creditColumn)
-        ? statementAmount(cell(mapping.creditColumn), mapping.decimal, rowCurrency).replace(
-            /^-/,
-            "",
-          )
+        ? statementAmount(
+            cell(mapping.creditColumn),
+            mapping.decimal,
+            rowCurrency,
+          ).replace(/^-/, "")
         : "0.0000";
-      if (debit !== "0.0000" && credit !== "0.0000") amount = "Both debit and credit are non-zero";
+      if (debit !== "0.0000" && credit !== "0.0000")
+        amount = "Both debit and credit are non-zero";
       else if (debit === "0.0000" && credit === "0.0000") amount = "0.0000";
       else {
         const outflow =
@@ -352,7 +423,9 @@ export function mappedReview(
     /* Keep the source value visible for correction. */
   }
   const rawType = cell(mapping.typeColumn),
-    rule = mapping.typeRules.find((rule) => normalizedText(rule.value) === normalizedText(rawType));
+    rule = mapping.typeRules.find(
+      (rule) => normalizedText(rule.value) === normalizedText(rawType),
+    );
   const suggestedType = rawType
     ? (rule?.type ?? "REVIEW")
     : amount.startsWith("-")

@@ -1,3 +1,9 @@
+import {
+  reviewAllocations,
+  validateRowAllocation,
+  allocationTotal,
+} from "./statement-allocation";
+import { moneyUnits, moneyText } from "./money.mjs";
 import { auditedCommand } from "@/lib/audit/command";
 import {
   FIXED_STATEMENT_MAPPING,
@@ -40,7 +46,15 @@ type DB = Prisma.TransactionClient;
 const include = () =>
   ({
     account: { select: accountSelect },
-    entries: { orderBy: { id: "asc" as const } },
+    entries: {
+      orderBy: { id: "asc" as const },
+      include: {
+        matches: {
+          where: { kind: "STATEMENT" as const, status: "CONFIRMED" as const },
+          select: { transactionId: true, amount: true },
+        },
+      },
+    },
     documents: {
       where: {
         userId: financeUserId(),
@@ -142,6 +156,127 @@ function checkRevision(batch: Batch, value: unknown) {
       "This import changed since you opened it. Reload it before saving or importing.",
       409,
     );
+}
+async function fixedCatalog(db: DB, batch: Batch) {
+  // Filter by remaining capacity in SQL before limiting suggestions. Paid records
+  // from old periods must not hide outstanding records further down the list.
+  const ids = await db.$queryRaw<{ id: number }[]>`
+    SELECT t.id FROM "FinancialTransaction" t
+    LEFT JOIN LATERAL (SELECT coalesce(sum(m.amount),0) AS used FROM "FinancialMatch" m
+      WHERE m."transactionId"=t.id AND m."userId"=t."userId" AND m.kind='STATEMENT' AND m.status='CONFIRMED') a ON true
+    WHERE t."userId"=${financeUserId()} AND t."accountId"=${batch.accountId}
+      AND t.currency=${batch.account.currency} AND t."excludedAmount"=0
+      AND t.type IN ('INCOME','EXPENSE','REFUND','TRANSFER')
+      AND (abs(t.amount)>a.used OR EXISTS (SELECT 1 FROM "FinancialMatch" m
+        JOIN "FinancialImportEntry" e ON e.id=m."importEntryId"
+        WHERE m."transactionId"=t.id AND m."userId"=t."userId" AND m.kind='STATEMENT' AND m.status='CONFIRMED' AND e."importId"=${batch.id}))
+    ORDER BY EXISTS (SELECT 1 FROM "FinancialMatch" m JOIN "FinancialImportEntry" e ON e.id=m."importEntryId" WHERE m."transactionId"=t.id AND m."userId"=t."userId" AND m.kind='STATEMENT' AND m.status='CONFIRMED' AND e."importId"=${batch.id}) DESC,t."occurredOn" DESC,t.id DESC LIMIT 5000`;
+  const rows = await db.financialTransaction.findMany({
+    where: { userId: financeUserId(), id: { in: ids.map((item) => item.id) } },
+    include: candidateInclude(),
+  });
+  const amounts = await db.financialMatch.groupBy({
+    by: ["transactionId"],
+    where: {
+      userId: financeUserId(),
+      kind: "STATEMENT",
+      status: "CONFIRMED",
+      transactionId: { in: ids.map((item) => item.id) },
+    },
+    _sum: { amount: true },
+  });
+  const used = new Map(
+    amounts.map((item) => [
+      item.transactionId,
+      item._sum.amount?.toFixed(4) ?? "0",
+    ]),
+  );
+  return rows.map((item) => ({
+    item,
+    used: moneyUnits(used.get(item.id) ?? "0"),
+  }));
+}
+function fixedRow(
+  batch: Batch,
+  entry: Entry,
+  catalog: Awaited<ReturnType<typeof fixedCatalog>>,
+): ImportRow {
+  const review = reviewInput(entry.normalized);
+  const errors: string[] = [];
+  try {
+    assertFixedReview(
+      fixedReview(original(entry).cells, batch.account.currency),
+      review,
+    );
+    validateRowAllocation(review);
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : "Invalid allocation.");
+  }
+  const negative = review.amount.startsWith("-");
+  const allocations = entry.matches.map((match) => ({
+    transactionId: match.transactionId!,
+    amount: match.amount.toFixed(4),
+  }));
+  const selectedIds = new Set(
+    reviewAllocations(review).map((item) => item.transactionId),
+  );
+  const candidates: ImportCandidate[] = catalog
+    .flatMap(({ item, used }) => {
+      if (
+        item.amount.isNegative() !== negative ||
+        !(
+          negative ? ["EXPENSE", "TRANSFER"] : ["INCOME", "REFUND", "TRANSFER"]
+        ).includes(item.type)
+      )
+        return [];
+      const own = entry.matches
+        .filter((match) => match.transactionId === item.id)
+        .reduce(
+          (total, match) => total + moneyUnits(match.amount.toFixed(4)),
+          BigInt(0),
+        );
+      const remaining = moneyUnits(item.amount.abs().toFixed(4)) - used + own;
+      if (remaining <= BigInt(0)) return [];
+      return [
+        {
+          id: item.id,
+          date: item.occurredOn.toISOString().slice(0, 10),
+          description: item.description,
+          amount: item.amount.toFixed(4),
+          remainingAmount: moneyText(remaining),
+          currency: item.currency,
+          type: item.type,
+          source: item.source,
+          confidence: "POSSIBLE" as const,
+          otherAccount:
+            item.transfer?.transactions.find(
+              (leg) => leg.accountId !== batch.accountId,
+            )?.account.name ?? null,
+        },
+      ];
+    })
+    .sort(
+      (a, b) =>
+        Number(selectedIds.has(b.id)) - Number(selectedIds.has(a.id)) ||
+        Math.abs(Date.parse(a.date) - Date.parse(review.date)) -
+          Math.abs(Date.parse(b.date) - Date.parse(review.date)) ||
+        b.id - a.id,
+    )
+    .slice(0, 1000);
+  return {
+    id: entry.id,
+    rowNumber: entry.rowNumber ?? 0,
+    original: original(entry),
+    action: entry.action as ImportAction,
+    transactionId: entry.transactionId,
+    review,
+    allocations,
+    candidates,
+    candidateOptions: candidates,
+    errors,
+    warnings: [],
+    duplicateOf: null,
+  };
 }
 async function candidates(
   db: DB,
@@ -571,6 +706,7 @@ async function serialize(
   defaults = false,
 ): Promise<ImportBatch> {
   const refs = await references(db),
+    catalog = batch.matchingOnly ? await fixedCatalog(db, batch) : null,
     rows: ImportRow[] = [],
     first = new Map<string, number>(),
     identifiers = new Map<string, number>();
@@ -591,7 +727,11 @@ async function serialize(
       identifiers.set(review.reference, entry.rowNumber ?? 0);
     if (key && entry.action !== "SKIP" && !first.has(key))
       first.set(key, entry.rowNumber ?? 0);
-    rows.push(await analyze(db, batch, entry, refs, duplicateOf, defaults));
+    rows.push(
+      catalog && entry.normalized
+        ? fixedRow(batch, entry, catalog)
+        : await analyze(db, batch, entry, refs, duplicateOf, defaults),
+    );
   }
   return {
     id: batch.id,
@@ -760,96 +900,172 @@ export async function createStatement(
 }
 // Save only links: a partially matched statement never creates money movements.
 async function saveStatementMatches(db: DB, batch: Batch) {
-  const refs = await references(db),
-    selectedIds = new Set<number>();
-  const checkedRows = [];
-  for (const entry of batch.entries) {
-    const checked = await analyze(db, batch, entry, refs, null);
-    if (checked.errors.length)
-      throw new FinanceValidationError(
-        `Row ${entry.rowNumber}: ${checked.errors.join(" ")}`,
-        409,
+  // One lock per owner serializes competing allocations across separate imports.
+  await db.$executeRaw`SELECT pg_advisory_xact_lock(94751, ${financeUserId()}::integer)`;
+  const rows = batch.entries.map((entry) => {
+    const review = reviewInput(entry.normalized);
+    assertFixedReview(
+      fixedReview(original(entry).cells, batch.account.currency),
+      review,
+    );
+    return { entry, review, allocations: validateRowAllocation(review) };
+  });
+  const requested = new Map<number, bigint>();
+  for (const row of rows)
+    for (const allocation of row.allocations)
+      requested.set(
+        allocation.transactionId,
+        (requested.get(allocation.transactionId) ?? BigInt(0)) +
+          moneyUnits(allocation.amount),
       );
-    const row = checked.review!;
-    if (row.matchId && selectedIds.has(row.matchId))
-      throw new FinanceValidationError(
-        "Two statement rows cannot use the same financial record.",
-        409,
+  const transactions = await db.financialTransaction.findMany({
+    where: {
+      userId: financeUserId(),
+      id: { in: [...requested.keys()] },
+      accountId: batch.accountId,
+      currency: batch.account.currency,
+      excludedAmount: 0,
+    },
+  });
+  const others = await db.financialMatch.groupBy({
+    by: ["transactionId"],
+    where: {
+      userId: financeUserId(),
+      kind: "STATEMENT",
+      status: "CONFIRMED",
+      transactionId: { in: [...requested.keys()] },
+      importEntry: { importId: { not: batch.id } },
+    },
+    _sum: { amount: true },
+  });
+  const used = new Map(
+    others.map((item) => [
+      item.transactionId,
+      moneyUnits(item._sum.amount?.toFixed(4) ?? "0"),
+    ]),
+  );
+  for (const row of rows)
+    for (const allocation of row.allocations) {
+      const transaction = transactions.find(
+        (item) => item.id === allocation.transactionId,
       );
-    if (row.matchId) selectedIds.add(row.matchId);
-    checkedRows.push({ entry, row });
-  }
-  let changed = false;
-  for (const { entry, row } of checkedRows) {
+      const negative = row.review.amount.startsWith("-");
+      if (
+        !transaction ||
+        transaction.amount.isNegative() !== negative ||
+        !(
+          negative ? ["EXPENSE", "TRANSFER"] : ["INCOME", "REFUND", "TRANSFER"]
+        ).includes(transaction.type)
+      )
+        throw new FinanceValidationError(
+          `Row ${row.entry.rowNumber}: Choose an owned record on this account with the same currency and direction.`,
+          409,
+        );
+      if (
+        (requested.get(transaction.id) ?? BigInt(0)) +
+          (used.get(transaction.id) ?? BigInt(0)) >
+        moneyUnits(transaction.amount.abs().toFixed(4))
+      )
+        throw new FinanceValidationError(
+          `Allocations exceed the remaining amount of ${transaction.description}.`,
+          409,
+        );
+    }
+  // Remove changed links first so moving an allocation between rows is atomic.
+  for (const row of rows) {
     const links = await db.financialMatch.findMany({
       where: {
         userId: financeUserId(),
-        importEntryId: entry.id,
         kind: "STATEMENT",
         status: "CONFIRMED",
+        importEntryId: row.entry.id,
       },
     });
-    for (const link of links) {
-      if (link.transactionId === row.matchId) continue;
-      await writeMatch(db, {
-        kind: "STATEMENT",
-        sourceId: entry.id,
-        transactionId: link.transactionId!,
-        amount: link.amount.toFixed(4),
-        currency: link.currency,
-        status: "UNLINKED",
-        snapshot: link.sourceSnapshot ?? {},
-        action: "UNLINK",
-        note: "Statement match changed",
-      });
-      changed = true;
-    }
-    if (
-      row.matchId &&
-      !links.some((link) => link.transactionId === row.matchId)
-    ) {
-      await writeMatch(db, {
-        kind: "STATEMENT",
-        sourceId: entry.id,
-        transactionId: row.matchId,
-        amount: row.amount.replace(/^-/, ""),
-        currency: row.currency,
-        status: "CONFIRMED",
-        snapshot: json({
-          ...row,
-          label: row.description,
-          signedAmount: row.amount,
-          accountId: batch.accountId,
-          origin: "import",
-        }),
-        action: "CONFIRM",
-        note: "Statement row matched",
-      });
-      changed = true;
-    }
-    if (entry.transactionId !== row.matchId) {
-      await db.financialImportEntry.update({
-        where: { id: entry.id },
-        data: {
-          transactionId: row.matchId,
-          sourceIdentifier: row.reference || null,
-        },
-      });
-      changed = true;
-    }
+    for (const link of links)
+      if (
+        !row.allocations.some(
+          (allocation) =>
+            allocation.transactionId === link.transactionId &&
+            allocation.amount === link.amount.toFixed(4),
+        )
+      )
+        await writeMatch(db, {
+          kind: "STATEMENT",
+          sourceId: row.entry.id,
+          transactionId: link.transactionId!,
+          amount: link.amount.toFixed(4),
+          currency: link.currency,
+          status: "UNLINKED",
+          snapshot: link.sourceSnapshot as Prisma.InputJsonValue,
+          action: "UNLINK",
+          note: "Statement allocation changed",
+        });
   }
-  if (selectedIds.size && batch.status === "DRAFT") {
+  for (const row of rows) {
+    for (const allocation of row.allocations) {
+      const old = row.entry.matches.find(
+        (match) =>
+          match.transactionId === allocation.transactionId &&
+          match.amount.toFixed(4) === allocation.amount,
+      );
+      if (!old)
+        await writeMatch(db, {
+          kind: "STATEMENT",
+          sourceId: row.entry.id,
+          transactionId: allocation.transactionId,
+          amount: allocation.amount,
+          currency: batch.account.currency,
+          status: "CONFIRMED",
+          snapshot: json({
+            label: row.review.description,
+            signedAmount: row.review.amount,
+            accountId: batch.accountId,
+            origin: "import",
+          }),
+          action: "CONFIRM",
+          note: "Statement amount allocated",
+        });
+    }
+    await db.financialImportEntry.update({
+      where: { id: row.entry.id },
+      data: {
+        transactionId:
+          row.allocations.length === 1
+            ? row.allocations[0].transactionId
+            : null,
+        sourceIdentifier: row.review.reference || null,
+        normalized: json({
+          ...row.review,
+          matchId:
+            row.allocations.length === 1
+              ? row.allocations[0].transactionId
+              : null,
+          allocations: row.allocations,
+        }),
+      },
+    });
+  }
+  if (requested.size && batch.status === "DRAFT")
     await db.financialImport.update({
       where: { id: batch.id },
       data: { status: "COMPLETED", completedAt: new Date() },
     });
-    changed = true;
-  }
-  return changed;
+  return requested.size > 0;
 }
 export async function updateStatement(id: number, value: unknown) {
-  const body = strictObject(value, ["expectedRevision", "mapping", "rows"]);
-  if ((body.mapping === undefined) === (body.rows === undefined))
+  const body = strictObject(value, [
+    "expectedRevision",
+    "mapping",
+    "rows",
+    "periodStart",
+    "periodEnd",
+  ]);
+  const changingPeriod =
+    body.periodStart !== undefined || body.periodEnd !== undefined;
+  if (
+    !changingPeriod &&
+    (body.mapping === undefined) === (body.rows === undefined)
+  )
     throw new FinanceValidationError(
       "Save either column mapping or reviewed rows.",
     );
@@ -868,6 +1084,36 @@ export async function updateStatement(id: number, value: unknown) {
         async () => {
           let batch = await findBatch(db, id);
           checkRevision(batch, body.expectedRevision);
+          if (changingPeriod) {
+            if (body.mapping !== undefined || body.rows !== undefined)
+              throw new FinanceValidationError(
+                "Save the period separately from row matches.",
+              );
+            const start = calendarDate(body.periodStart, "Period start"),
+              end = calendarDate(body.periodEnd, "Period end");
+            if (start > end)
+              throw new FinanceValidationError(
+                "Period start must not be after its end.",
+              );
+            for (const entry of batch.entries) {
+              const date = (entry.normalized as unknown as ImportReview | null)
+                ?.date;
+              if (date && (date < start || date > end))
+                throw new FinanceValidationError(
+                  `The period must include row ${entry.rowNumber} (${date}).`,
+                );
+            }
+            await db.financialImport.update({
+              where: { id, userId: financeUserId() },
+              data: {
+                periodStart: new Date(`${start}T00:00:00Z`),
+                periodEnd: new Date(`${end}T00:00:00Z`),
+                revision: { increment: 1 },
+              },
+            });
+            return serialize(db, await findBatch(db, id));
+          }
+
           if (batch.status !== "DRAFT" && !batch.matchingOnly)
             throw new FinanceValidationError(
               "Completed imports are read-only.",
@@ -1093,7 +1339,10 @@ export async function commitStatement(id: number, value: unknown) {
                 if (
                   !batch.entries.some(
                     (entry) =>
-                      (entry.normalized as unknown as ImportReview)?.matchId,
+                      entry.normalized &&
+                      reviewAllocations(
+                        entry.normalized as unknown as ImportReview,
+                      ).length > 0,
                   )
                 )
                   throw new FinanceValidationError(
@@ -1295,10 +1544,22 @@ export async function listStatements(params: URLSearchParams) {
         include: {
           account: { select: accountSelect },
           entries: {
-            select: { action: true, transactionId: true, normalized: true },
+            select: {
+              action: true,
+              transactionId: true,
+              normalized: true,
+              matches: {
+                where: { kind: "STATEMENT", status: "CONFIRMED" },
+                select: { id: true },
+              },
+            },
           },
         },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        orderBy: [
+          { periodEnd: { sort: "desc", nulls: "last" } },
+          { periodStart: { sort: "desc", nulls: "last" } },
+          { id: "desc" },
+        ],
         take: 20,
         skip: (page - 1) * 20,
       });
@@ -1313,16 +1574,18 @@ export async function listStatements(params: URLSearchParams) {
           periodStart: batch.periodStart?.toISOString().slice(0, 10) ?? null,
           periodEnd: batch.periodEnd?.toISOString().slice(0, 10) ?? null,
           matchedCount: batch.entries.filter(
-            (row) => row.transactionId !== null,
+            (row) => row.matches.length > 0 || row.transactionId !== null,
           ).length,
           remainingCount: batch.entries.filter(
             (row) =>
+              row.matches.length === 0 &&
               row.transactionId === null &&
               !(row.normalized as unknown as ImportReview)?.matchId &&
               row.action !== "SKIP",
           ).length,
           selectedCount: batch.entries.filter(
             (row) =>
+              row.matches.length > 0 ||
               row.transactionId !== null ||
               !!(row.normalized as unknown as ImportReview)?.matchId,
           ).length,

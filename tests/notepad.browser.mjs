@@ -183,9 +183,11 @@ test(
         body: prefix + " <script>window.badNote=true</script>",
         creationKey: randomUUID(),
       });
-      await page
-        .getByLabel("Search notes", { exact: true })
-        .fill("needle-at-end");
+      await page.reload();
+      assert.equal(
+        await page.getByLabel("Search notes", { exact: true }).count(),
+        0,
+      );
       const longCard = page.getByRole("article", {
         name: `Note ${long.id}`,
         exact: true,
@@ -194,7 +196,6 @@ test(
         .getByRole("button", { name: "Expand", exact: true })
         .click();
       assert.ok((await longCard.innerText()).includes("needle-at-end"));
-      await page.getByLabel("Search notes", { exact: true }).fill(prefix);
       await page
         .getByRole("article", { name: `Note ${plain.id}`, exact: true })
         .waitFor();

@@ -1,3 +1,4 @@
+import { accountModules } from "./helpers/accounts.mjs";
 import { timeZoneTestDependency } from "./helpers/time-zone.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,13 +7,16 @@ import { createRequire } from "node:module";
 import ts from "typescript";
 const require = createRequire(import.meta.url);
 function load(file, deps = {}) {
-  const compiled = ts.transpileModule(fs.readFileSync(new URL(file, import.meta.url), "utf8"), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2017,
-      esModuleInterop: true,
+  const compiled = ts.transpileModule(
+    fs.readFileSync(new URL(file, import.meta.url), "utf8"),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2017,
+        esModuleInterop: true,
+      },
     },
-  }).outputText;
+  ).outputText;
   const exports = {};
   new Function("exports", "require", compiled)(
     exports,
@@ -21,12 +25,18 @@ function load(file, deps = {}) {
   return exports;
 }
 const validation = load("../src/lib/finance/validation.ts");
-const transactions = load("../src/lib/finance/transactions.ts", { "./validation": validation });
+const transactions = load("../src/lib/finance/transactions.ts", {
+  "./validation": validation,
+});
 const csv = load("../src/lib/finance/statement-csv.ts", {
   "./validation": validation,
   "./transactions": transactions,
 });
 const imports = load("../src/lib/finance/statement-imports.ts", {
+  "./statement-allocation": accountModules(
+    {},
+    { "./validation": validation },
+  ).load("src/lib/finance/statement-allocation.ts"),
   "./validation": validation,
   "./transactions": transactions,
   "./statement-csv": csv,
@@ -70,25 +80,33 @@ test("CSV variations preserve source cells, quoting, line numbers and encodings"
   assert.equal(parsed.rows[1].cells[1], "Multi\nline");
   assert.equal(
     csv.parseStatement(
-      Buffer.from("sep=;\nDate;Description;Amount\n06/11/2026;Épicerie;12,50\n"),
+      Buffer.from(
+        "sep=;\nDate;Description;Amount\n06/11/2026;Épicerie;12,50\n",
+      ),
       parsing,
     ).parsing.detectedDelimiter,
     ";",
   );
   assert.equal(
     csv.parseStatement(
-      Buffer.from("sep=;\nDate;Description;Amount\n06/11/2026;Épicerie;12,50\n"),
+      Buffer.from(
+        "sep=;\nDate;Description;Amount\n06/11/2026;Épicerie;12,50\n",
+      ),
       parsing,
     ).rows[0].line,
     3,
   );
   assert.equal(
-    csv.parseStatement(Buffer.from("Date\tDescription\tAmount\n2026-11-06\tStore\t-2\n"), parsing)
-      .parsing.detectedDelimiter,
+    csv.parseStatement(
+      Buffer.from("Date\tDescription\tAmount\n2026-11-06\tStore\t-2\n"),
+      parsing,
+    ).parsing.detectedDelimiter,
     "\t",
   );
   const prefaced = csv.parseStatement(
-    Buffer.from("Account statement\n\nDate;Description;Amount\n2026-11-06;Store;-2\n"),
+    Buffer.from(
+      "Account statement\n\nDate;Description;Amount\n2026-11-06;Store;-2\n",
+    ),
     { ...parsing, headerRow: 3 },
   );
   assert.equal(prefaced.rows[0].line, 4);
@@ -97,10 +115,14 @@ test("CSV variations preserve source cells, quoting, line numbers and encodings"
     Buffer.from("Date,Description,Amount\n2026-11-06,École,-2", "utf16le"),
   ]);
   assert.equal(csv.parseStatement(utf16, parsing).rows[0].cells[1], "École");
-  const latin = Buffer.from("Date;Description;Amount\n2026-11-06;Caf\xe9;-2", "latin1");
+  const latin = Buffer.from(
+    "Date;Description;Amount\n2026-11-06;Caf\xe9;-2",
+    "latin1",
+  );
   assert.throws(() => csv.parseStatement(latin, parsing), /decode/);
   assert.equal(
-    csv.parseStatement(latin, { ...parsing, encoding: "WINDOWS-1252" }).rows[0].cells[1],
+    csv.parseStatement(latin, { ...parsing, encoding: "WINDOWS-1252" }).rows[0]
+      .cells[1],
     "Café",
   );
   for (const text of [
@@ -183,28 +205,45 @@ test("mapping requires explicit amount conventions and never infers purpose from
     "EXPENSE",
   );
   assert.equal(
-    imports.mappedReview(["2026-11-06", "Card payment", "12.5"], checked, "CAD").type,
+    imports.mappedReview(["2026-11-06", "Card payment", "12.5"], checked, "CAD")
+      .type,
     null,
   );
-  const card = imports.mappingInput({ ...mapping, signConvention: "OUTFLOW_POSITIVE" }, 4);
-  assert.equal(
-    imports.mappedReview(["2026-11-06", "Card purchase", "12.5"], card, "CAD").amount,
-    "-12.5000",
-  );
-  const separate = imports.mappingInput(
-    { ...mapping, amountMode: "DEBIT_CREDIT", amountColumn: null, debitColumn: 2, creditColumn: 3 },
+  const card = imports.mappingInput(
+    { ...mapping, signConvention: "OUTFLOW_POSITIVE" },
     4,
   );
   assert.equal(
-    imports.mappedReview(["2026-11-06", "Debit purchase", "50", ""], separate, "CAD").amount,
+    imports.mappedReview(["2026-11-06", "Card purchase", "12.5"], card, "CAD")
+      .amount,
+    "-12.5000",
+  );
+  const separate = imports.mappingInput(
+    {
+      ...mapping,
+      amountMode: "DEBIT_CREDIT",
+      amountColumn: null,
+      debitColumn: 2,
+      creditColumn: 3,
+    },
+    4,
+  );
+  assert.equal(
+    imports.mappedReview(
+      ["2026-11-06", "Debit purchase", "50", ""],
+      separate,
+      "CAD",
+    ).amount,
     "-50.0000",
   );
   assert.equal(
-    imports.mappedReview(["2026-11-06", "Credit", "0", "1500"], separate, "CAD").amount,
+    imports.mappedReview(["2026-11-06", "Credit", "0", "1500"], separate, "CAD")
+      .amount,
     "1500.0000",
   );
   assert.match(
-    imports.mappedReview(["2026-11-06", "Bad", "5", "5"], separate, "CAD").amount,
+    imports.mappedReview(["2026-11-06", "Bad", "5", "5"], separate, "CAD")
+      .amount,
     /Both debit/,
   );
   assert.match(
@@ -225,7 +264,13 @@ test("mapping requires explicit amount conventions and never infers purpose from
     { amountMode: "DEBIT_CREDIT", debitColumn: 2, creditColumn: 2 },
   ])
     assert.throws(() => imports.mappingInput({ ...mapping, ...patch }, 4));
-  const row = imports.mappedReview(["2026-11-06", "Store", "-12.5"], checked, "CAD");
-  assert.throws(() => imports.reviewInput({ ...row, originalData: { changed: true } }));
+  const row = imports.mappedReview(
+    ["2026-11-06", "Store", "-12.5"],
+    checked,
+    "CAD",
+  );
+  assert.throws(() =>
+    imports.reviewInput({ ...row, originalData: { changed: true } }),
+  );
   assert.throws(() => imports.reviewInput({ ...row, matchId: 2147483648 }));
 });

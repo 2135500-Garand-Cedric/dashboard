@@ -40,6 +40,7 @@ jobs:
       RUN_MULTI_USER_DB_TEST: "1"
       RUN_NOTIFICATION_DB_TEST: "1"
       RUN_EMAIL_DB_TEST: "1"
+      RUN_STATEMENT_ALLOCATIONS_DB_TEST: "1"
       NEXTAUTH_URL: http://localhost:3000
       NEXTAUTH_SECRET: ci-only-session-secret-not-for-deployment
       GITHUB_CLIENT_ID: ci-placeholder
@@ -57,7 +58,7 @@ jobs:
       - name: Verify unit regressions
         run: node --test tests/*.test.mjs
       - name: Verify role policies and database authorization
-        run: node --test --test-concurrency=1 tests/roles.test.mjs tests/roles.integration.mjs tests/module-authority.integration.mjs tests/notepad.test.mjs tests/notepad.integration.mjs tests/auth-security.test.mjs tests/audit-log.test.mjs tests/multi-user.integration.mjs tests/notifications.integration.mjs tests/notification-inbox.integration.mjs tests/email.integration.mjs tests/email-settings.integration.mjs tests/email-server.integration.mjs
+        run: node --test --test-concurrency=1 tests/roles.test.mjs tests/roles.integration.mjs tests/module-authority.integration.mjs tests/notepad.test.mjs tests/notepad.integration.mjs tests/auth-security.test.mjs tests/audit-log.test.mjs tests/multi-user.integration.mjs tests/notifications.integration.mjs tests/notification-inbox.integration.mjs tests/email.integration.mjs tests/email-settings.integration.mjs tests/email-server.integration.mjs tests/statement-allocations.integration.mjs
       - name: Verify live route authorization
         run: |
           npm run dev > /tmp/access-app.log 2>&1 &

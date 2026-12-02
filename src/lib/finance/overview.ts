@@ -16,25 +16,43 @@ export interface OverviewStatement {
   status: string;
   from: string | null;
   to: string | null;
-  rows: { date: string | null; transactionId: number | null }[];
+  rows: {
+    date: string | null;
+    transactionId: number | null;
+    transactionIds?: number[];
+    matched?: boolean;
+  }[];
 }
 export type OverviewData = ReportData & {
   statements?: OverviewStatement[];
   today?: string;
-  reimbursementPlans?: { expenseId: number; person: string; expected: string }[];
+  reimbursementPlans?: {
+    expenseId: number;
+    person: string;
+    expected: string;
+  }[];
 };
-export type FinanceOverviewReport = FinanceReport & { overview: ReturnType<typeof buildOverview> };
+export type FinanceOverviewReport = FinanceReport & {
+  overview: ReturnType<typeof buildOverview>;
+};
 
 // A statement match confirms an existing activity; documents are never extra spending.
-export function buildOverview(data: OverviewData, filters: ReportFilters, recentLimit = 8) {
+export function buildOverview(
+  data: OverviewData,
+  filters: ReportFilters,
+  recentLimit = 8,
+) {
   const accounts = new Map(data.accounts.map((row) => [row.id, row]));
   const categories = new Map(data.categories.map((row) => [row.id, row.name]));
   const sources = new Map(data.sources.map((row) => [row.id, row]));
   const examples = new Set(data.examples.accountIds);
   const includeDataset = (id: number) =>
-    filters.dataset === "all" || (filters.dataset === "examples") === examples.has(id);
+    filters.dataset === "all" ||
+    (filters.dataset === "examples") === examples.has(id);
   const inRange = (date: string) => date >= filters.from && date <= filters.to;
-  const selected = (filters.categoryId ? categoryMovements(data) : data.transactions).filter(
+  const selected = (
+    filters.categoryId ? categoryMovements(data) : data.transactions
+  ).filter(
     (row) =>
       row.currency === filters.currency &&
       (!filters.accountId || row.accountId === filters.accountId) &&
@@ -44,13 +62,31 @@ export function buildOverview(data: OverviewData, filters: ReportFilters, recent
       countedUnits(row) !== BigInt(0),
   );
   const confirmed = data.matches.filter((row) => row.status === "CONFIRMED");
-  const matchedIds = new Set(
-    confirmed.filter((row) => row.kind === "STATEMENT").map((row) => row.transactionId),
-  );
-  const isMatched = (row: ReportTransaction) =>
-    row.statementMatched === true || matchedIds.has(row.id);
+  const statementAmounts = new Map<number, bigint>();
+  for (const link of confirmed.filter(
+    (item) => item.kind === "STATEMENT" && item.transactionId !== null,
+  ))
+    statementAmounts.set(
+      link.transactionId!,
+      (statementAmounts.get(link.transactionId!) ?? BigInt(0)) +
+        moneyUnits(link.amount),
+    );
+  const matchStatus = (row: ReportTransaction) => {
+    const used = statementAmounts.get(row.id);
+    if (used !== undefined) {
+      const amount = moneyUnits(row.amount);
+      return used >= (amount < BigInt(0) ? -amount : amount)
+        ? "MATCHED"
+        : used > BigInt(0)
+          ? "PARTIAL"
+          : "UNMATCHED";
+    }
+    return row.statementMatched ? "MATCHED" : "UNMATCHED";
+  };
   const transfers = new Map<string, ReportTransaction[]>();
-  for (const row of data.transactions.filter((row) => row.type === "TRANSFER" && row.transferId)) {
+  for (const row of data.transactions.filter(
+    (row) => row.type === "TRANSFER" && row.transferId,
+  )) {
     const legs = transfers.get(row.transferId!) ?? [];
     legs.push(row);
     transfers.set(row.transferId!, legs);
@@ -58,29 +94,32 @@ export function buildOverview(data: OverviewData, filters: ReportFilters, recent
   const seen = new Set<string>();
   const activities = selected
     .filter((row) => {
-      if (row.type !== "TRANSFER") return ["INCOME", "EXPENSE", "REFUND"].includes(row.type);
+      if (row.type !== "TRANSFER")
+        return ["INCOME", "EXPENSE", "REFUND"].includes(row.type);
       const key = row.transferId ?? `single:${row.id}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     })
     .map((row) => {
-      const legs = row.transferId ? (transfers.get(row.transferId) ?? [row]) : [row];
-      const matchedLegs = legs.filter(isMatched).length;
+      const legs = row.transferId
+        ? (transfers.get(row.transferId) ?? [row])
+        : [row];
+      const states = legs.map(matchStatus);
       const status =
         row.type !== "TRANSFER"
-          ? isMatched(row)
+          ? matchStatus(row)
+          : legs.length === 2 && states.every((state) => state === "MATCHED")
             ? "MATCHED"
-            : "UNMATCHED"
-          : legs.length === 2 && matchedLegs === 2
-            ? "MATCHED"
-            : matchedLegs
+            : states.some((state) => state !== "UNMATCHED")
               ? "PARTIAL"
               : "UNMATCHED";
       const outgoing = legs.find((leg) => countedUnits(leg) < BigInt(0)) ?? row;
       const peer = legs.find((leg) => leg.id !== outgoing.id);
       const displayRow =
-        row.type === "TRANSFER" && !filters.accountId && outgoing.currency === filters.currency
+        row.type === "TRANSFER" &&
+        !filters.accountId &&
+        outgoing.currency === filters.currency
           ? outgoing
           : row;
       const incomeRecord =
@@ -93,7 +132,9 @@ export function buildOverview(data: OverviewData, filters: ReportFilters, recent
               link.transactionId === row.id,
           ),
         );
-      const source = incomeRecord?.sourceId ? sources.get(incomeRecord.sourceId) : null;
+      const source = incomeRecord?.sourceId
+        ? sources.get(incomeRecord.sourceId)
+        : null;
       return {
         id: row.type === "TRANSFER" ? outgoing.id : row.id,
         type: row.type,
@@ -103,7 +144,9 @@ export function buildOverview(data: OverviewData, filters: ReportFilters, recent
         currency: row.currency,
         account: accounts.get(row.accountId)?.name ?? "Account",
         fromAccount:
-          row.type === "TRANSFER" ? (accounts.get(outgoing.accountId)?.name ?? null) : null,
+          row.type === "TRANSFER"
+            ? (accounts.get(outgoing.accountId)?.name ?? null)
+            : null,
         toAccount: peer ? (accounts.get(peer.accountId)?.name ?? null) : null,
         category:
           row.type === "REFUND"
@@ -112,10 +155,16 @@ export function buildOverview(data: OverviewData, filters: ReportFilters, recent
                   (data.reimbursements ?? [])
                     .filter((link) => link.paymentId === row.id)
                     .flatMap((link) => {
-                      const expense = data.transactions.find((item) => item.id === link.expenseId);
+                      const expense = data.transactions.find(
+                        (item) => item.id === link.expenseId,
+                      );
                       return expense?.categoryId &&
-                        (!filters.categoryId || expense.categoryId === filters.categoryId)
-                        ? [categories.get(expense.categoryId) ?? "Uncategorized"]
+                        (!filters.categoryId ||
+                          expense.categoryId === filters.categoryId)
+                        ? [
+                            categories.get(expense.categoryId) ??
+                              "Uncategorized",
+                          ]
                         : [];
                     }),
                 ),
@@ -129,7 +178,11 @@ export function buildOverview(data: OverviewData, filters: ReportFilters, recent
     });
   const groups = [
     { key: "income", name: "Income", types: ["INCOME"] },
-    { key: "expenses", name: "Expenses & refunds", types: ["EXPENSE", "REFUND"] },
+    {
+      key: "expenses",
+      name: "Expenses & refunds",
+      types: ["EXPENSE", "REFUND"],
+    },
     { key: "transfers", name: "Transfers", types: ["TRANSFER"] },
   ].map((group) => {
     const rows = activities.filter((row) => group.types.includes(row.type));
@@ -161,10 +214,17 @@ export function buildOverview(data: OverviewData, filters: ReportFilters, recent
         (row) =>
           row.date &&
           inRange(row.date) &&
-          (!filters.categoryId || selected.some((tx) => tx.id === row.transactionId)),
+          (!filters.categoryId ||
+            selected.some(
+              (tx) =>
+                tx.id === row.transactionId ||
+                row.transactionIds?.includes(tx.id),
+            )),
       );
       const matched = rows.filter(
-        (row) => row.transactionId !== null && statement.status === "COMPLETED",
+        (row) =>
+          (row.matched ?? row.transactionId !== null) &&
+          statement.status === "COMPLETED",
       ).length;
       return {
         id: statement.id,
@@ -193,14 +253,20 @@ export function buildOverview(data: OverviewData, filters: ReportFilters, recent
   );
   const outstanding = owedExpenses
     .map((expense) => {
-      const plans = (data.reimbursementPlans ?? []).filter((plan) => plan.expenseId === expense.id);
-      const expected = plans.reduce((sum, plan) => sum + moneyUnits(plan.expected), BigInt(0));
+      const plans = (data.reimbursementPlans ?? []).filter(
+        (plan) => plan.expenseId === expense.id,
+      );
+      const expected = plans.reduce(
+        (sum, plan) => sum + moneyUnits(plan.expected),
+        BigInt(0),
+      );
       const received = (data.reimbursements ?? [])
         .filter(
           (link) =>
             link.expenseId === expense.id &&
             data.transactions.some(
-              (payment) => payment.id === link.paymentId && payment.date <= asOf,
+              (payment) =>
+                payment.id === link.paymentId && payment.date <= asOf,
             ),
         )
         .reduce((sum, link) => sum + moneyUnits(link.amount), BigInt(0));
@@ -217,13 +283,20 @@ export function buildOverview(data: OverviewData, filters: ReportFilters, recent
     .filter((row) => moneyUnits(row.remaining) > BigInt(0))
     .sort((a, b) => {
       const difference = moneyUnits(b.remaining) - moneyUnits(a.remaining);
-      return difference === BigInt(0) ? a.id - b.id : difference > BigInt(0) ? 1 : -1;
+      return difference === BigInt(0)
+        ? a.id - b.id
+        : difference > BigInt(0)
+          ? 1
+          : -1;
     });
   return {
     awaitingReimbursements: {
       asOf,
       total: moneyText(
-        outstanding.reduce((sum, row) => sum + moneyUnits(row.remaining), BigInt(0)),
+        outstanding.reduce(
+          (sum, row) => sum + moneyUnits(row.remaining),
+          BigInt(0),
+        ),
       ),
       count: outstanding.length,
       expenses: outstanding.slice(0, 5),
@@ -236,7 +309,10 @@ export function buildOverview(data: OverviewData, filters: ReportFilters, recent
       unmatched: activities.filter((row) => row.status === "UNMATCHED").length,
     },
     statements,
-    pendingStatementRows: statements.reduce((sum, row) => sum + row.remaining, 0),
+    pendingStatementRows: statements.reduce(
+      (sum, row) => sum + row.remaining,
+      0,
+    ),
     recent: activities
       .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
       .slice(0, recentLimit),

@@ -1,9 +1,19 @@
+import { accountModules } from "./accounts.mjs";
+import * as money from "../../src/lib/finance/money.mjs";
 import * as practiceCategories from "./practice-categories.mjs";
 import { categoryKind } from "./category-kind.mjs";
 import { auditTestDependency } from "./audit.mjs";
 // Existing domain fixtures use the configured baseline zone and do not read user
 // preferences. Settings/request-context tests load the actual modules separately.
 export function timeZoneTestDependency(name, dependencies = {}) {
+  if (name === "./money.mjs") return money;
+  if (name === "./statement-allocation")
+    return accountModules(
+      {},
+      dependencies["./validation"]
+        ? { "./validation": dependencies["./validation"] }
+        : {},
+    ).load("src/lib/finance/statement-allocation.ts");
   if (name.endsWith("/accounts/module-access.mjs"))
     return { actorCan: () => true, assertCapability: () => {} };
   if (name === "@/lib/accounts/module-request")

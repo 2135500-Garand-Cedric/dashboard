@@ -254,3 +254,38 @@ test("balance and income-type endpoints reject non-owners before body/params/dat
     }
   }
 });
+
+test("overview keeps partially allocated records partial while split rows count as matched", () => {
+  const data = dataset();
+  data.matches = [
+    {
+      kind: "STATEMENT",
+      status: "CONFIRMED",
+      transactionId: 1,
+      amount: "400",
+      receiptId: null,
+      incomeRecordId: null,
+      sourceTransactionId: null,
+    },
+  ];
+  data.statements = [
+    {
+      id: 1,
+      accountId: 1,
+      name: "Split",
+      status: "COMPLETED",
+      from: "2026-11-01",
+      to: "2026-11-30",
+      rows: [
+        { date, transactionId: null, transactionIds: [1, 2], matched: true },
+      ],
+    },
+  ];
+  const filters = reportFilters(
+    new URLSearchParams("mode=month&month=2026-11"),
+    date,
+  );
+  const overview = buildOverview(data, filters);
+  assert.equal(overview.matching.partial, 1);
+  assert.equal(overview.statements[0].matched, 1);
+});

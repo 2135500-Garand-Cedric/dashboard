@@ -38,9 +38,11 @@ export default function ActivityCard({
   const matchedAccounts = new Set(
     transaction.statementMatches?.map((match) => match.accountId),
   );
-  const matched = transfer
-    ? matchedAccounts.size >= 2
-    : matchedAccounts.size > 0;
+  const matched = transaction.statementMatching
+    ? transaction.statementMatching.status === "MATCHED"
+    : transfer
+      ? matchedAccounts.size >= 2
+      : matchedAccounts.size > 0;
   const editable =
     transaction.source === "MANUAL" && transaction.editable !== false;
   const canEditDetails =

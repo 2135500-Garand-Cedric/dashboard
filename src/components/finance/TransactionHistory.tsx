@@ -27,6 +27,7 @@ import {
 } from "./shared";
 
 const emptyFilters = {
+  statement: "",
   search: "",
   account: "",
   category: "",
@@ -93,6 +94,22 @@ export default function TransactionHistory({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-semibold">{title}</h2>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            aria-pressed={filters.statement === "unmatched"}
+            title="Include records with some or all of their amount still unmatched"
+            className={`${secondaryButton} ${filters.statement === "unmatched" ? "!border-amber-500/60 text-amber-500" : ""}`}
+            onClick={() => {
+              const next = {
+                ...filters,
+                statement: filters.statement === "unmatched" ? "" : "unmatched",
+              };
+              setDraft(next);
+              setFilters(next);
+            }}
+          >
+            Unmatched to statement
+          </button>
           <HistoryFiltersButton
             open={filtersOpen}
             onToggle={() => setFiltersOpen((open) => !open)}

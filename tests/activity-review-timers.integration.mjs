@@ -26,7 +26,12 @@ test(
               });
             const maximum = await tx.category.aggregate({ _max: { id: true } });
             const category = await tx.category.create({
-              data: { id: (maximum._max.id ?? 0) + 1, name: `Timer ${randomUUID()}` },
+              data: {
+                id: (maximum._max.id ?? 0) + 1,
+                name: `Timer ${randomUUID()}`,
+                normalizedName: `timer-${randomUUID()}`,
+                userId: 1,
+              },
             });
             const word = await tx.vocabulary.create({
               data: {
@@ -46,20 +51,40 @@ test(
                 hiragana: "みる",
               },
             });
-            const old = new Date(Date.now() - 15 * 86400000),
+            const old = new Date(Date.now() - 70 * 86400000),
               now = new Date();
             const first = await tx.activityVocab.create({
-              data: { activityId: 1, vocabId: word.id, status: "PERFECT", lastPracticed: old },
+              data: {
+                activityId: 1,
+                vocabId: word.id,
+                status: "PERFECT",
+                lastPracticed: old,
+              },
             });
             const second = await tx.activityVocab.create({
-              data: { activityId: 2, vocabId: word.id, status: "PERFECT", lastPracticed: old },
+              data: {
+                activityId: 2,
+                vocabId: word.id,
+                status: "PERFECT",
+                lastPracticed: old,
+              },
             });
             await tx.activityVocab.create({
-              data: { activityId: 1, vocabId: recentWord.id, status: "GOOD", lastPracticed: now },
+              data: {
+                activityId: 1,
+                vocabId: recentWord.id,
+                status: "GOOD",
+                lastPracticed: now,
+              },
             });
-            const formMax = await tx.verbFormType.aggregate({ _max: { id: true } });
+            const formMax = await tx.verbFormType.aggregate({
+              _max: { id: true },
+            });
             const formType = await tx.verbFormType.create({
-              data: { id: (formMax._max.id ?? 0) + 1, name: `Timer form ${randomUUID()}` },
+              data: {
+                id: (formMax._max.id ?? 0) + 1,
+                name: `Timer form ${randomUUID()}`,
+              },
             });
             const form = await tx.verbForm.create({
               data: {
@@ -70,7 +95,12 @@ test(
               },
             });
             const formLink = await tx.activityVocab.create({
-              data: { activityId: 1, verbFormId: form.id, status: "PERFECT", lastPracticed: old },
+              data: {
+                activityId: 1,
+                verbFormId: form.id,
+                status: "PERFECT",
+                lastPracticed: old,
+              },
             });
             const kanji = load("src/lib/japanese/kanji-writing.ts"),
               utils = load("src/lib/japanese/utils.ts");
@@ -90,14 +120,17 @@ test(
               "./vocabulary-progress": progress,
               "./progress-history": history,
             });
-            const api = load("src/app/api/japanese-practice/vocabulary/route.ts", {
-              "@/lib/require-owner": { requireOwner: async () => null },
-              "@/lib/prisma": { prisma },
-              "@/lib/japanese/kanji-writing": kanji,
-              "@/lib/japanese/vocabulary-progress": progress,
-              "@/lib/japanese/progress-history": history,
-              "@/lib/japanese/practice-selection": selection,
-            });
+            const api = load(
+              "src/app/api/japanese-practice/vocabulary/route.ts",
+              {
+                "@/lib/require-owner": { requireOwner: async () => null },
+                "@/lib/prisma": { prisma },
+                "@/lib/japanese/kanji-writing": kanji,
+                "@/lib/japanese/vocabulary-progress": progress,
+                "@/lib/japanese/progress-history": history,
+                "@/lib/japanese/practice-selection": selection,
+              },
+            );
             const request = (body, method = "POST") =>
               new Request("http://localhost/api/japanese-practice/vocabulary", {
                 method,
@@ -119,7 +152,8 @@ test(
               "the border still sees the true saved rating",
             );
             assert.deepEqual(
-              (await tx.activityVocab.findUnique({ where: { id: first.id } })).lastPracticed,
+              (await tx.activityVocab.findUnique({ where: { id: first.id } }))
+                .lastPracticed,
               old,
               "selection cannot reset the timer",
             );
@@ -137,18 +171,21 @@ test(
             };
             await sessions.buildPracticeReview(tx, input);
             assert.deepEqual(
-              (await tx.activityVocab.findUnique({ where: { id: first.id } })).lastPracticed,
+              (await tx.activityVocab.findUnique({ where: { id: first.id } }))
+                .lastPracticed,
               old,
               "review is read-only",
             );
             await sessions.savePracticeSession(input);
             for (const id of [first.id, formLink.id])
               assert.deepEqual(
-                (await tx.activityVocab.findUnique({ where: { id } })).lastPracticed,
+                (await tx.activityVocab.findUnique({ where: { id } }))
+                  .lastPracticed,
                 now,
               );
             assert.deepEqual(
-              (await tx.activityVocab.findUnique({ where: { id: second.id } })).lastPracticed,
+              (await tx.activityVocab.findUnique({ where: { id: second.id } }))
+                .lastPracticed,
               old,
             );
             const later = new Date(now.getTime() + 1000);
@@ -158,7 +195,8 @@ test(
             });
             await sessions.savePracticeSession(input);
             assert.deepEqual(
-              (await tx.activityVocab.findUnique({ where: { id: first.id } })).lastPracticed,
+              (await tx.activityVocab.findUnique({ where: { id: first.id } }))
+                .lastPracticed,
               later,
               "retry must not overwrite a newer timer",
             );
@@ -168,16 +206,21 @@ test(
             assert.equal((await other.json()).words[0].id, second.id);
             const patched = await api.PATCH(
               request(
-                { activity: 2, updates: [{ activityVocabId: second.id, status: "GOOD" }] },
+                {
+                  activity: 2,
+                  updates: [{ activityVocabId: second.id, status: "GOOD" }],
+                },
                 "PATCH",
               ),
             );
             assert.equal(patched.status, 200);
             assert.ok(
-              (await tx.activityVocab.findUnique({ where: { id: second.id } })).lastPracticed > old,
+              (await tx.activityVocab.findUnique({ where: { id: second.id } }))
+                .lastPracticed > old,
             );
             assert.deepEqual(
-              (await tx.activityVocab.findUnique({ where: { id: first.id } })).lastPracticed,
+              (await tx.activityVocab.findUnique({ where: { id: first.id } }))
+                .lastPracticed,
               later,
             );
             throw rollback;
@@ -265,12 +308,22 @@ test(
             "utf8",
           );
           await tx.$executeRawUnsafe(
-            sql.slice(sql.indexOf("WITH recorded AS ("), sql.indexOf("-- Unknown dates")),
+            sql.slice(
+              sql.indexOf("WITH recorded AS ("),
+              sql.indexOf("-- Unknown dates"),
+            ),
           );
-          const rows = await tx.$queryRawUnsafe('SELECT * FROM "ActivityVocab" ORDER BY id');
+          const rows = await tx.$queryRawUnsafe(
+            'SELECT * FROM "ActivityVocab" ORDER BY id',
+          );
           assert.deepEqual(
             rows.map((row) => row.lastPracticed?.toISOString() ?? null),
-            ["2026-11-02T00:00:00.000Z", null, "2026-11-02T00:00:00.000Z", null],
+            [
+              "2026-11-02T00:00:00.000Z",
+              null,
+              "2026-11-02T00:00:00.000Z",
+              null,
+            ],
           );
           assert.ok(rows.every((row) => row.status === "PERFECT"));
           throw rollback;

@@ -1,17 +1,39 @@
 import type { PracticeStatus } from "./practice-session-types";
 
-const REVIEW_INTERVAL_MS = 14 * 24 * 60 * 60 * 1000;
-
 type ReviewWord = {
   status: PracticeStatus;
   lastPracticed: Date | string | null;
 };
 
-// Review priority is temporary. The stored rating still controls borders and averages.
-export function practicePriority(word: ReviewWord, now = new Date()): PracticeStatus {
-  if (word.lastPracticed === null) return "WEAK";
-  const practicedAt = new Date(word.lastPracticed).getTime();
-  return now.getTime() - practicedAt >= REVIEW_INTERVAL_MS ? "WEAK" : word.status;
+// Clamp month-end dates (March 31 -> February 28) and compare actual instants.
+function monthsBefore(now: Date, count: number) {
+  const cutoff = new Date(now);
+  const day = cutoff.getUTCDate();
+  cutoff.setUTCDate(1);
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - count);
+  const lastDay = new Date(
+    Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  cutoff.setUTCDate(Math.min(day, lastDay));
+  return cutoff.getTime();
+}
+
+// These are selection tiers only; stored ratings still control borders/averages.
+export function practicePriority(
+  word: ReviewWord,
+  now = new Date(),
+): PracticeStatus {
+  const practicedAt =
+    word.lastPracticed === null ? NaN : new Date(word.lastPracticed).getTime();
+  if (
+    word.status === "WEAK" ||
+    !Number.isFinite(practicedAt) ||
+    practicedAt < monthsBefore(now, 2)
+  )
+    return "WEAK";
+  if (word.status === "GOOD" || practicedAt < monthsBefore(now, 1))
+    return "GOOD";
+  return "PERFECT";
 }
 
 export function selectPracticeWords<T extends ReviewWord>(
@@ -19,7 +41,11 @@ export function selectPracticeWords<T extends ReviewWord>(
   count: number,
   now = new Date(),
 ): T[] {
-  const groups: Record<PracticeStatus, T[]> = { WEAK: [], GOOD: [], PERFECT: [] };
+  const groups: Record<PracticeStatus, T[]> = {
+    WEAK: [],
+    GOOD: [],
+    PERFECT: [],
+  };
   for (const word of words) groups[practicePriority(word, now)].push(word);
   const result: T[] = [];
   for (const status of ["WEAK", "GOOD", "PERFECT"] as const) {

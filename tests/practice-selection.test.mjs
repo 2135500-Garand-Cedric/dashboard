@@ -4,45 +4,83 @@ import { loadWorkModule } from "./helpers/work-support.mjs";
 const { practicePriority, selectPracticeWords } = loadWorkModule(
   "src/lib/japanese/practice-selection.ts",
 );
-const now = new Date("2026-11-16T22:00:00Z");
-
-test("review becomes due at exactly 14 elapsed days, independent of local calendar/DST", () => {
+const now = new Date("2026-12-02T12:00:00Z");
+const word = (id, status, lastPracticed) => ({ id, status, lastPracticed });
+test("three tiers use ratings and strict one/two calendar-month cutoffs", () => {
+  assert.equal(practicePriority(word(1, "PERFECT", null), now), "WEAK");
+  assert.equal(practicePriority(word(1, "WEAK", now), now), "WEAK");
+  assert.equal(practicePriority(word(1, "GOOD", now), now), "GOOD");
   assert.equal(
-    practicePriority({ status: "PERFECT", lastPracticed: "2026-11-02T22:00:00Z" }, now),
+    practicePriority(word(1, "PERFECT", "2026-10-02T11:59:59.999Z"), now),
     "WEAK",
   );
   assert.equal(
-    practicePriority({ status: "GOOD", lastPracticed: "2026-11-02T22:00:00.001Z" }, now),
+    practicePriority(word(1, "PERFECT", "2026-10-02T12:00:00Z"), now),
     "GOOD",
   );
-  assert.equal(practicePriority({ status: "PERFECT", lastPracticed: null }, now), "WEAK");
-});
-test("old perfect/good words compete in the weak pool while their actual status and input order stay unchanged", () => {
-  const due = [
-    { id: 1, status: "PERFECT", lastPracticed: "2026-10-01T00:00:00Z" },
-    { id: 2, status: "GOOD", lastPracticed: "2026-10-02T00:00:00Z" },
-  ];
-  const words = [
-    ...due,
-    { id: 3, status: "GOOD", lastPracticed: now },
-    { id: 4, status: "PERFECT", lastPracticed: now },
-  ];
-  const snapshot = structuredClone(words);
-  const selected = selectPracticeWords(words, 2, now);
-  assert.deepEqual(selected.map((word) => word.id).sort(), [1, 2]);
-  assert.equal(selected.find((word) => word.id === 1).status, "PERFECT");
-  assert.equal(selected.find((word) => word.id === 2).status, "GOOD");
-  assert.deepEqual(words, snapshot);
-  assert.equal(selectPracticeWords(words, 0, now).length, 0);
-  assert.equal(selectPracticeWords(words, 100, now).length, words.length);
-});
-test("the same vocabulary can be due in one activity and still fresh in another", () => {
   assert.equal(
-    practicePriority({ status: "PERFECT", lastPracticed: "2026-11-01T22:00:00Z" }, now),
-    "WEAK",
+    practicePriority(word(1, "PERFECT", "2026-11-02T11:59:59.999Z"), now),
+    "GOOD",
   );
   assert.equal(
-    practicePriority({ status: "PERFECT", lastPracticed: "2026-11-15T22:00:00Z" }, now),
+    practicePriority(word(1, "PERFECT", "2026-11-02T12:00:00Z"), now),
     "PERFECT",
   );
+  assert.equal(practicePriority(word(1, "PERFECT", "invalid"), now), "WEAK");
+});
+test("selection exhausts each randomized tier before moving on without changing ratings", () => {
+  const words = [
+    word(1, "PERFECT", null),
+    word(2, "WEAK", now),
+    word(3, "GOOD", now),
+    word(4, "PERFECT", "2026-10-15"),
+    word(5, "PERFECT", now),
+  ];
+  const copy = structuredClone(words);
+  assert.deepEqual(
+    selectPracticeWords(words, 2, now)
+      .map((x) => x.id)
+      .sort(),
+    [1, 2],
+  );
+  const four = selectPracticeWords(words, 4, now);
+  assert.deepEqual(
+    four
+      .slice(0, 2)
+      .map((x) => x.id)
+      .sort(),
+    [1, 2],
+  );
+  assert.deepEqual(
+    four
+      .slice(2)
+      .map((x) => x.id)
+      .sort(),
+    [3, 4],
+  );
+  assert.equal(selectPracticeWords(words, 5, now)[4].id, 5);
+  assert.deepEqual(words, copy);
+  assert.equal(selectPracticeWords(words, 0, now).length, 0);
+  assert.equal(selectPracticeWords(words, 100, now).length, 5);
+  const orders = new Set(
+    Array.from({ length: 30 }, () =>
+      selectPracticeWords(words, 2, now)
+        .map((x) => x.id)
+        .join(","),
+    ),
+  );
+  assert.equal(orders.size, 2);
+});
+test("month ends clamp safely and each activity's timer remains independent", () => {
+  const end = new Date("2026-03-31T12:00:00Z");
+  assert.equal(
+    practicePriority(word(1, "PERFECT", "2026-02-28T11:59:59Z"), end),
+    "GOOD",
+  );
+  assert.equal(
+    practicePriority(word(1, "PERFECT", "2026-02-28T12:00:00Z"), end),
+    "PERFECT",
+  );
+  assert.equal(practicePriority(word(1, "PERFECT", "2026-09-01"), now), "WEAK");
+  assert.equal(practicePriority(word(1, "PERFECT", now), now), "PERFECT");
 });

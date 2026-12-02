@@ -1,3 +1,5 @@
+import { moneyUnits, moneyText } from "./money.mjs";
+export { moneyUnits, moneyText } from "./money.mjs";
 import { getAppTimeZone } from "@/lib/time-zone-context";
 import { CURRENCIES, FinanceValidationError, financeId } from "./validation";
 import { calendarDate } from "./transactions";
@@ -60,9 +62,20 @@ export interface ReportMatch {
   status: string;
 }
 export interface ReportData {
-  accounts: { id: number; name: string; type: string; currency: string; active: boolean }[];
+  accounts: {
+    id: number;
+    name: string;
+    type: string;
+    currency: string;
+    active: boolean;
+  }[];
   categories: { id: number; name: string; type: string; active: boolean }[];
-  sources: { id: number; name: string; kind: string; typeName?: string | null }[];
+  sources: {
+    id: number;
+    name: string;
+    kind: string;
+    typeName?: string | null;
+  }[];
   reimbursements?: { expenseId: number; paymentId: number; amount: string }[];
   transactions: ReportTransaction[];
   receipts: ReportReceipt[];
@@ -92,25 +105,14 @@ export interface ReportGroup {
   refunds: string;
   net: string;
 }
-const ZERO = BigInt(0),
-  SCALE = BigInt(10000);
-export function moneyUnits(value: string) {
-  if (!/^-?\d+(?:\.\d{1,4})?$/.test(value)) throw new Error("Invalid stored money.");
-  const negative = value.startsWith("-"),
-    [integer, fraction = ""] = (negative ? value.slice(1) : value).split(".");
-  const units = BigInt(integer) * SCALE + BigInt(fraction.padEnd(4, "0"));
-  return negative ? -units : units;
-}
-export function moneyText(value: bigint) {
-  const digits = (value < ZERO ? -value : value).toString().padStart(5, "0");
-  return `${value < ZERO ? "-" : ""}${digits.slice(0, -4)}.${digits.slice(-4)}`;
-}
+const ZERO = BigInt(0);
 const abs = (value: bigint) => (value < ZERO ? -value : value);
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
 export function countedUnits(row: ReportTransaction) {
   const value = moneyUnits(row.amount),
     excluded = moneyUnits(row.excludedAmount);
-  if (excluded < ZERO || excluded > abs(value)) throw new Error("Invalid stored exclusion.");
+  if (excluded < ZERO || excluded > abs(value))
+    throw new Error("Invalid stored exclusion.");
   return value < ZERO ? value + excluded : value - excluded;
 }
 const day = (value: string) => new Date(`${value}T00:00:00Z`);
@@ -125,7 +127,9 @@ export function reportingToday() {
 }
 export function monthStart(value: string, offset = 0) {
   const [year, month] = value.split("-").map(Number);
-  const date = day(`${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-01`);
+  const date = day(
+    `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-01`,
+  );
   date.setUTCMonth(date.getUTCMonth() + offset);
   return iso(date);
 }
@@ -134,7 +138,10 @@ function monthEnd(value: string) {
   date.setUTCDate(0);
   return iso(date);
 }
-export function reportFilters(params: URLSearchParams, today = reportingToday()): ReportFilters {
+export function reportFilters(
+  params: URLSearchParams,
+  today = reportingToday(),
+): ReportFilters {
   const mode = params.get("mode") ?? "month",
     currency = params.get("currency") ?? "CAD",
     dataset = params.get("dataset") ?? "all";
@@ -143,11 +150,14 @@ export function reportFilters(params: URLSearchParams, today = reportingToday())
     !CURRENCIES.includes(currency) ||
     !["all", "personal", "examples"].includes(dataset)
   )
-    throw new FinanceValidationError("Choose valid report period, currency and data filters.");
+    throw new FinanceValidationError(
+      "Choose valid report period, currency and data filters.",
+    );
   let from: string, to: string;
   if (mode === "month") {
     const month = params.get("month") ?? today.slice(0, 7);
-    if (!/^\d{4}-\d{2}$/.test(month)) throw new FinanceValidationError("Choose a valid month.");
+    if (!/^\d{4}-\d{2}$/.test(month))
+      throw new FinanceValidationError("Choose a valid month.");
     from = calendarDate(`${month}-01`);
     to = monthEnd(from);
   } else if (mode === "year") {
@@ -176,7 +186,9 @@ export function reportFilters(params: URLSearchParams, today = reportingToday())
     currency,
     dataset: dataset as ReportFilters["dataset"],
     accountId: params.get("account") ? financeId(params.get("account")!) : null,
-    categoryId: params.get("category") ? financeId(params.get("category")!) : null,
+    categoryId: params.get("category")
+      ? financeId(params.get("category")!)
+      : null,
   };
 }
 function previousRange(filters: ReportFilters) {
@@ -188,13 +200,15 @@ function previousRange(filters: ReportFilters) {
     const year = Number(filters.from.slice(0, 4)) - 1;
     return { from: `${year}-01-01`, to: `${year}-12-31` };
   }
-  const duration = day(filters.to).getTime() - day(filters.from).getTime() + 86400000;
+  const duration =
+    day(filters.to).getTime() - day(filters.from).getTime() + 86400000;
   return {
     from: iso(new Date(day(filters.from).getTime() - duration)),
     to: iso(new Date(day(filters.from).getTime() - 86400000)),
   };
 }
-const inRange = (date: string, from: string, to: string) => date >= from && date <= to;
+const inRange = (date: string, from: string, to: string) =>
+  date >= from && date <= to;
 function summarize(rows: ReportTransaction[]): ReportTotals {
   let income = ZERO,
     purchases = ZERO,
@@ -238,7 +252,8 @@ function buckets(
   interval: "day" | "month" | "year",
 ): ReportBucket[] {
   const grouped = new Map<string, ReportTransaction[]>(),
-    key = (date: string) => date.slice(0, interval === "day" ? 10 : interval === "month" ? 7 : 4);
+    key = (date: string) =>
+      date.slice(0, interval === "day" ? 10 : interval === "month" ? 7 : 4);
   for (const row of rows)
     if (inRange(row.date, from, to)) {
       const group = key(row.date);
@@ -265,7 +280,10 @@ function spending(
   rows: ReportTransaction[],
   keyFor: (row: ReportTransaction) => [string, string],
 ): ReportGroup[] {
-  const groups = new Map<string, { name: string; purchases: bigint; refunds: bigint }>();
+  const groups = new Map<
+    string,
+    { name: string; purchases: bigint; refunds: bigint }
+  >();
   for (const row of rows) {
     const amount = countedUnits(row);
     if (amount === ZERO || !["EXPENSE", "REFUND"].includes(row.type)) continue;
@@ -286,7 +304,11 @@ function spending(
     .sort((a, b) => {
       const left = abs(moneyUnits(a.net)),
         right = abs(moneyUnits(b.net));
-      return left === right ? a.name.localeCompare(b.name) : left > right ? -1 : 1;
+      return left === right
+        ? a.name.localeCompare(b.name)
+        : left > right
+          ? -1
+          : 1;
     });
 }
 // Category attribution follows expense allocations while preserving one bank payment.
@@ -294,7 +316,9 @@ export function categoryMovements(data: ReportData): ReportTransaction[] {
   const transactions = new Map(data.transactions.map((row) => [row.id, row]));
   return data.transactions.flatMap((row) => {
     if (row.type !== "REFUND") return [row];
-    const links = (data.reimbursements ?? []).filter((link) => link.paymentId === row.id);
+    const links = (data.reimbursements ?? []).filter(
+      (link) => link.paymentId === row.id,
+    );
     if (!links.length) return [{ ...row, categoryId: null }];
     let remaining = countedUnits(row);
     const parts = new Map<number | null, bigint>();
@@ -308,11 +332,16 @@ export function categoryMovements(data: ReportData): ReportTransaction[] {
         amount <= ZERO
       )
         continue;
-      if (amount > remaining) throw new Error("Reimbursement allocations exceed counted payment.");
-      parts.set(expense.categoryId, (parts.get(expense.categoryId) ?? ZERO) + amount);
+      if (amount > remaining)
+        throw new Error("Reimbursement allocations exceed counted payment.");
+      parts.set(
+        expense.categoryId,
+        (parts.get(expense.categoryId) ?? ZERO) + amount,
+      );
       remaining -= amount;
     }
-    if (remaining > ZERO) parts.set(null, (parts.get(null) ?? ZERO) + remaining);
+    if (remaining > ZERO)
+      parts.set(null, (parts.get(null) ?? ZERO) + remaining);
     return [...parts].map(([categoryId, amount]) => ({
       ...row,
       categoryId,
@@ -321,7 +350,11 @@ export function categoryMovements(data: ReportData): ReportTransaction[] {
     }));
   });
 }
-export function buildReport(data: ReportData, filters: ReportFilters, today = reportingToday()) {
+export function buildReport(
+  data: ReportData,
+  filters: ReportFilters,
+  today = reportingToday(),
+) {
   const exampleAccounts = new Set(data.examples.accountIds),
     exampleReceipts = new Set(data.examples.receiptIds),
     exampleIncome = new Set(data.examples.incomeIds);
@@ -336,8 +369,13 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
     (filters.accountId && !accountMap.has(filters.accountId)) ||
     (filters.categoryId && !categoryMap.has(filters.categoryId))
   )
-    throw new FinanceValidationError("Choose report accounts and categories belonging to you.");
-  if (filters.accountId && accountMap.get(filters.accountId)!.currency !== filters.currency)
+    throw new FinanceValidationError(
+      "Choose report accounts and categories belonging to you.",
+    );
+  if (
+    filters.accountId &&
+    accountMap.get(filters.accountId)!.currency !== filters.currency
+  )
     throw new FinanceValidationError("Choose the selected account's currency.");
   const attributed = categoryMovements(data);
   const scoped = (filters.categoryId ? attributed : data.transactions).filter(
@@ -347,7 +385,9 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
       (!filters.categoryId || row.categoryId === filters.categoryId) &&
       includeDataset(exampleAccounts.has(row.accountId)),
   );
-  const selected = scoped.filter((row) => inRange(row.date, filters.from, filters.to)),
+  const selected = scoped.filter((row) =>
+      inRange(row.date, filters.from, filters.to),
+    ),
     active = selected.filter((row) => countedUnits(row) !== ZERO);
   const previous = previousRange(filters),
     totals = summarize(selected),
@@ -357,38 +397,53 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
   const coverage = (id: number, kind: "RECEIPT" | "INCOME") => {
     let amount = ZERO;
     for (const link of confirmed)
-      if (link.kind === kind && link.transactionId === id) amount += moneyUnits(link.amount);
+      if (link.kind === kind && link.transactionId === id)
+        amount += moneyUnits(link.amount);
     // Compatibility for pre-existing direct associations without a migrated allocation row.
     if (kind === "RECEIPT")
       for (const record of data.receipts)
         if (
           record.transactionId === id &&
-          !confirmed.some((link) => link.kind === kind && link.receiptId === record.id)
+          !confirmed.some(
+            (link) => link.kind === kind && link.receiptId === record.id,
+          )
         )
           amount += moneyUnits(record.total);
     if (kind === "INCOME")
       for (const record of data.income)
         if (
           record.transactionId === id &&
-          !confirmed.some((link) => link.kind === kind && link.incomeRecordId === record.id)
+          !confirmed.some(
+            (link) => link.kind === kind && link.incomeRecordId === record.id,
+          )
         )
           amount += moneyUnits(record.net);
     return amount;
   };
   const supported = (row: ReportTransaction) => {
-    const kind = row.type === "INCOME" ? ("INCOME" as const) : ("RECEIPT" as const);
+    const kind =
+      row.type === "INCOME" ? ("INCOME" as const) : ("RECEIPT" as const);
     let amount = coverage(row.id, kind);
     for (const link of confirmed)
-      if (link.kind === "DUPLICATE" && link.transactionId === row.id && link.sourceTransactionId) {
+      if (
+        link.kind === "DUPLICATE" &&
+        link.transactionId === row.id &&
+        link.sourceTransactionId
+      ) {
         const manual = txMap.get(link.sourceTransactionId);
-        if (manual && coverage(manual.id, kind) >= abs(moneyUnits(manual.amount)))
+        if (
+          manual &&
+          coverage(manual.id, kind) >= abs(moneyUnits(manual.amount))
+        )
           amount += moneyUnits(link.amount);
       }
     return min(amount, abs(countedUnits(row)));
   };
   const unmatchedTransactions = active
     .filter(
-      (row) => ["EXPENSE", "INCOME"].includes(row.type) && supported(row) < abs(countedUnits(row)),
+      (row) =>
+        ["EXPENSE", "INCOME"].includes(row.type) &&
+        supported(row) < abs(countedUnits(row)),
     )
     .map((row) => ({
       id: row.id,
@@ -404,11 +459,15 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
       row.currency === filters.currency &&
       (!filters.accountId || row.accountId === filters.accountId) &&
       (!filters.categoryId || row.categoryId === filters.categoryId) &&
-      includeDataset(exampleAccounts.has(row.accountId ?? 0) || exampleReceipts.has(row.id)) &&
+      includeDataset(
+        exampleAccounts.has(row.accountId ?? 0) || exampleReceipts.has(row.id),
+      ) &&
       inRange(row.date, filters.from, filters.to),
   );
   const unmatchedReceipts = receiptScope.flatMap((row) => {
-    const links = confirmed.filter((link) => link.kind === "RECEIPT" && link.receiptId === row.id),
+    const links = confirmed.filter(
+        (link) => link.kind === "RECEIPT" && link.receiptId === row.id,
+      ),
       used = links.length
         ? links.reduce((total, link) => total + moneyUnits(link.amount), ZERO)
         : row.transactionId
@@ -431,7 +490,9 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
       row.currency === filters.currency &&
       (!filters.accountId || row.accountId === filters.accountId) &&
       (!filters.categoryId || row.categoryId === filters.categoryId) &&
-      includeDataset(exampleAccounts.has(row.accountId ?? 0) || exampleIncome.has(row.id)) &&
+      includeDataset(
+        exampleAccounts.has(row.accountId ?? 0) || exampleIncome.has(row.id),
+      ) &&
       inRange(row.date, filters.from, filters.to),
   );
   const earnings = {
@@ -443,8 +504,12 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
       ),
     ),
     missingGross: payRecords.filter((row) => row.gross === null).length,
-    net: moneyText(payRecords.reduce((sum, row) => sum + moneyUnits(row.net), ZERO)),
-    deductions: moneyText(payRecords.reduce((sum, row) => sum + moneyUnits(row.deductions), ZERO)),
+    net: moneyText(
+      payRecords.reduce((sum, row) => sum + moneyUnits(row.net), ZERO),
+    ),
+    deductions: moneyText(
+      payRecords.reduce((sum, row) => sum + moneyUnits(row.deductions), ZERO),
+    ),
   };
   // Attribute deposits through confirmed net-pay allocations. Partial duplicate shares use
   // exact integer prorating; any sub-unit remainder stays explicitly unattributed.
@@ -472,7 +537,9 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
     for (const record of data.income)
       if (
         record.transactionId === id &&
-        !confirmed.some((link) => link.kind === "INCOME" && link.incomeRecordId === record.id)
+        !confirmed.some(
+          (link) => link.kind === "INCOME" && link.incomeRecordId === record.id,
+        )
       )
         result.push({ record, amount: moneyUnits(record.net) });
     return result;
@@ -487,18 +554,31 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
       if (!originalRow) return;
       const amount = abs(moneyUnits(originalRow.amount)),
         links = allocations(id);
-      if (!amount || links.reduce((sum, link) => sum + link.amount, ZERO) > amount) {
+      if (
+        !amount ||
+        links.reduce((sum, link) => sum + link.amount, ZERO) > amount
+      ) {
         conflict = true;
         return;
       }
       for (const link of links) {
-        const key = link.record.sourceId === null ? "unspecified" : String(link.record.sourceId);
-        attributed.set(key, (attributed.get(key) ?? ZERO) + (link.amount * share) / amount);
+        const key =
+          link.record.sourceId === null
+            ? "unspecified"
+            : String(link.record.sourceId);
+        attributed.set(
+          key,
+          (attributed.get(key) ?? ZERO) + (link.amount * share) / amount,
+        );
       }
     };
     if (original > ZERO) assign(row.id, counted);
     for (const link of confirmed)
-      if (link.kind === "DUPLICATE" && link.transactionId === row.id && link.sourceTransactionId)
+      if (
+        link.kind === "DUPLICATE" &&
+        link.transactionId === row.id &&
+        link.sourceTransactionId
+      )
         assign(link.sourceTransactionId, moneyUnits(link.amount));
     const used = [...attributed.values()].reduce((a, b) => a + b, ZERO);
     if (conflict || used > counted) {
@@ -514,7 +594,8 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
               : (sourceNames.get(Number(key)) ?? "Source not specified"),
             amount,
           );
-      if (used < counted) addSource("unattributed", "Unattributed deposits", counted - used);
+      if (used < counted)
+        addSource("unattributed", "Unattributed deposits", counted - used);
     }
   }
   const sourceBreakdown = [...sourceGroups].map(([key, row]) => ({
@@ -535,7 +616,8 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
           target.accountId === row.accountId &&
           target.type === row.type &&
           countedUnits(target) !== ZERO &&
-          Math.abs(day(row.date).getTime() - day(target.date).getTime()) <= 60 * 86400000 &&
+          Math.abs(day(row.date).getTime() - day(target.date).getTime()) <=
+            60 * 86400000 &&
           moneyUnits(row.amount) === moneyUnits(target.amount) &&
           !data.matches.some(
             (link) =>
@@ -551,7 +633,8 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
     day(filters.to).getTime() - day(filters.from).getTime() <= 62 * 86400000
       ? "day"
       : filters.mode === "year" ||
-          day(filters.to).getTime() - day(filters.from).getTime() <= 731 * 86400000
+          day(filters.to).getTime() - day(filters.from).getTime() <=
+            731 * 86400000
         ? "month"
         : "year";
   const monthlyFrom = monthStart(filters.to, -11),
@@ -566,7 +649,10 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
           inRange(row.date, filters.from, filters.to),
       ),
       (row) => [
-        String(row.categoryId ?? (row.type === "REFUND" ? "refund-unallocated" : "none")),
+        String(
+          row.categoryId ??
+            (row.type === "REFUND" ? "refund-unallocated" : "none"),
+        ),
         categoryMap.get(row.categoryId ?? 0)?.name ??
           (row.type === "REFUND" ? "Unallocated refunds" : "Uncategorized"),
       ],
@@ -606,8 +692,12 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
       ...previous,
       totals: previousTotals,
       change: {
-        income: moneyText(moneyUnits(totals.income) - moneyUnits(previousTotals.income)),
-        expenses: moneyText(moneyUnits(totals.expenses) - moneyUnits(previousTotals.expenses)),
+        income: moneyText(
+          moneyUnits(totals.income) - moneyUnits(previousTotals.income),
+        ),
+        expenses: moneyText(
+          moneyUnits(totals.expenses) - moneyUnits(previousTotals.expenses),
+        ),
         net: moneyText(moneyUnits(totals.net) - moneyUnits(previousTotals.net)),
       },
     },
@@ -622,7 +712,10 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
     earnings,
     recent: active
       .filter(
-        (row) => row.type !== "TRANSFER" || moneyUnits(row.amount) < ZERO || !!filters.accountId,
+        (row) =>
+          row.type !== "TRANSFER" ||
+          moneyUnits(row.amount) < ZERO ||
+          !!filters.accountId,
       )
       .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
       .slice(0, 10)
@@ -647,8 +740,9 @@ export function buildReport(data: ReportData, filters: ReportFilters, today = re
         filters.dataset !== "personal",
       hasExamples: data.examples.accountIds.length > 0,
       currencies: [...new Set(data.accounts.map((row) => row.currency))].sort(),
-      otherCurrencyAccounts: data.accounts.filter((row) => row.currency !== filters.currency)
-        .length,
+      otherCurrencyAccounts: data.accounts.filter(
+        (row) => row.currency !== filters.currency,
+      ).length,
       unresolvedDuplicates,
       overlappingIncome,
       futureDated: active.filter((row) => row.date > today).length,

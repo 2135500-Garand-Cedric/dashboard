@@ -1,10 +1,14 @@
 import { loadWorkModule } from "./work-support.mjs";
 export function financeRefinements(db, Prisma) {
-  const deps = { "@/lib/prisma": { prisma: db }, "@/generated/prisma": { Prisma } };
+  const deps = {
+    "@/lib/prisma": { prisma: db },
+    "@/generated/prisma": { Prisma },
+  };
   for (const name of [
     "validation",
     "transactions",
     "reporting",
+    "statement-allocation",
     "balances",
     "overview",
     "server",

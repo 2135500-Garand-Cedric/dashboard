@@ -918,6 +918,7 @@ model FinancialMatch {
   @@index([incomeRecordId, status])
   @@index([sourceTransactionId, status])
   @@index([transactionId, status])
+  @@index([transactionId, kind, status])
   @@index([importEntryId, status])
 }
 

@@ -1,3 +1,4 @@
+import { matchingProgress } from "./statement-allocation";
 import { auditRecordChange } from "@/lib/audit/server";
 import { auditedCommand } from "@/lib/audit/command";
 import { createHash } from "node:crypto";
@@ -86,6 +87,19 @@ const include = () =>
     matchTargets: {
       where: { userId: financeUserId(), status: "CONFIRMED" as const },
       include: {
+        importEntry: {
+          select: {
+            import: {
+              select: {
+                id: true,
+                accountId: true,
+                originalName: true,
+                periodStart: true,
+                periodEnd: true,
+              },
+            },
+          },
+        },
         receipt: { select: { id: true, merchant: true, purchasedOn: true } },
         incomeRecord: {
           select: {
@@ -136,6 +150,28 @@ const include = () =>
             account: { select: accountSelect },
             _count: { select: { importEntries: true } },
             importEntries: statementEntries(),
+            matchTargets: {
+              where: {
+                kind: "STATEMENT",
+                status: "CONFIRMED",
+                userId: financeUserId(),
+              },
+              include: {
+                importEntry: {
+                  select: {
+                    import: {
+                      select: {
+                        id: true,
+                        accountId: true,
+                        originalName: true,
+                        periodStart: true,
+                        periodEnd: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
           },
         },
       },
@@ -192,6 +228,23 @@ function peer(row: Row) {
 
 export function serializeTransaction(row: Row): FinanceTransaction {
   const incoming = peer(row);
+  const statementLegs = [row, ...(incoming ? [incoming] : [])].map((leg) => {
+    const allocated = leg.matchTargets
+      .filter((link) => link.kind === "STATEMENT")
+      .reduce((sum, link) => sum.plus(link.amount), new Prisma.Decimal(0));
+    return {
+      accountId: leg.accountId,
+      accountName: leg.account.name,
+      currency: leg.currency,
+      ...matchingProgress(leg.amount.toFixed(4), allocated.toFixed(4)),
+    };
+  });
+  const statementStatus = statementLegs.every((leg) => leg.status === "MATCHED")
+    ? ("MATCHED" as const)
+    : statementLegs.some((leg) => leg.status !== "UNMATCHED")
+      ? ("PARTIAL" as const)
+      : ("UNMATCHED" as const);
+
   const received = row.reimbursementsReceived.reduce(
     (sum, link) => sum.plus(link.amount),
     new Prisma.Decimal(0),
@@ -242,6 +295,7 @@ export function serializeTransaction(row: Row): FinanceTransaction {
       !row._count.importEntries &&
       incoming?.source !== "IMPORTED" &&
       !incoming?._count.importEntries &&
+      !incoming?.matchTargets.length &&
       !row.matchSources.length &&
       !row.matchTargets.some((link) =>
         ["DUPLICATE", "REFUND", "STATEMENT"].includes(link.kind),
@@ -251,21 +305,28 @@ export function serializeTransaction(row: Row): FinanceTransaction {
       : row.amount.minus(row.excludedAmount).toFixed(4),
     excludedAmount: row.excludedAmount.toFixed(4),
     source: row.source,
+    statementMatching: { status: statementStatus, legs: statementLegs },
     statementMatches: [
       ...new Map(
-        [...row.importEntries, ...(incoming?.importEntries ?? [])].map(
-          (entry) => [
-            entry.import.id,
-            {
-              id: entry.import.id,
-              accountId: entry.import.accountId,
-              name: entry.import.originalName,
-              from:
-                entry.import.periodStart?.toISOString().slice(0, 10) ?? null,
-              to: entry.import.periodEnd?.toISOString().slice(0, 10) ?? null,
-            },
-          ],
-        ),
+        [
+          ...row.importEntries,
+          ...(incoming?.importEntries ?? []),
+          ...row.matchTargets
+            .filter((link) => link.kind === "STATEMENT" && link.importEntry)
+            .map((link) => link.importEntry!),
+          ...(incoming?.matchTargets ?? [])
+            .filter((link) => link.importEntry)
+            .map((link) => link.importEntry!),
+        ].map((entry) => [
+          entry.import.id,
+          {
+            id: entry.import.id,
+            accountId: entry.import.accountId,
+            name: entry.import.originalName,
+            from: entry.import.periodStart?.toISOString().slice(0, 10) ?? null,
+            to: entry.import.periodEnd?.toISOString().slice(0, 10) ?? null,
+          },
+        ]),
       ).values(),
     ],
     updatedAt: row.updatedAt.toISOString(),
@@ -448,6 +509,7 @@ function assertEditable(row: Row) {
     );
   if (
     row.matchSources.length ||
+    incoming?.matchTargets.length ||
     row.matchTargets.some((link) =>
       ["DUPLICATE", "REFUND", "STATEMENT"].includes(link.kind),
     )
@@ -845,6 +907,16 @@ export async function listTransactions(
   return prisma.$transaction(
     async (db) => {
       const where = { userId: financeUserId(), AND: conditions };
+      if (params.get("statement")) {
+        if (params.get("statement") !== "unmatched")
+          throw new FinanceValidationError("Invalid statement match filter.");
+        const remaining = await db.$queryRaw<{ id: number }[]>`
+          SELECT t.id FROM "FinancialTransaction" t WHERE t."userId"=${financeUserId()}
+          AND (abs(t.amount)>coalesce((SELECT sum(m.amount) FROM "FinancialMatch" m WHERE m."transactionId"=t.id AND m."userId"=t."userId" AND m.kind='STATEMENT' AND m.status='CONFIRMED'),0)
+            OR EXISTS (SELECT 1 FROM "FinancialTransaction" leg WHERE leg."transferId"=t."transferId" AND leg."userId"=t."userId" AND abs(leg.amount)>coalesce((SELECT sum(m.amount) FROM "FinancialMatch" m WHERE m."transactionId"=leg.id AND m."userId"=leg."userId" AND m.kind='STATEMENT' AND m.status='CONFIRMED'),0)))`;
+        conditions.push({ id: { in: remaining.map((item) => item.id) } });
+      }
+
       // A matched manual/import pair is one activity. Keep partially matched remainders visible.
       if (activity) {
         const movements = await db.financialTransaction.findMany({

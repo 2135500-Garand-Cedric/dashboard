@@ -5,6 +5,9 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import type { ImportBatch } from "@/lib/finance/statement-imports";
 import { useSnackbar } from "@/context/SnackbarContext";
+import StatementProgress from "./StatementProgress";
+import { reviewAllocations } from "@/lib/finance/statement-allocation";
+import { moneyUnits } from "@/lib/finance/money.mjs";
 import StatementMatchRow from "./StatementMatchRow";
 import {
   fieldClass,
@@ -46,7 +49,7 @@ function Workspace({
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [page, setPage] = useState(1),
-    [filter, setFilter] = useState("ALL"),
+    [filter, setFilter] = useState("UNMATCHED"),
     [confirmation, setConfirmation] = useState<"draft" | "document" | null>(
       null,
     );
@@ -54,18 +57,71 @@ function Workspace({
     { showMessage } = useSnackbar();
   const saved = batch.status === "COMPLETED",
     editable = batch.matchingOnly;
-  const selectedCount = rows.filter((row) => row.review?.matchId).length;
-  const matchedCount = rows.filter((row) => row.transactionId).length;
+  const [editingPeriod, setEditingPeriod] = useState(false);
+  const [periodStart, setPeriodStart] = useState(batch.periodStart ?? ""),
+    [periodEnd, setPeriodEnd] = useState(batch.periodEnd ?? "");
+  const matched = (row: ImportBatch["rows"][number]) =>
+    (row.allocations?.length ?? 0) > 0 || !!row.transactionId;
+  const selected = (row: ImportBatch["rows"][number]) =>
+    row.review ? reviewAllocations(row.review).length > 0 : false;
+  const selectedCount = rows.filter(selected).length;
+  const matchedCount = batch.rows.filter(matched).length;
+  const valid = rows.every((row) => {
+    if (!row.review) return false;
+    const allocations = reviewAllocations(row.review);
+    if (!allocations.length) return true;
+    try {
+      return (
+        allocations.every(
+          (item) =>
+            item.transactionId > 0 && moneyUnits(item.amount) > BigInt(0),
+        ) &&
+        allocations.reduce(
+          (sum, item) => sum + moneyUnits(item.amount),
+          BigInt(0),
+        ) === moneyUnits(row.review.amount.replace(/^-/, ""))
+      );
+    } catch {
+      return false;
+    }
+  });
+  async function savePeriod() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await financeRequest<{ batch: ImportBatch }>(
+        `/api/finance/imports/${batch.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            expectedRevision: batch.revision,
+            periodStart,
+            periodEnd,
+          }),
+        },
+      );
+      onBatch(result.batch);
+      setRows(result.batch.rows);
+      setEditingPeriod(false);
+      showMessage("Statement period updated.");
+    } catch (error) {
+      showMessage(
+        error instanceof Error ? error.message : "Could not update the period.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   const filtered = rows.filter(
     (row) =>
-      filter === "ALL" ||
-      (filter === "MATCHED" ? !!row.review?.matchId : !row.review?.matchId),
+      filter === "ALL" || (filter === "MATCHED" ? matched(row) : !matched(row)),
   );
   const pageCount = Math.max(1, Math.ceil(filtered.length / 25)),
     currentPage = Math.min(page, pageCount);
 
   async function save() {
-    if (guard.current) return;
+    if (guard.current || !valid) return;
     guard.current = true;
     setBusy(true);
     setError("");
@@ -148,15 +204,71 @@ function Workspace({
         <p className="text-sm text-gray-400">
           {batch.account.name} · {batch.account.currency} · {rows.length} rows
         </p>
-        {batch.periodStart && batch.periodEnd && (
+        <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm">
-            Statement period: {batch.periodStart} → {batch.periodEnd}
+            Statement period: {batch.periodStart ?? "—"} →{" "}
+            {batch.periodEnd ?? "—"}
+          </p>
+          <Can capability="finance.import">
+            <button
+              type="button"
+              disabled={busy || dirty}
+              className={secondaryButton}
+              onClick={() => setEditingPeriod(!editingPeriod)}
+            >
+              Edit period
+            </button>
+          </Can>
+        </div>
+        {editingPeriod && (
+          <Can capability="finance.import">
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="space-y-1 text-sm">
+                From
+                <input
+                  aria-label="Statement period start"
+                  type="date"
+                  className={fieldClass}
+                  value={periodStart}
+                  onChange={(event) => setPeriodStart(event.target.value)}
+                />
+              </label>
+              <label className="space-y-1 text-sm">
+                To
+                <input
+                  aria-label="Statement period end"
+                  type="date"
+                  className={fieldClass}
+                  value={periodEnd}
+                  onChange={(event) => setPeriodEnd(event.target.value)}
+                />
+              </label>
+              <button
+                disabled={busy}
+                className={primaryButton}
+                onClick={() => void savePeriod()}
+              >
+                Save period
+              </button>
+              <button
+                disabled={busy}
+                className={secondaryButton}
+                onClick={() => setEditingPeriod(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </Can>
+        )}
+        <StatementProgress matched={matchedCount} total={rows.length} />
+        {dirty && (
+          <p className="text-sm text-amber-500">
+            Unsaved changes · {selectedCount} rows allocated
+            {!valid
+              ? " · Finish allocating each selected row before saving."
+              : ""}
           </p>
         )}
-        <p className="text-sm">
-          {matchedCount} matched · {rows.length - matchedCount} remaining
-          {dirty ? ` · ${selectedCount} selected (unsaved changes)` : ""}
-        </p>
         <div className="flex flex-wrap gap-2">
           {batch.documentAvailable && (
             <>
@@ -232,23 +344,29 @@ function Workspace({
             }}
           >
             <option value="ALL">All rows</option>
-            <option value="MATCHED">Matched / selected</option>
+            <option value="MATCHED">Matched</option>
             <option value="UNMATCHED">Unmatched</option>
           </select>
         </label>
         {editable && (
-          <div className="flex flex-wrap gap-2">
-            <button
-              disabled={busy || dirty}
-              className={secondaryButton}
-              onClick={reload}
-            >
-              Refresh suggestions
-            </button>
-            <button disabled={busy} className={primaryButton} onClick={save}>
-              {busy ? "Saving…" : "Save matches"}
-            </button>
-          </div>
+          <Can capability="finance.import">
+            <div className="flex flex-wrap gap-2">
+              <button
+                disabled={busy || dirty}
+                className={secondaryButton}
+                onClick={reload}
+              >
+                Refresh suggestions
+              </button>
+              <button
+                disabled={busy || !valid}
+                className={primaryButton}
+                onClick={save}
+              >
+                {busy ? "Saving…" : "Save matches"}
+              </button>
+            </div>
+          </Can>
         )}
       </section>
       <div className="space-y-4">
@@ -258,9 +376,7 @@ function Workspace({
             row={row}
             batch={batch}
             disabled={busy}
-            usedIds={rows.flatMap((item) =>
-              item.review?.matchId ? [item.review.matchId] : [],
-            )}
+            rows={rows}
             onChange={(updated) => {
               setRows((current) =>
                 current.map((item) =>

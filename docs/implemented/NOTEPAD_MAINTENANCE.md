@@ -9,7 +9,7 @@ service, container, or file volume is needed.
 Write in **Something to remember…** and press **Save note**. Titles are not
 required. Notes show most recently updated first, in one column on a phone,
 two on a laptop, and three on a wide screen. Longer previews expand in place.
-Search covers the full body, including text omitted from previews.
+The Notepad page has no local search field. Its existing bounded full-body API query remains available for programmatic callers.
 
 Edit opens the note's editor in its card with Save changes and Cancel. Delete
 opens a centered confirmation dialog; clicking outside or pressing Escape closes
@@ -73,7 +73,7 @@ Notepad; deleted notes are marked deleted rather than linked as live records.
 ## Code map
 
 - `src/app/notepad/page.tsx`: owner-protected entry point.
-- `src/components/notepad/Notepad.tsx`: capture, cards, search, editors, dialogs.
+- `src/components/notepad/Notepad.tsx`: capture, cards, editors and dialogs.
 - `src/context/NotepadContext.tsx`: owner-shell memory drafts and pending writes.
 - `src/lib/notepad/input.ts`: validation and bounds.
 - `src/lib/notepad/server.ts`: scoped persistence, concurrency, retry protection, audit.
@@ -99,7 +99,7 @@ Executed during implementation:
 - Browser workflow passed at desktop 1920 × 1080 and phone 390 × 844: actual
   anonymous/member API denial, foreign note denial, cross-origin write denial,
   retained drafts, lost-response creation retry, conflict recovery, escaped
-  text, full-body search, grid responsiveness, modal dismissal, and unload warning.
+  text, grid responsiveness, modal dismissal, the absence of local search, and unload warning.
 - Production Docker image build passed, including Prisma generation and Next.js
   compilation/type checking. This was a local verification image, not deployment.
 - The development database was backed up in full before applying the single

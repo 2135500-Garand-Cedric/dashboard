@@ -1,6 +1,7 @@
 "use client";
 import Can from "@/components/accounts/Can";
 
+import StatementProgress from "./StatementProgress";
 import Link from "next/link";
 import { DateTime } from "@/context/SettingsContext";
 import { useState, type FormEvent } from "react";
@@ -137,13 +138,10 @@ export default function StatementHistory() {
                         {batch.status === "COMPLETED" ? "Saved" : "Draft"}
                       </span>
                     </div>
-                    <p className="text-sm">
-                      {batch.matchedCount} matched · {batch.remainingCount}{" "}
-                      remaining
-                      {batch.selectedCount > batch.matchedCount
-                        ? ` · ${batch.selectedCount - batch.matchedCount} selected`
-                        : ""}
-                    </p>
+                    <StatementProgress
+                      matched={batch.matchedCount}
+                      total={batch.matchedCount + batch.remainingCount}
+                    />
                     <Link
                       href={`/finance/imports/${batch.id}`}
                       className={secondaryButton}

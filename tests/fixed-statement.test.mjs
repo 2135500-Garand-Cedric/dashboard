@@ -1,3 +1,4 @@
+import { accountModules } from "./helpers/accounts.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -7,7 +8,10 @@ const require = createRequire(import.meta.url);
 function load(name, deps = {}) {
   const exports = {};
   const code = ts.transpileModule(
-    readFileSync(new URL(`../src/lib/finance/${name}.ts`, import.meta.url), "utf8"),
+    readFileSync(
+      new URL(`../src/lib/finance/${name}.ts`, import.meta.url),
+      "utf8",
+    ),
     {
       compilerOptions: {
         module: ts.ModuleKind.CommonJS,
@@ -16,13 +20,23 @@ function load(name, deps = {}) {
       },
     },
   ).outputText;
-  new Function("exports", "require", code)(exports, (key) => deps[key] ?? require(key));
+  new Function("exports", "require", code)(
+    exports,
+    (key) => deps[key] ?? require(key),
+  );
   return exports;
 }
 const validation = load("validation"),
   transactions = load("transactions", { "./validation": validation }),
-  csv = load("statement-csv", { "./validation": validation, "./transactions": transactions });
+  csv = load("statement-csv", {
+    "./validation": validation,
+    "./transactions": transactions,
+  });
 const imports = load("statement-imports", {
+  "./statement-allocation": accountModules(
+    {},
+    { "./validation": validation },
+  ).load("src/lib/finance/statement-allocation.ts"),
   "./validation": validation,
   "./transactions": transactions,
   "./statement-csv": csv,
@@ -34,12 +48,19 @@ const fixed = load("fixed-statement", {
 });
 const period = { periodStart: "2026-11-01", periodEnd: "2026-11-30" };
 const parse = (text) =>
-  csv.parseStatement(Buffer.from(text), { delimiter: "AUTO", encoding: "AUTO", headerRow: 1 });
+  csv.parseStatement(Buffer.from(text), {
+    delimiter: "AUTO",
+    encoding: "AUTO",
+    headerRow: 1,
+  });
 test("fixed statements preserve reference strings, exact amounts, direction and the selected period", () => {
   const parsed = parse(
     'date,ref #,description,amount\n2026-11-06,00001,"Coffee, lunch",-12.3456\n2026-11-07,00002,Pay,+1000.10\n',
   );
-  assert.deepEqual(fixed.fixedStatementPeriod(period, parsed), { ...period, matchingOnly: true });
+  assert.deepEqual(fixed.fixedStatementPeriod(period, parsed), {
+    ...period,
+    matchingOnly: true,
+  });
   const expense = fixed.fixedReview(parsed.rows[0].cells, "CAD"),
     income = fixed.fixedReview(parsed.rows[1].cells, "CAD");
   assert.equal(expense.reference, "00001");
@@ -52,7 +73,9 @@ test("fixed statements preserve reference strings, exact amounts, direction and 
   fixed.assertFixedReview(income, { ...income, type: "TRANSFER" });
 });
 test("fixed statements reject missing periods, extra/reordered columns, invalid or zero amounts, duplicate references and out-of-period dates", () => {
-  const good = parse("date,ref #,description,amount\n2026-11-06,1,Purchase,-12\n");
+  const good = parse(
+    "date,ref #,description,amount\n2026-11-06,1,Purchase,-12\n",
+  );
   for (const value of [
     {},
     { periodStart: "2026-11-30", periodEnd: "2026-11-01" },
@@ -70,7 +93,10 @@ test("fixed statements reject missing periods, extra/reordered columns, invalid 
     assert.throws(() => fixed.fixedStatementPeriod(period, parse(text)));
 });
 test("matching cannot rewrite bank values or turn a signed row into an incompatible type", () => {
-  const source = fixed.fixedReview(["2026-11-06", "00001", "Purchase", "-12"], "CAD");
+  const source = fixed.fixedReview(
+    ["2026-11-06", "00001", "Purchase", "-12"],
+    "CAD",
+  );
   for (const patch of [
     { amount: "-10.0000" },
     { date: "2026-11-07" },
@@ -83,7 +109,9 @@ test("matching cannot rewrite bank values or turn a signed row into an incompati
     { otherAccountId: 2 },
     { allowDuplicate: true },
   ])
-    assert.throws(() => fixed.assertFixedReview(source, { ...source, ...patch }));
+    assert.throws(() =>
+      fixed.assertFixedReview(source, { ...source, ...patch }),
+    );
 });
 
 const prefill = load("statement-prefill", {
@@ -108,11 +136,20 @@ test("statement form prefill validates exact money, date, account and currency w
     },
   );
   assert.deepEqual(
-    prefill.statementPrefill({ date: "bad", amount: "-2", accountId: "0", currency: "FAKE" }),
+    prefill.statementPrefill({
+      date: "bad",
+      amount: "-2",
+      accountId: "0",
+      currency: "FAKE",
+    }),
     {},
   );
   assert.deepEqual(
-    prefill.statementPrefill({ date: ["2026-11-06"], amount: ["12"], accountId: ["1"] }),
+    prefill.statementPrefill({
+      date: ["2026-11-06"],
+      amount: ["12"],
+      accountId: ["1"],
+    }),
     {},
   );
 });
