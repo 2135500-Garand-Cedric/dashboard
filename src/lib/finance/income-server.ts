@@ -9,7 +9,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
-import { FINANCE_USER_ID, accountSelect, categorySelect, financeHeaders } from "./server";
+import {
+  financeUserId,
+  accountSelect,
+  categorySelect,
+  financeHeaders,
+} from "./server";
 import { FinanceValidationError, financeId } from "./validation";
 import { incomeAmounts, type IncomeInput, type FinanceIncome } from "./income";
 import { calendarDate, transactionInput } from "./transactions";
@@ -28,26 +33,33 @@ export const incomeSourceSelect = {
   active: true,
   type: { select: { id: true, name: true, active: true } },
 } as const;
-export const deductionTypeSelect = { id: true, name: true, active: true } as const;
-const include = {
-  source: { select: incomeSourceSelect },
-  account: { select: accountSelect },
-  category: { select: categorySelect },
-  transaction: true,
-  matches: {
-    where: { userId: FINANCE_USER_ID, status: "CONFIRMED" as const },
-    select: { id: true, transactionId: true, amount: true },
-  },
-  deductions: {
-    include: { type: { select: deductionTypeSelect } },
-    orderBy: { id: "asc" as const },
-  },
-  documents: {
-    where: { userId: FINANCE_USER_ID, type: "PAY_STUB" as const },
-    orderBy: { id: "desc" as const },
-  },
-} satisfies Prisma.FinancialIncomeRecordInclude;
-type Row = Prisma.FinancialIncomeRecordGetPayload<{ include: typeof include }>;
+export const deductionTypeSelect = {
+  id: true,
+  name: true,
+  active: true,
+} as const;
+const include = () =>
+  ({
+    source: { select: incomeSourceSelect },
+    account: { select: accountSelect },
+    category: { select: categorySelect },
+    transaction: true,
+    matches: {
+      where: { userId: financeUserId(), status: "CONFIRMED" as const },
+      select: { id: true, transactionId: true, amount: true },
+    },
+    deductions: {
+      include: { type: { select: deductionTypeSelect } },
+      orderBy: { id: "asc" as const },
+    },
+    documents: {
+      where: { userId: financeUserId(), type: "PAY_STUB" as const },
+      orderBy: { id: "desc" as const },
+    },
+  }) satisfies Prisma.FinancialIncomeRecordInclude;
+type Row = Prisma.FinancialIncomeRecordGetPayload<{
+  include: ReturnType<typeof include>;
+}>;
 class IncomeConflict extends FinanceValidationError {
   constructor(
     message: string,
@@ -67,7 +79,8 @@ export function incomeError(error: unknown, operation: string) {
 }
 function serialize(row: Row): FinanceIncome {
   const document = row.documents[0],
-    transaction = row.transaction?.userId === FINANCE_USER_ID ? row.transaction : null;
+    transaction =
+      row.transaction?.userId === financeUserId() ? row.transaction : null;
   const grossAmount = row.grossAmount?.toFixed(4) ?? null,
     netAmount = row.netAmount.toFixed(4);
   const deductions = row.deductions.map((item) => ({
@@ -129,8 +142,8 @@ function serialize(row: Row): FinanceIncome {
 }
 async function rowById(db: DB, id: number) {
   const row = await db.financialIncomeRecord.findFirst({
-    where: { id, userId: FINANCE_USER_ID },
-    include,
+    where: { id, userId: financeUserId() },
+    include: include(),
   });
   if (!row) throw new FinanceValidationError("Income record not found.", 404);
   return row;
@@ -175,9 +188,12 @@ export async function saveIncome(
                 if (id === undefined) {
                   const replay = await db.financialIncomeRecord.findUnique({
                     where: {
-                      userId_requestKey: { userId: FINANCE_USER_ID, requestKey: input.requestKey! },
+                      userId_requestKey: {
+                        userId: financeUserId(),
+                        requestKey: input.requestKey!,
+                      },
                     },
-                    include,
+                    include: include(),
                   });
                   if (replay) {
                     if (replay.requestFingerprint !== fingerprint)
@@ -200,23 +216,32 @@ export async function saveIncome(
                   "INCOME",
                   current?.id,
                   current?.transactionId ??
-                    (input.transactionAction === "LINK" ? input.transactionId : null),
+                    (input.transactionAction === "LINK"
+                      ? input.transactionId
+                      : null),
                 );
                 await guardSupportingEdit(db, "INCOME", current, input);
-                if (current && current.updatedAt.getTime() !== Date.parse(input.expectedUpdatedAt!))
+                if (
+                  current &&
+                  current.updatedAt.getTime() !==
+                    Date.parse(input.expectedUpdatedAt!)
+                )
                   throw new FinanceValidationError(
                     "This income record changed. Reload before saving.",
                     409,
                   );
                 const source = await db.financialIncomeSource.findFirst({
-                  where: { id: input.sourceId, userId: FINANCE_USER_ID },
+                  where: { id: input.sourceId, userId: financeUserId() },
                 });
-                if (!source || (!source.active && current?.sourceId !== source.id))
+                if (
+                  !source ||
+                  (!source.active && current?.sourceId !== source.id)
+                )
                   throw new FinanceValidationError(
                     "Choose an active income source belonging to you.",
                   );
                 const account = await db.financialAccount.findFirst({
-                  where: { id: input.accountId, userId: FINANCE_USER_ID },
+                  where: { id: input.accountId, userId: financeUserId() },
                 });
                 if (
                   !account ||
@@ -233,17 +258,24 @@ export async function saveIncome(
                   );
                 for (const line of input.deductions) {
                   const type = await db.financialDeductionType.findFirst({
-                    where: { id: line.typeId, userId: FINANCE_USER_ID },
+                    where: { id: line.typeId, userId: financeUserId() },
                   });
                   if (
                     !type ||
-                    (!type.active && !current?.deductions.some((item) => item.typeId === type.id))
+                    (!type.active &&
+                      !current?.deductions.some(
+                        (item) => item.typeId === type.id,
+                      ))
                   )
                     throw new FinanceValidationError(
                       "Choose active deduction types belonging to you.",
                     );
                 }
-                const amounts = incomeAmounts(input.grossAmount, input.deductions, input.netAmount);
+                const amounts = incomeAmounts(
+                  input.grossAmount,
+                  input.deductions,
+                  input.netAmount,
+                );
                 if (
                   amounts.difference !== null &&
                   amounts.difference !== "0.0000" &&
@@ -255,11 +287,14 @@ export async function saveIncome(
                 if (file) {
                   const duplicate = await db.financialDocument.findFirst({
                     where: {
-                      userId: FINANCE_USER_ID,
+                      userId: financeUserId(),
                       contentHash: file.contentHash,
                       ...(current
                         ? {
-                            OR: [{ incomeRecordId: null }, { incomeRecordId: { not: current.id } }],
+                            OR: [
+                              { incomeRecordId: null },
+                              { incomeRecordId: { not: current.id } },
+                            ],
                           }
                         : {}),
                     },
@@ -268,8 +303,12 @@ export async function saveIncome(
                   if (duplicate)
                     throw new IncomeConflict(
                       "This original file is already stored. Review the existing financial record instead of uploading it again.",
-                      duplicate.receiptId ? "DUPLICATE_RECEIPT" : "DUPLICATE_INCOME",
-                      duplicate.receiptId ?? duplicate.incomeRecordId ?? undefined,
+                      duplicate.receiptId
+                        ? "DUPLICATE_RECEIPT"
+                        : "DUPLICATE_INCOME",
+                      duplicate.receiptId ??
+                        duplicate.incomeRecordId ??
+                        undefined,
                     );
                 }
                 let transactionId: number | null = null;
@@ -277,7 +316,9 @@ export async function saveIncome(
                   netAmount = new Prisma.Decimal(input.netAmount);
                 if (input.transactionAction === "LINK") {
                   if (input.syncMovement) {
-                    const { syncActivityMovement } = await import("./activity-movement");
+                    const { syncActivityMovement } = await import(
+                      "./activity-movement"
+                    );
                     await syncActivityMovement(
                       db,
                       "INCOME",
@@ -296,7 +337,10 @@ export async function saveIncome(
                     );
                   }
                   const transaction = await db.financialTransaction.findFirst({
-                    where: { id: input.transactionId!, userId: FINANCE_USER_ID },
+                    where: {
+                      id: input.transactionId!,
+                      userId: financeUserId(),
+                    },
                   });
                   if (
                     !transaction ||
@@ -308,26 +352,27 @@ export async function saveIncome(
                     throw new FinanceValidationError(
                       "Link an income deposit belonging to you with the same account, currency and net amount. Pay and deposit dates may differ.",
                     );
-                  const alreadyLinked = await db.financialIncomeRecord.findFirst({
-                    where: {
-                      userId: FINANCE_USER_ID,
-                      ...(current ? { id: { not: current.id } } : {}),
-                      OR: [
-                        { transactionId: transaction.id },
-                        {
-                          matches: {
-                            some: {
-                              userId: FINANCE_USER_ID,
-                              kind: "INCOME",
-                              status: "CONFIRMED",
-                              transactionId: transaction.id,
+                  const alreadyLinked =
+                    await db.financialIncomeRecord.findFirst({
+                      where: {
+                        userId: financeUserId(),
+                        ...(current ? { id: { not: current.id } } : {}),
+                        OR: [
+                          { transactionId: transaction.id },
+                          {
+                            matches: {
+                              some: {
+                                userId: financeUserId(),
+                                kind: "INCOME",
+                                status: "CONFIRMED",
+                                transactionId: transaction.id,
+                              },
                             },
                           },
-                        },
-                      ],
-                    },
-                    select: { id: true },
-                  });
+                        ],
+                      },
+                      select: { id: true },
+                    });
                   if (alreadyLinked)
                     throw new IncomeConflict(
                       "This deposit is already linked to an income record. Review that record instead of recording it twice.",
@@ -348,7 +393,7 @@ export async function saveIncome(
                     );
                   const duplicate = await db.financialTransaction.findFirst({
                     where: {
-                      userId: FINANCE_USER_ID,
+                      userId: financeUserId(),
                       type: "INCOME",
                       accountId: input.accountId!,
                       currency: input.currency,
@@ -388,7 +433,9 @@ export async function saveIncome(
                   periodStart: input.periodStart
                     ? new Date(`${input.periodStart}T00:00:00Z`)
                     : null,
-                  periodEnd: input.periodEnd ? new Date(`${input.periodEnd}T00:00:00Z`) : null,
+                  periodEnd: input.periodEnd
+                    ? new Date(`${input.periodEnd}T00:00:00Z`)
+                    : null,
                   accountId: input.accountId,
                   categoryId: current?.categoryId ?? null,
                   currency: input.currency,
@@ -399,13 +446,13 @@ export async function saveIncome(
                 };
                 const saved = current
                   ? await db.financialIncomeRecord.update({
-                      where: { id: current.id, userId: FINANCE_USER_ID },
+                      where: { id: current.id, userId: financeUserId() },
                       data,
                     })
                   : await db.financialIncomeRecord.create({
                       data: {
                         ...data,
-                        userId: FINANCE_USER_ID,
+                        userId: financeUserId(),
                         requestKey: input.requestKey,
                         requestFingerprint: fingerprint,
                       },
@@ -416,28 +463,42 @@ export async function saveIncome(
                   });
                 if (input.deductions.length)
                   await db.financialIncomeDeduction.createMany({
-                    data: input.deductions.map((line) => ({ incomeRecordId: saved.id, ...line })),
+                    data: input.deductions.map((line) => ({
+                      incomeRecordId: saved.id,
+                      ...line,
+                    })),
                   });
-                await syncSupportingMatch(db, "INCOME", saved, current?.transactionId ?? null);
+                await syncSupportingMatch(
+                  db,
+                  "INCOME",
+                  saved,
+                  current?.transactionId ?? null,
+                );
                 if (input.syncMovement && transactionId)
                   await db.financialTransaction.update({
-                    where: { id: transactionId, userId: FINANCE_USER_ID },
+                    where: { id: transactionId, userId: financeUserId() },
                     data: { updatedAt: new Date() },
                   });
                 const oldKeys: string[] = [];
                 if (file && storageKey) {
                   if (current?.documents.length) {
-                    oldKeys.push(...current.documents.map((document) => document.storageKey));
+                    oldKeys.push(
+                      ...current.documents.map(
+                        (document) => document.storageKey,
+                      ),
+                    );
                     await db.financialDocument.deleteMany({
                       where: {
-                        id: { in: current.documents.map((document) => document.id) },
-                        userId: FINANCE_USER_ID,
+                        id: {
+                          in: current.documents.map((document) => document.id),
+                        },
+                        userId: financeUserId(),
                       },
                     });
                   }
                   await db.financialDocument.create({
                     data: {
-                      userId: FINANCE_USER_ID,
+                      userId: financeUserId(),
                       incomeRecordId: saved.id,
                       type: "PAY_STUB",
                       storageKey,
@@ -463,12 +524,18 @@ export async function saveIncome(
         await Promise.all(result.oldKeys.map(removeDocument));
         return { record: result.record, replayed: result.replayed };
       } catch (error) {
-        const code = error && typeof error === "object" && "code" in error ? error.code : null;
+        const code =
+          error && typeof error === "object" && "code" in error
+            ? error.code
+            : null;
         if (attempt < 2 && (code === "P2034" || code === "P2002")) continue;
         throw error;
       }
     }
-    throw new FinanceValidationError("Could not save income. Please retry.", 503);
+    throw new FinanceValidationError(
+      "Could not save income. Please retry.",
+      503,
+    );
   } finally {
     if (storageKey && !adopted) await removeDocument(storageKey);
   }
@@ -492,23 +559,37 @@ export async function deleteIncome(
         },
         async () => {
           const row = await rowById(db, id);
-          await assertSupportingUnmatched(db, "INCOME", row.id, row.transactionId);
-          if (!expectedUpdatedAt || Date.parse(expectedUpdatedAt) !== row.updatedAt.getTime())
+          await assertSupportingUnmatched(
+            db,
+            "INCOME",
+            row.id,
+            row.transactionId,
+          );
+          if (
+            !expectedUpdatedAt ||
+            Date.parse(expectedUpdatedAt) !== row.updatedAt.getTime()
+          )
             throw new FinanceValidationError(
               "This income record changed. Reload before deleting.",
               409,
             );
           await db.financialDocument.deleteMany({
-            where: { userId: FINANCE_USER_ID, incomeRecordId: id, type: "PAY_STUB" },
+            where: {
+              userId: financeUserId(),
+              incomeRecordId: id,
+              type: "PAY_STUB",
+            },
           });
           if (documentOnly)
             await db.financialIncomeRecord.update({
-              where: { id, userId: FINANCE_USER_ID },
+              where: { id, userId: financeUserId() },
               data: { updatedAt: new Date() },
             });
           else {
             await unlinkSupportingMatches(db, "INCOME", id);
-            await db.financialIncomeRecord.delete({ where: { id, userId: FINANCE_USER_ID } });
+            await db.financialIncomeRecord.delete({
+              where: { id, userId: financeUserId() },
+            });
           }
           return row.documents.map((document) => document.storageKey);
         },
@@ -521,10 +602,10 @@ export async function deleteIncome(
 export async function getIncomeDocument(id: number) {
   const document = await prisma.financialDocument.findFirst({
     where: {
-      userId: FINANCE_USER_ID,
+      userId: financeUserId(),
       type: "PAY_STUB",
       incomeRecordId: id,
-      incomeRecord: { userId: FINANCE_USER_ID },
+      incomeRecord: { userId: financeUserId() },
     },
     orderBy: { id: "desc" },
   });
@@ -532,11 +613,15 @@ export async function getIncomeDocument(id: number) {
   return document;
 }
 export async function listIncome(params: URLSearchParams, exporting = false) {
-  const where: Prisma.FinancialIncomeRecordWhereInput = { userId: FINANCE_USER_ID };
+  const where: Prisma.FinancialIncomeRecordWhereInput = {
+    userId: financeUserId(),
+  };
   const search = params.get("search")?.trim();
   if (search) {
     if (search.length > 200)
-      throw new FinanceValidationError("Search must not exceed 200 characters.");
+      throw new FinanceValidationError(
+        "Search must not exceed 200 characters.",
+      );
     where.OR = [
       { description: { contains: search, mode: "insensitive" } },
       { notes: { contains: search, mode: "insensitive" } },
@@ -544,12 +629,21 @@ export async function listIncome(params: URLSearchParams, exporting = false) {
     ];
   }
   if (params.get("status") === "unmatched")
-    where.AND = [{ transactionId: null }, { matches: { none: { status: "CONFIRMED" } } }];
+    where.AND = [
+      { transactionId: null },
+      { matches: { none: { status: "CONFIRMED" } } },
+    ];
   else if (params.get("status") === "linked")
     where.AND = [
-      { OR: [{ transactionId: { not: null } }, { matches: { some: { status: "CONFIRMED" } } }] },
+      {
+        OR: [
+          { transactionId: { not: null } },
+          { matches: { some: { status: "CONFIRMED" } } },
+        ],
+      },
     ];
-  else if (params.get("status")) throw new FinanceValidationError("Invalid deposit status filter.");
+  else if (params.get("status"))
+    throw new FinanceValidationError("Invalid deposit status filter.");
   for (const [param, field] of [
     ["account", "accountId"],
     ["source", "sourceId"],
@@ -565,7 +659,8 @@ export async function listIncome(params: URLSearchParams, exporting = false) {
   if (from && to && from > to)
     throw new FinanceValidationError("From date must not be after To date.");
   const pageText = params.get("page") ?? "1";
-  if (!/^[1-9]\d{0,5}$/.test(pageText)) throw new FinanceValidationError("Invalid page number.");
+  if (!/^[1-9]\d{0,5}$/.test(pageText))
+    throw new FinanceValidationError("Invalid page number.");
   const page = exporting ? 1 : Number(pageText),
     pageSize = exporting ? 5000 : 20;
   return prisma.$transaction(
@@ -578,7 +673,7 @@ export async function listIncome(params: URLSearchParams, exporting = false) {
         );
       const rows = await db.financialIncomeRecord.findMany({
         where,
-        include,
+        include: include(),
         orderBy: [{ paidOn: "desc" }, { id: "desc" }],
         skip: (page - 1) * pageSize,
         take: pageSize,

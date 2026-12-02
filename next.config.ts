@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
       ignore: [
         /^\/(?:api\/)?(?:finance|projects|my-work)(?:[/?]|$)/,
         /^\/(?:api\/)?todos(?:[/?]|$)/,
+        /^\/(?:api\/)?notepad(?:[/?]|$)/,
         /^\/api\/work-(?:items|contacts|contexts)(?:[/?]|$)/,
       ],
     },
@@ -16,9 +17,15 @@ const nextConfig: NextConfig = {
       {
         source: "/sw.js",
         headers: [
-          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          {
+            key: "Cache-Control",
+            value: "no-cache, no-store, must-revalidate",
+          },
           { key: "Service-Worker-Allowed", value: "/" },
-          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+          {
+            key: "Content-Type",
+            value: "application/javascript; charset=utf-8",
+          },
         ],
       },
       {

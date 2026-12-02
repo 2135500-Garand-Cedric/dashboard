@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import { useDateTime } from "@/context/SettingsContext";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -64,9 +65,13 @@ export default function AllWork({
     mode = params.get("mode") === "board" ? "board" : "list",
     view = params.get("view") === "archived" ? "archived" : "active";
   const selectedId =
-    params.get("task") && /^\d+$/.test(params.get("task")!) ? Number(params.get("task")) : null;
+    params.get("task") && /^\d+$/.test(params.get("task")!)
+      ? Number(params.get("task"))
+      : null;
   const [data, setData] = useState<WorkResults | null>(null),
-    [activityTypes, setActivityTypes] = useState<WorkActivityType[] | null>(null),
+    [activityTypes, setActivityTypes] = useState<WorkActivityType[] | null>(
+      null,
+    ),
     [person, setPerson] = useState<WorkContact[]>([]);
   const [refresh, setRefresh] = useState(0),
     [error, setError] = useState(""),
@@ -115,7 +120,10 @@ export default function AllWork({
           if (active) setData(value);
         })
         .catch((error) => {
-          if (active) setError(error instanceof Error ? error.message : "Unable to load work.");
+          if (active)
+            setError(
+              error instanceof Error ? error.message : "Unable to load work.",
+            );
         });
     }, 200);
     return () => {
@@ -135,7 +143,9 @@ export default function AllWork({
       .catch((error) => {
         if (active)
           setCatalogError(
-            error instanceof Error ? error.message : "Unable to load activity types.",
+            error instanceof Error
+              ? error.message
+              : "Unable to load activity types.",
           );
       });
     return () => {
@@ -148,7 +158,9 @@ export default function AllWork({
       return;
     }
     let active = true;
-    void workRead<WorkContact>(`/api/work-contacts/${encodeURIComponent(personId)}`)
+    void workRead<WorkContact>(
+      `/api/work-contacts/${encodeURIComponent(personId)}`,
+    )
       .then((value) => {
         if (active) setPerson([value]);
       })
@@ -164,7 +176,9 @@ export default function AllWork({
     // Let the native dialog finish restoring focus before targeting a refreshed row.
     const frame = requestAnimationFrame(() =>
       document
-        .querySelector<HTMLButtonElement>(`[data-open-task="${lastOpened.current}"]`)
+        .querySelector<HTMLButtonElement>(
+          `[data-open-task="${lastOpened.current}"]`,
+        )
         ?.focus(),
     );
     return () => cancelAnimationFrame(frame);
@@ -183,7 +197,9 @@ export default function AllWork({
       await action();
       onTasksChanged?.();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Unable to save this change.");
+      setActionError(
+        error instanceof Error ? error.message : "Unable to save this change.",
+      );
     } finally {
       lock.current = false;
       setBusy(false);
@@ -197,11 +213,19 @@ export default function AllWork({
     }
     if (isClosed(status) || status === "IN_PROGRESS") {
       setActionError("");
-      setClosure({ task, status: status as "IN_PROGRESS" | "DONE" | "CANCELLED" });
+      setClosure({
+        task,
+        status: status as "IN_PROGRESS" | "DONE" | "CANCELLED",
+      });
       return;
     }
     await perform(async () => {
-      await write.current(`/api/todos/${task.id}`, "PATCH", { status }, task.revision);
+      await write.current(
+        `/api/todos/${task.id}`,
+        "PATCH",
+        { status },
+        task.revision,
+      );
       setRefresh((value) => value + 1);
     });
   }
@@ -217,7 +241,9 @@ export default function AllWork({
             <h1 className="text-2xl font-bold">All Work</h1>
           )}
           <p className="mt-1 text-sm text-gray-500">
-            {data ? `${data.total} matching ${data.total === 1 ? "task" : "tasks"}` : "Tasks"}
+            {data
+              ? `${data.total} matching ${data.total === 1 ? "task" : "tasks"}`
+              : "Tasks"}
           </p>
         </div>
       </header>
@@ -230,28 +256,38 @@ export default function AllWork({
                 People
               </Link>
             )}
+            <Can capability="work.create">
+              <button
+                type="button"
+                disabled={busy || !allowCapture}
+                className={`${buttonClass} bg-blue-600 text-white`}
+                onClick={() => {
+                  const capture = new URLSearchParams(serialized);
+                  if (projectId) {
+                    capture.set("project", String(projectId));
+                    if (projectActivityType)
+                      capture.set(
+                        "activityType",
+                        String(projectActivityType.id),
+                      );
+                    else capture.delete("activityType");
+                  }
+                  router.push(
+                    newTaskHref(
+                      capture,
+                      `${basePath}${serialized ? `?${serialized}` : ""}`,
+                    ),
+                  );
+                }}
+              >
+                + New task
+              </button>
+            </Can>
             <button
               type="button"
-              disabled={busy || !allowCapture}
-              className={`${buttonClass} bg-blue-600 text-white`}
-              onClick={() => {
-                const capture = new URLSearchParams(serialized);
-                if (projectId) {
-                  capture.set("project", String(projectId));
-                  if (projectActivityType)
-                    capture.set("activityType", String(projectActivityType.id));
-                  else capture.delete("activityType");
-                }
-                router.push(
-                  newTaskHref(capture, `${basePath}${serialized ? `?${serialized}` : ""}`),
-                );
-              }}
-            >
-              + New task
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate({ mode: mode === "board" ? null : "board" })}
+              onClick={() =>
+                navigate({ mode: mode === "board" ? null : "board" })
+              }
               title={`Switch to ${mode === "board" ? "list" : "board"} view`}
               className={buttonClass}
             >
@@ -281,11 +317,13 @@ export default function AllWork({
         )}
         {!projectId && (
           <div className="mb-4 max-w-xl">
-            <ProjectPicker
-              value={params.get("project") || ""}
-              onChange={(value) => filter("project", value)}
-              label="Project filter"
-            />
+            <Can capability="projects.read">
+              <ProjectPicker
+                value={params.get("project") || ""}
+                onChange={(value) => filter("project", value)}
+                label="Project filter"
+              />
+            </Can>
           </div>
         )}
         <section
@@ -303,7 +341,11 @@ export default function AllWork({
                   type="button"
                   aria-pressed={view === key}
                   onClick={() =>
-                    navigate({ view: key === "active" ? null : key, page: null, status: null })
+                    navigate({
+                      view: key === "active" ? null : key,
+                      page: null,
+                      status: null,
+                    })
                   }
                   className={`${buttonClass} ${view === key ? "bg-blue-600 text-white" : ""}`}
                 >
@@ -369,7 +411,9 @@ export default function AllWork({
                   navigate(
                     {
                       planning: event.target.value || null,
-                      ...(event.target.value ? { view: null, status: null } : {}),
+                      ...(event.target.value
+                        ? { view: null, status: null }
+                        : {}),
                       page: null,
                     },
                     true,
@@ -433,7 +477,9 @@ export default function AllWork({
           <details>
             <summary className="cursor-pointer text-sm font-medium">
               More filters
-              {["person", "kind", "system", "status", "priority"].some((key) => params.get(key))
+              {["person", "kind", "system", "status", "priority"].some((key) =>
+                params.get(key),
+              )
                 ? " · Active"
                 : ""}
             </summary>
@@ -456,7 +502,9 @@ export default function AllWork({
                     <option value="">All</option>
                     {key !== "status" && (
                       <option value="none">
-                        {key === "priority" ? "Unmapped legacy" : "Not recorded"}
+                        {key === "priority"
+                          ? "Unmapped legacy"
+                          : "Not recorded"}
                       </option>
                     )}
                     {values.map((value) => (
@@ -474,25 +522,32 @@ export default function AllWork({
                     aria-label={`Filter ${key}`}
                     maxLength={Number(max)}
                     value={params.get(String(key)) || ""}
-                    onChange={(event) => filter(String(key), event.target.value)}
+                    onChange={(event) =>
+                      filter(String(key), event.target.value)
+                    }
                     className={`${inputClass} mt-1`}
                   />
                 </label>
               ))}
-              <ContactPicker
-                allowInactive
-                label="Person"
-                value={person}
-                onChange={(contacts) => {
-                  setPerson(contacts);
-                  filter("person", contacts[0] ? String(contacts[0].id) : "");
-                }}
-              />
+              <Can capability="people.read">
+                <ContactPicker
+                  allowInactive
+                  label="Person"
+                  value={person}
+                  onChange={(contacts) => {
+                    setPerson(contacts);
+                    filter("person", contacts[0] ? String(contacts[0].id) : "");
+                  }}
+                />
+              </Can>
             </div>
           </details>
         </section>
       </FilterPanel>
-      <div className="my-3 flex flex-wrap items-center gap-2" aria-label="Active work filters">
+      <div
+        className="my-3 flex flex-wrap items-center gap-2"
+        aria-label="Active work filters"
+      >
         {Array.from(params.entries())
           .filter(([key]) => !["mode", "page", "task"].includes(key))
           .map(([key, value]) => (
@@ -501,7 +556,11 @@ export default function AllWork({
               type="button"
               onClick={() =>
                 navigate(
-                  { [key]: null, ...(key === "project" ? { stage: null } : {}), page: null },
+                  {
+                    [key]: null,
+                    ...(key === "project" ? { stage: null } : {}),
+                    page: null,
+                  },
                   true,
                 )
               }
@@ -514,7 +573,9 @@ export default function AllWork({
               ×
             </button>
           ))}
-        {Array.from(params.keys()).some((key) => !["mode", "page", "task"].includes(key)) && (
+        {Array.from(params.keys()).some(
+          (key) => !["mode", "page", "task"].includes(key),
+        ) && (
           <button
             type="button"
             className={buttonClass}
@@ -556,7 +617,10 @@ export default function AllWork({
         </p>
       )}
       {error ? (
-        <p role="alert" className="rounded-lg border border-rose-500/30 p-4 text-rose-500">
+        <p
+          role="alert"
+          className="rounded-lg border border-rose-500/30 p-4 text-rose-500"
+        >
           {error}{" "}
           <button
             type="button"
@@ -620,7 +684,9 @@ export default function AllWork({
                             <span className="mt-1 block break-words text-xs text-amber-500">
                               Waiting
                               {task.waitingOn ? ` on ${task.waitingOn}` : ""}
-                              {task.waitingReason ? ` · ${task.waitingReason}` : ""}
+                              {task.waitingReason
+                                ? ` · ${task.waitingReason}`
+                                : ""}
                             </span>
                           )}
                           {(task.deadlineDate || task.deadlineAt) && (
@@ -633,13 +699,17 @@ export default function AllWork({
                                 at: task.deadlineAt ?? null,
                                 timeZone: task.deadlineTimeZone ?? null,
                               })}
-                              {task.deadlineState === "OVERDUE" ? " · Overdue" : ""}
+                              {task.deadlineState === "OVERDUE"
+                                ? " · Overdue"
+                                : ""}
                             </span>
                           )}
                           {task.activeFollowUp && (
                             <span className="mt-1 block text-xs text-amber-500">
                               Follow-up: {describeWorkDate(task.activeFollowUp)}
-                              {task.activeFollowUp.state === "DUE" ? " · Due" : ""}
+                              {task.activeFollowUp.state === "DUE"
+                                ? " · Due"
+                                : ""}
                             </span>
                           )}
                           {task.workaround && (
@@ -656,8 +726,11 @@ export default function AllWork({
                             </span>
                           )}
                           <span className="mt-1 block text-xs text-gray-500">
-                            Checklist {task.subtasks?.filter((item) => item.done).length ?? 0}/
-                            {task.subtasks?.length ?? 0} · Children {task.completedChildCount ?? 0}/
+                            Checklist{" "}
+                            {task.subtasks?.filter((item) => item.done)
+                              .length ?? 0}
+                            /{task.subtasks?.length ?? 0} · Children{" "}
+                            {task.completedChildCount ?? 0}/
                             {task.childCount ?? 0}
                           </span>
                         </span>
@@ -669,13 +742,19 @@ export default function AllWork({
                         <span className="min-w-0 break-words text-xs text-gray-500">
                           {task.activityType?.name ?? "Unclassified"}
                           {task.requester && (
-                            <span className="mt-1 block">Requested by {task.requester.name}</span>
-                          )}
-                          {task.affectedPeople && task.affectedPeople.length > 0 && (
                             <span className="mt-1 block">
-                              Affects {task.affectedPeople.map((person) => person.name).join(", ")}
+                              Requested by {task.requester.name}
                             </span>
                           )}
+                          {task.affectedPeople &&
+                            task.affectedPeople.length > 0 && (
+                              <span className="mt-1 block">
+                                Affects{" "}
+                                {task.affectedPeople
+                                  .map((person) => person.name)
+                                  .join(", ")}
+                              </span>
+                            )}
                         </span>
                       </button>
                     </li>
@@ -724,7 +803,12 @@ export default function AllWork({
           onCancel={() => setClosure(null)}
           onConfirm={(body, revision) =>
             perform(async () => {
-              await write.current(`/api/todos/${closure.task.id}`, "PATCH", body, revision);
+              await write.current(
+                `/api/todos/${closure.task.id}`,
+                "PATCH",
+                body,
+                revision,
+              );
               setClosure(null);
               setRefresh((value) => value + 1);
             })

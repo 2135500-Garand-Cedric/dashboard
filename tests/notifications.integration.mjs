@@ -1,8 +1,12 @@
+import { grantFixtureModules } from "./helpers/module-grants.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as webpush from "web-push";
-import { runReminderPass, reminderSources } from "../src/lib/notifications/engine.mjs";
+import {
+  runReminderPass,
+  reminderSources,
+} from "../src/lib/notifications/engine.mjs";
 import { pushConfiguration } from "../src/lib/notifications/rules.mjs";
 
 const enabled = process.env.RUN_NOTIFICATION_DB_TEST === "1";
@@ -32,6 +36,7 @@ test(
             const owner = await tx.user.create({
               data: { email: `${randomUUID()}@invalid.test`, timeZone: "UTC" },
             });
+            await grantFixtureModules(tx, owner.id);
             const foreign = await tx.user.create({
               data: { email: `${randomUUID()}@invalid.test`, timeZone: "UTC" },
             });
@@ -76,32 +81,53 @@ test(
             await device("Newly enrolled", { createdAt: now });
             await device("Rotated key", { vapidPublicKey: "older-key" });
             const event = (title, fields = {}) =>
-              tx.event.create({ data: { title, userId, date: target, ...fields } });
+              tx.event.create({
+                data: { title, userId, date: target, ...fields },
+              });
             const meeting = await event("Private meeting");
             await event("Completed", { completed: true });
             await event("Off", { reminderMinutes: -1 });
             await event("Unscheduled", { date: null });
             await event("Other owner's event", { userId: foreign.id });
             const task = await tx.todo.create({
-              data: { userId, title: "Deadline", deadlineAt: target, deadlineTimeZone: "UTC" },
+              data: {
+                userId,
+                title: "Deadline",
+                deadlineAt: target,
+                deadlineTimeZone: "UTC",
+              },
             });
             const followUp = await tx.workFollowUp.create({
-              data: { todoId: task.id, at: target, timeZone: "UTC", reason: "Check in" },
+              data: {
+                todoId: task.id,
+                at: target,
+                timeZone: "UTC",
+                reason: "Check in",
+              },
             });
             const project = await tx.workProject.create({
               data: { userId, name: "Reminder project" },
             });
             await tx.workKeyDate.create({
-              data: { projectId: project.id, label: "Milestone", date: "2026-11-20" },
+              data: {
+                projectId: project.id,
+                label: "Milestone",
+                date: "2026-11-20",
+              },
             });
             const sources = await reminderSources(db, userId, now);
             assert.equal(
-              sources.filter((source) => source.minutes !== -1 && source.kind !== "WEEKLY_REPORT")
-                .length,
+              sources.filter(
+                (source) =>
+                  source.minutes !== -1 && source.kind !== "WEEKLY_REPORT",
+              ).length,
               4,
             );
             assert.ok(
-              sources.some((source) => source.kind === "FOLLOW_UP" && source.id === followUp.id),
+              sources.some(
+                (source) =>
+                  source.kind === "FOLLOW_UP" && source.id === followUp.id,
+              ),
             );
             const delivered = [];
             const send = async (message) => {
@@ -117,11 +143,15 @@ test(
               "four sources × two existing devices, with no parallel duplicates",
             );
             assert.equal(
-              await tx.pushDelivery.count({ where: { subscriptionId: first.id, status: "SENT" } }),
+              await tx.pushDelivery.count({
+                where: { subscriptionId: first.id, status: "SENT" },
+              }),
               4,
             );
             assert.ok(
-              delivered.every((message) => [first.id, second.id].includes(message.subscription.id)),
+              delivered.every((message) =>
+                [first.id, second.id].includes(message.subscription.id),
+              ),
             );
             await runReminderPass(db, { userId, now, config, send });
             assert.equal(
@@ -141,32 +171,54 @@ test(
             );
             await tx.event.update({
               where: { id: meeting.id },
-              data: { date: new Date("2026-11-20T15:00:00Z"), reminderMinutes: 60 },
+              data: {
+                date: new Date("2026-11-20T15:00:00Z"),
+                reminderMinutes: 60,
+              },
             });
             await runReminderPass(db, { userId, now, config, send });
-            assert.equal(delivered.length, 10, "moving an event creates a new occurrence");
+            assert.equal(
+              delivered.length,
+              10,
+              "moving an event creates a new occurrence",
+            );
             const cancelled = await event("Cancel after failed delivery");
             const failing = async () => {
-              throw Object.assign(new Error("Do not log this"), { statusCode: 503 });
+              throw Object.assign(new Error("Do not log this"), {
+                statusCode: 503,
+              });
             };
             await runReminderPass(db, { userId, now, config, send: failing });
             assert.equal(
               await tx.pushDelivery.count({
-                where: { sourceKind: "EVENT", sourceId: cancelled.id, status: "PENDING" },
+                where: {
+                  sourceKind: "EVENT",
+                  sourceId: cancelled.id,
+                  status: "PENDING",
+                },
               }),
               2,
             );
-            await tx.event.update({ where: { id: cancelled.id }, data: { completed: true } });
+            await tx.event.update({
+              where: { id: cancelled.id },
+              data: { completed: true },
+            });
             const retryAt = new Date(now.getTime() + 20000);
             await runReminderPass(db, { userId, now: retryAt, config, send });
             assert.equal(delivered.length, 10);
             assert.equal(
               await tx.pushDelivery.count({
-                where: { sourceId: cancelled.id, sourceKind: "EVENT", status: "SKIPPED" },
+                where: {
+                  sourceId: cancelled.id,
+                  sourceKind: "EVENT",
+                  status: "SKIPPED",
+                },
               }),
               2,
             );
-            const retryEvent = await event("Retry with current privacy setting");
+            const retryEvent = await event(
+              "Retry with current privacy setting",
+            );
             await runReminderPass(db, { userId, now, config, send: failing });
             await tx.notificationSettings.update({
               where: { userId },
@@ -175,7 +227,11 @@ test(
             await runReminderPass(db, { userId, now: retryAt, config, send });
             assert.equal(delivered.length, 12);
             assert.equal(delivered.at(-1).payload.title, "Dashboard reminder");
-            assert.ok(!JSON.stringify(delivered.at(-1).payload).includes(retryEvent.title));
+            assert.ok(
+              !JSON.stringify(delivered.at(-1).payload).includes(
+                retryEvent.title,
+              ),
+            );
             const deleted = await event("Deleted before retry");
             await runReminderPass(db, { userId, now, config, send: failing });
             await tx.event.delete({ where: { id: deleted.id } });
@@ -192,7 +248,11 @@ test(
             assert.equal(delivered.length, 12);
             assert.equal(
               await tx.pushDelivery.count({
-                where: { sourceKind: "EVENT", sourceId: expired.id, errorCode: "EXPIRED" },
+                where: {
+                  sourceKind: "EVENT",
+                  sourceId: expired.id,
+                  errorCode: "EXPIRED",
+                },
               }),
               2,
             );
@@ -206,16 +266,26 @@ test(
               },
             });
             assert.equal(
-              (await tx.pushSubscription.findUnique({ where: { id: first.id } })).active,
-              false,
-            );
-            assert.equal(
-              (await tx.pushSubscription.findUnique({ where: { id: second.id } })).active,
+              (
+                await tx.pushSubscription.findUnique({
+                  where: { id: first.id },
+                })
+              ).active,
               false,
             );
             assert.equal(
               (
-                await tx.pushSubscription.findUnique({ where: { id: first.id } })
+                await tx.pushSubscription.findUnique({
+                  where: { id: second.id },
+                })
+              ).active,
+              false,
+            );
+            assert.equal(
+              (
+                await tx.pushSubscription.findUnique({
+                  where: { id: first.id },
+                })
               ).lastSuccessAt.toISOString(),
               retryAt.toISOString(),
             );
@@ -226,9 +296,16 @@ test(
               timeZone: "UTC",
             });
             await tx.eventTaskLink.create({
-              data: { eventId: session.id, todoId: task.id, role: "SESSION_TARGET" },
+              data: {
+                eventId: session.id,
+                todoId: task.id,
+                role: "SESSION_TARGET",
+              },
             });
-            await tx.todo.update({ where: { id: task.id }, data: { archivedAt: now } });
+            await tx.todo.update({
+              where: { id: task.id },
+              data: { archivedAt: now },
+            });
             assert.ok(
               !(await reminderSources(db, userId, now)).some(
                 (source) => source.id === session.id && source.kind === "EVENT",
@@ -269,14 +346,19 @@ test(
       PUSH_VAPID_SUBJECT: "mailto:test@example.com",
       NEXTAUTH_URL: "https://example.com",
     };
-    const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+    const previous = Object.fromEntries(
+      Object.keys(env).map((key) => [key, process.env[key]]),
+    );
     Object.assign(process.env, env);
     try {
       await assert.rejects(
         prisma.$transaction(
           async (tx) => {
             const db = { ...tx, $transaction: (callback) => callback(tx) };
-            await tx.pushSubscription.updateMany({ where: { userId: 1 }, data: { active: false } });
+            await tx.pushSubscription.updateMany({
+              where: { userId: 1 },
+              data: { active: false },
+            });
             let sent = 0;
             const server = loadWorkModule("src/lib/notifications/server.ts", {
               "@/lib/prisma": { prisma: db },
@@ -305,7 +387,10 @@ test(
               "src/app/api/notifications/subscriptions/route.ts",
               dependencies,
             );
-            const settings = loadWorkModule("src/app/api/notifications/route.ts", dependencies);
+            const settings = loadWorkModule(
+              "src/app/api/notifications/route.ts",
+              dependencies,
+            );
             const testRoute = loadWorkModule(
               "src/app/api/notifications/test/route.ts",
               dependencies,
@@ -319,18 +404,24 @@ test(
             const input = {
               endpoint: `https://web.push.apple.com/${randomUUID()}`,
               label: "Phone",
-              keys: { p256dh: keys.publicKey, auth: randomBytes(16).toString("base64url") },
+              keys: {
+                p256dh: keys.publicKey,
+                auth: randomBytes(16).toString("base64url"),
+              },
             };
             const registered = await subscriptions.POST(request("POST", input));
             assert.equal(registered.status, 200);
             const { id } = await registered.json();
             assert.equal(
-              (await (await subscriptions.POST(request("POST", input))).json()).id,
+              (await (await subscriptions.POST(request("POST", input))).json())
+                .id,
               id,
               "registration is idempotent",
             );
             const overview = await (
-              await settings.GET(new Request("https://example.com/api/notifications"))
+              await settings.GET(
+                new Request("https://example.com/api/notifications"),
+              )
             ).json();
             assert.equal(overview.configured, true);
             assert.equal(overview.devices.length, 1);
@@ -340,27 +431,51 @@ test(
             assert.equal(
               (
                 await settings.PATCH(
-                  request("PATCH", { leadMinutes: 60, dateOnlyTime: "08:30", showDetails: false }),
+                  request("PATCH", {
+                    leadMinutes: 60,
+                    dateOnlyTime: "08:30",
+                    showDetails: false,
+                  }),
                 )
               ).status,
               200,
             );
             assert.equal(
-              (await tx.notificationSettings.findUnique({ where: { userId: 1 } })).leadMinutes,
+              (
+                await tx.notificationSettings.findUnique({
+                  where: { userId: 1 },
+                })
+              ).leadMinutes,
               60,
             );
-            assert.equal((await settings.PATCH(request("PATCH", { userId: 2 }))).status, 400);
+            assert.equal(
+              (await settings.PATCH(request("PATCH", { userId: 2 }))).status,
+              400,
+            );
             assert.equal(
               (
                 await subscriptions.POST(
-                  request("POST", { ...input, endpoint: "https://localhost/private" }),
+                  request("POST", {
+                    ...input,
+                    endpoint: "https://localhost/private",
+                  }),
                 )
               ).status,
               400,
             );
-            assert.equal((await testRoute.POST(request("POST", { id }))).status, 200);
-            assert.equal((await testRoute.POST(request("POST", { id }))).status, 429);
-            assert.equal(sent, 1, "test sends are rate-limited and use the injected fake sender");
+            assert.equal(
+              (await testRoute.POST(request("POST", { id }))).status,
+              200,
+            );
+            assert.equal(
+              (await testRoute.POST(request("POST", { id }))).status,
+              429,
+            );
+            assert.equal(
+              sent,
+              1,
+              "test sends are rate-limited and use the injected fake sender",
+            );
             const foreign = await tx.user.create({
               data: { email: `${randomUUID()}@invalid.test` },
             });
@@ -375,17 +490,30 @@ test(
               },
             });
             assert.equal(
-              (await subscriptions.DELETE(request("DELETE", { id: other.id }))).status,
+              (await subscriptions.DELETE(request("DELETE", { id: other.id })))
+                .status,
               404,
             );
             assert.equal(
-              (await subscriptions.POST(request("POST", { ...input, endpoint: other.endpoint })))
-                .status,
+              (
+                await subscriptions.POST(
+                  request("POST", { ...input, endpoint: other.endpoint }),
+                )
+              ).status,
               403,
             );
-            assert.equal((await subscriptions.DELETE(request("DELETE", { id }))).status, 200);
-            assert.equal((await tx.pushSubscription.findUnique({ where: { id } })).active, false);
-            assert.equal((await testRoute.POST(request("POST", { id }))).status, 429);
+            assert.equal(
+              (await subscriptions.DELETE(request("DELETE", { id }))).status,
+              200,
+            );
+            assert.equal(
+              (await tx.pushSubscription.findUnique({ where: { id } })).active,
+              false,
+            );
+            assert.equal(
+              (await testRoute.POST(request("POST", { id }))).status,
+              429,
+            );
             throw rollback;
           },
           { timeout: 30000 },
@@ -423,6 +551,7 @@ test(
           const owner = await tx.user.create({
             data: { email: `${randomUUID()}@invalid.test`, timeZone: "UTC" },
           });
+          await grantFixtureModules(tx, owner.id);
           const userId = owner.id;
           const now = new Date("2026-11-20T14:00:10Z"),
             before = new Date("2026-11-20T13:00:00Z");
@@ -434,7 +563,9 @@ test(
               expires: new Date(now.getTime() + 86400000),
             },
           });
-          await tx.notificationSettings.create({ data: { userId, enabledAt: before } });
+          await tx.notificationSettings.create({
+            data: { userId, enabledAt: before },
+          });
           await tx.pushSubscription.create({
             data: {
               userId,
@@ -448,7 +579,11 @@ test(
             },
           });
           const event = await tx.event.create({
-            data: { userId, title: "Reschedule retry", date: new Date("2026-11-20T14:15:00Z") },
+            data: {
+              userId,
+              title: "Reschedule retry",
+              date: new Date("2026-11-20T14:15:00Z"),
+            },
           });
           await runReminderPass(db, {
             userId,
@@ -458,7 +593,10 @@ test(
               throw { statusCode: 503 };
             },
           });
-          await tx.event.update({ where: { id: event.id }, data: { reminderMinutes: 5 } });
+          await tx.event.update({
+            where: { id: event.id },
+            data: { reminderMinutes: 5 },
+          });
           let sent = 0;
           const send = async () => {
             sent++;
@@ -470,9 +608,14 @@ test(
             send,
           });
           assert.equal(sent, 0);
-          const pending = await tx.pushDelivery.findFirst({ where: { subscription: { userId } } });
+          const pending = await tx.pushDelivery.findFirst({
+            where: { subscription: { userId } },
+          });
           assert.equal(pending.status, "PENDING");
-          assert.equal(pending.nextAttemptAt.toISOString(), "2026-11-20T14:10:00.000Z");
+          assert.equal(
+            pending.nextAttemptAt.toISOString(),
+            "2026-11-20T14:10:00.000Z",
+          );
           await runReminderPass(db, {
             userId,
             now: new Date("2026-11-20T14:10:10Z"),

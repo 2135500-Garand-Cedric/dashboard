@@ -7,14 +7,20 @@ const scope = loadWorkModule("src/lib/time-zone-context.ts", {
   "node:async_hooks": { AsyncLocalStorage },
   "./app-time-zone": { APP_TIME_ZONE: "UTC" },
 });
-const dates = loadWorkModule("src/lib/japanese/dates.ts", { "@/lib/time-zone-context": scope });
+const dates = loadWorkModule("src/lib/japanese/dates.ts", {
+  "@/lib/time-zone-context": scope,
+});
 const format = loadWorkModule("src/lib/work-management/date-format.ts");
-const clock = loadWorkModule("src/lib/local-time.ts", { "./work-management/date-format": format });
+const clock = loadWorkModule("src/lib/local-time.ts", {
+  "./work-management/date-format": format,
+});
 
 test("saved timezone scopes survive awaits without leaking between concurrent requests", async () => {
   let preference = "Asia/Tokyo";
   const settings = loadWorkModule("src/lib/user-settings.ts", {
-    "@/lib/prisma": { prisma: { user: { findUnique: async () => ({ timeZone: preference }) } } },
+    "@/lib/prisma": {
+      prisma: { user: { findUnique: async () => ({ timeZone: preference }) } },
+    },
     "@/lib/owner-policy": { OWNER_DATABASE_USER_ID: 1 },
     "./accounts/access": {
       getActor: async () => ({
@@ -49,17 +55,26 @@ test("saved timezone scopes survive awaits without leaking between concurrent re
   assert.deepEqual(await losAngeles, ["America/Los_Angeles", "2026-11-11"]);
   assert.equal(scope.getAppTimeZone(), "UTC");
   assert.equal(
-    format.describeWorkDate({ date: "2026-11-12", at: null, timeZone: null }, "Pacific/Honolulu"),
+    format.describeWorkDate(
+      { date: "2026-11-12", at: null, timeZone: null },
+      "Pacific/Honolulu",
+    ),
     "2026-11-12 · date only",
   );
   assert.equal(
-    format.describeWorkDate({ date: null, at: instant, timeZone: "UTC" }, "Asia/Tokyo"),
+    format.describeWorkDate(
+      { date: null, at: instant, timeZone: "UTC" },
+      "Asia/Tokyo",
+    ),
     "2026-11-12 09:30:00",
   );
 });
 
 test("wall-time input uses the selected zone and preserves DST gaps and both fold instants", () => {
-  const choices = clock.repeatedTimeChoices("2026-11-01T01:30", "America/New_York");
+  const choices = clock.repeatedTimeChoices(
+    "2026-11-01T01:30",
+    "America/New_York",
+  );
   assert.equal(choices.minutesApart, 60);
   assert.deepEqual(
     choices.choices.map((choice) => choice.value),
@@ -68,17 +83,29 @@ test("wall-time input uses the selected zone and preserves DST gaps and both fol
   assert.match(choices.choices[0].label, /GMT-04:00/);
   assert.match(choices.choices[1].label, /GMT-05:00/);
   assert.equal(
-    clock.repeatedTimeChoices("2026-04-05T01:45", "Australia/Lord_Howe").minutesApart,
+    clock.repeatedTimeChoices("2026-04-05T01:45", "Australia/Lord_Howe")
+      .minutesApart,
     30,
   );
-  assert.equal(clock.repeatedTimeChoices("2026-11-02T10:00", "America/New_York"), null);
-  assert.equal(clock.repeatedTimeChoices("2026-03-08T02:30", "America/New_York"), null);
+  assert.equal(
+    clock.repeatedTimeChoices("2026-11-02T10:00", "America/New_York"),
+    null,
+  );
+  assert.equal(
+    clock.repeatedTimeChoices("2026-03-08T02:30", "America/New_York"),
+    null,
+  );
   assert.equal(clock.repeatedTimeChoices("", "America/New_York"), null);
   assert.deepEqual(
-    clock.resolveLocalInstants("2026-11-12T09:30", "Asia/Tokyo").map((date) => date.toISOString()),
+    clock
+      .resolveLocalInstants("2026-11-12T09:30", "Asia/Tokyo")
+      .map((date) => date.toISOString()),
     ["2026-11-12T00:30:00.000Z"],
   );
-  assert.equal(clock.resolveLocalInstants("2026-03-08T02:30", "America/New_York").length, 0);
+  assert.equal(
+    clock.resolveLocalInstants("2026-03-08T02:30", "America/New_York").length,
+    0,
+  );
   assert.deepEqual(
     clock
       .resolveLocalInstants("2026-11-01T01:30", "America/New_York")
@@ -94,6 +121,8 @@ test("account timezone writes target only the connected user and reject invalid 
   const db = {
     $transaction: async (action) =>
       action({
+        $executeRaw: async () => 0,
+        authSession: { findFirst: async () => ({ id: "fixture-session" }) },
         user: {
           update: async (args) => {
             writes.push(args);
@@ -105,23 +134,31 @@ test("account timezone writes target only the connected user and reject invalid 
   const route = accountModules(db, {
     "@/lib/accounts/access": { getActor: async () => actor },
     "@/lib/accounts/identity": { identityAudit: async () => null },
+    "@/lib/accounts/policy": {
+      ...accountModules({}).load("src/lib/accounts/policy.ts"),
+      assertWriteAccess: async () => {},
+    },
     "next/headers": { cookies: async () => ({}) },
   }).load("src/app/api/account/route.ts");
-  const request = (timeZone) =>
+  const request = (timeZone, extra = {}) =>
     new Request("http://localhost/api/account", {
       method: "POST",
       body: JSON.stringify({
         action: "profile",
         name: "Learner",
         timeZone,
-        userId: 1,
-        role: "OWNER",
+        ...extra,
       }),
     });
   assert.equal((await route.POST(request("Asia/Tokyo"))).status, 401);
   actor = { id: 7, role: "MEMBER" };
   assert.equal((await route.POST(request("Invalid/Timezone"))).status, 400);
   assert.equal(writes.length, 0);
+  assert.equal(
+    (await route.POST(request("Asia/Tokyo", { userId: 1, role: "OWNER" })))
+      .status,
+    400,
+  );
   assert.equal((await route.POST(request("Asia/Tokyo"))).status, 200);
   assert.deepEqual(writes, [
     { where: { id: 7 }, data: { name: "Learner", timeZone: "Asia/Tokyo" } },

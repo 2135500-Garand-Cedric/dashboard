@@ -1,5 +1,6 @@
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import type { Prisma } from "@/generated/prisma";
-import { OWNER_DATABASE_USER_ID, OWNER_GITHUB_ID } from "@/lib/owner-policy";
+import { OWNER_GITHUB_ID } from "@/lib/owner-policy";
 import { taskReference } from "./types";
 export async function appendTaskActivity(
   db: Prisma.TransactionClient,
@@ -9,8 +10,9 @@ export async function appendTaskActivity(
 ) {
   await db.workActivity.create({
     data: {
-      userId: OWNER_DATABASE_USER_ID,
-      actorGithubId: OWNER_GITHUB_ID,
+      userId: currentUserId(),
+      actorGithubId:
+        currentUserId() === 1 ? OWNER_GITHUB_ID : `user:${currentUserId()}`,
       todoId: id,
       todoReference: taskReference(id),
       action,

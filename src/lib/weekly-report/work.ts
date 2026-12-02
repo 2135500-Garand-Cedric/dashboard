@@ -1,6 +1,10 @@
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { Prisma } from "@/generated/prisma";
-import { OWNER_DATABASE_USER_ID as owner } from "@/lib/owner-policy";
-import { planningWhere, planningWindow } from "@/lib/work-management/planning-rules";
+
+import {
+  planningWhere,
+  planningWindow,
+} from "@/lib/work-management/planning-rules";
 import { recurrenceVisibility } from "@/lib/work-management/recurrence-visibility";
 import { reportList, type ReportItem, type WeeklyPeriod } from "./period";
 
@@ -12,20 +16,26 @@ export async function workHistory(
   offset = 0,
   limit = 3,
 ) {
-  const action = { completed: "COMPLETED", reopened: "REOPENED", cancelled: "CANCELLED" }[section];
+  const action = {
+    completed: "COMPLETED",
+    reopened: "REOPENED",
+    cancelled: "CANCELLED",
+  }[section];
   // Distinct logical tasks, not note echoes or repeated completion events.
   const chosen = Prisma.sql`WITH chosen AS (
     SELECT DISTINCT ON (COALESCE(a."todoId"::text, a."todoReference")) a.*
     FROM "WorkActivity" a LEFT JOIN "Todo" t ON t.id = a."todoId"
-    WHERE a."userId" = ${owner} AND a.action = ${action}
+    WHERE a."userId" = ${currentUserId()} AND a.action = ${action}
       AND (a."todoId" IS NOT NULL OR a."todoReference" IS NOT NULL)
-      AND (a."todoId" IS NULL OR t."userId" = ${owner})
+      AND (a."todoId" IS NULL OR t."userId" = ${currentUserId()})
       AND a."createdAt" >= (${p.start}::timestamptz AT TIME ZONE 'UTC')
       AND a."createdAt" < (${p.cutoff}::timestamptz AT TIME ZONE 'UTC')
     ORDER BY COALESCE(a."todoId"::text, a."todoReference"), a."createdAt" DESC, a.id DESC
   )`;
   const [counts, rows] = await Promise.all([
-    db.$queryRaw<{ total: bigint }[]>(Prisma.sql`${chosen} SELECT count(*) AS total FROM chosen`),
+    db.$queryRaw<{ total: bigint }[]>(
+      Prisma.sql`${chosen} SELECT count(*) AS total FROM chosen`,
+    ),
     db.$queryRaw<
       {
         id: number;
@@ -40,8 +50,8 @@ export async function workHistory(
     >(Prisma.sql`${chosen}
       SELECT a.id, a."todoId", a."todoReference", COALESCE(t.title, a.changes->'title'->>'after', a."todoReference", 'Deleted task') AS title,
         p.name AS project, t.status::text AS status, t."archivedAt" IS NOT NULL AS archived, a."createdAt"
-      FROM chosen a LEFT JOIN "Todo" t ON t.id = a."todoId" AND t."userId" = ${owner}
-      LEFT JOIN "WorkProject" p ON p.id = t."projectId" AND p."userId" = ${owner}
+      FROM chosen a LEFT JOIN "Todo" t ON t.id = a."todoId" AND t."userId" = ${currentUserId()}
+      LEFT JOIN "WorkProject" p ON p.id = t."projectId" AND p."userId" = ${currentUserId()}
       ORDER BY a."createdAt" DESC, a.id DESC LIMIT ${limit} OFFSET ${offset}`),
   ]);
   return reportList(
@@ -76,7 +86,7 @@ export async function attention(
   const window = planningWindow(p.today, p.timeZone);
   if (section === "projects") {
     const where: Prisma.WorkProjectWhereInput = {
-      userId: owner,
+      userId: currentUserId(),
       archivedAt: null,
       status: "ACTIVE",
       targetDate: { lt: window.through },
@@ -107,12 +117,34 @@ export async function attention(
     );
   }
   const visible = await recurrenceVisibility(db, p.now);
-  const overdue = planningWhere("overdue", p.today, p.timeZone, p.now, owner),
-    followups = planningWhere("followups", p.today, p.timeZone, p.now, owner),
-    upcoming = planningWhere("upcoming", p.today, p.timeZone, p.now, owner);
+  const overdue = planningWhere(
+      "overdue",
+      p.today,
+      p.timeZone,
+      p.now,
+      currentUserId(),
+    ),
+    followups = planningWhere(
+      "followups",
+      p.today,
+      p.timeZone,
+      p.now,
+      currentUserId(),
+    ),
+    upcoming = planningWhere(
+      "upcoming",
+      p.today,
+      p.timeZone,
+      p.now,
+      currentUserId(),
+    );
   const where: Prisma.TodoWhereInput = {
     AND: [
-      { userId: owner, archivedAt: null, status: { notIn: ["DONE", "CANCELLED"] } },
+      {
+        userId: currentUserId(),
+        archivedAt: null,
+        status: { notIn: ["DONE", "CANCELLED"] },
+      },
       visible.task,
       { OR: [overdue, followups, upcoming] },
     ],
@@ -128,7 +160,10 @@ export async function attention(
         deadlineAt: true,
         project: { select: { userId: true, name: true } },
         followUps: {
-          where: { status: "ACTIVE", OR: [{ date: { lte: p.today } }, { at: { lte: p.now } }] },
+          where: {
+            status: "ACTIVE",
+            OR: [{ date: { lte: p.today } }, { at: { lte: p.now } }],
+          },
           select: { id: true },
         },
       },
@@ -145,13 +180,18 @@ export async function attention(
         (row.deadlineAt && row.deadlineAt < p.now)
       );
       const next = !!(
-        (row.deadlineDate && row.deadlineDate >= p.today && row.deadlineDate < window.through) ||
-        (row.deadlineAt && row.deadlineAt >= p.now && row.deadlineAt < window.upcomingEnd)
+        (row.deadlineDate &&
+          row.deadlineDate >= p.today &&
+          row.deadlineDate < window.through) ||
+        (row.deadlineAt &&
+          row.deadlineAt >= p.now &&
+          row.deadlineAt < window.upcomingEnd)
       );
       return {
         id: `task:${row.id}`,
         title: row.title,
-        subtitle: row.project?.userId === owner ? row.project.name : null,
+        subtitle:
+          row.project?.userId === currentUserId() ? row.project.name : null,
         when: row.deadlineAt?.toISOString() ?? row.deadlineDate,
         href: `/todos/${row.id}`,
         badges: [

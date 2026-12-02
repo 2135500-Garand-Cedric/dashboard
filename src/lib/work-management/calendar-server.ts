@@ -1,13 +1,17 @@
+import { actorCan } from "@/lib/accounts/module-access.mjs";
 import { birthdayItems } from "@/lib/birthday-server";
 import { taskOccasions } from "@/lib/calendar-occasion-core";
 import { recurrenceVisibility } from "./recurrence-visibility";
 import { ensureOccurrences } from "@/lib/recurrence/engine.mjs";
-import { holidayItems, initializeHolidaySelections } from "@/lib/holiday-server";
+import {
+  holidayItems,
+  initializeHolidaySelections,
+} from "@/lib/holiday-server";
 import { readSnapshot } from "./read-snapshot";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { getAppTimeZone } from "@/lib/time-zone-context";
-import { mutation, version, todoRow, WORK_USER_ID } from "./server";
+import { mutation, version, todoRow, workUserId } from "./server";
 import {
   type CalendarEventRow,
   eventRow,
@@ -25,15 +29,23 @@ import {
   type StoredWorkDate,
 } from "./dates";
 import { isClosed } from "./types";
-import { workBody, workId, workText, WorkValidationError, type WorkCommand } from "./validation";
+import {
+  workBody,
+  workId,
+  workText,
+  WorkValidationError,
+  type WorkCommand,
+} from "./validation";
 import type { Prisma } from "@/generated/prisma";
 type DB = Prisma.TransactionClient;
 const json = (value: unknown) => JSON.parse(JSON.stringify(value));
-const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const hash = (value: unknown) =>
+  createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sameDate = (a: StoredWorkDate, b: StoredWorkDate) =>
   a.date === b.date &&
   a.timeZone === b.timeZone &&
-  (a.at ? new Date(a.at).toISOString() : null) === (b.at ? new Date(b.at).toISOString() : null);
+  (a.at ? new Date(a.at).toISOString() : null) ===
+    (b.at ? new Date(b.at).toISOString() : null);
 const deadlineOf = (task: {
   deadlineDate: string | null;
   deadlineAt: Date | null;
@@ -43,7 +55,11 @@ const deadlineOf = (task: {
   at: task.deadlineAt,
   timeZone: task.deadlineTimeZone,
 });
-async function conversionState(db: DB, id: number, body: Record<string, unknown>) {
+async function conversionState(
+  db: DB,
+  id: number,
+  body: Record<string, unknown>,
+) {
   if (
     !["RELATED", "PLACEHOLDER"].includes(String(body.mode)) ||
     typeof body.changeDeadline !== "boolean"
@@ -52,7 +68,11 @@ async function conversionState(db: DB, id: number, body: Record<string, unknown>
       "Choose retained event or superseded placeholder and review the deadline choice.",
     );
   const event = await eventRow(db, id);
-  if (event.taskLinks.some((link) => link.legacyReviewReason || link.todo.userId !== WORK_USER_ID))
+  if (
+    event.taskLinks.some(
+      (link) => link.legacyReviewReason || link.todo.userId !== workUserId(),
+    )
+  )
     throw new WorkValidationError(
       "Review legacy task-link anomalies before converting this event.",
       409,
@@ -62,9 +82,13 @@ async function conversionState(db: DB, id: number, body: Record<string, unknown>
       "A work session already has a task; it cannot be converted into a deadline.",
       409,
     );
-  const task = body.taskId == null ? null : await todoRow(db, workId(body.taskId));
+  const task =
+    body.taskId == null ? null : await todoRow(db, workId(body.taskId));
   if (task?.archivedAt)
-    throw new WorkValidationError("Restore the chosen task before converting this event.", 409);
+    throw new WorkValidationError(
+      "Restore the chosen task before converting this event.",
+      409,
+    );
   const activityTypeId = task
     ? task.activityTypeId
     : body.activityTypeId == null
@@ -73,14 +97,26 @@ async function conversionState(db: DB, id: number, body: Record<string, unknown>
   if (
     !task &&
     activityTypeId != null &&
-    !(await db.activityType.count({ where: { id: activityTypeId, active: true } }))
+    !(await db.activityType.count({
+      where: { id: activityTypeId, active: true },
+    }))
   )
     throw new WorkValidationError("Choose an active calendar activity type.");
   const title = task?.title ?? workText(body.title, "new task title", 500)!;
-  if (body.changeDeadline === false && body.deadline !== undefined && body.deadline !== null)
-    throw new WorkValidationError("Enable the deadline change before entering a new deadline.");
-  const before = task ? deadlineOf(task) : { date: null, at: null, timeZone: null };
-  const after = body.changeDeadline ? parseWorkDate(body.deadline, getAppTimeZone(), true) : before;
+  if (
+    body.changeDeadline === false &&
+    body.deadline !== undefined &&
+    body.deadline !== null
+  )
+    throw new WorkValidationError(
+      "Enable the deadline change before entering a new deadline.",
+    );
+  const before = task
+    ? deadlineOf(task)
+    : { date: null, at: null, timeZone: null };
+  const after = body.changeDeadline
+    ? parseWorkDate(body.deadline, getAppTimeZone(), true)
+    : before;
   if (body.mode === "PLACEHOLDER" && !after.date && !after.at)
     throw new WorkValidationError(
       "A superseded deadline placeholder requires an explicit task deadline.",
@@ -138,10 +174,20 @@ export async function previewConversion(id: number, value: unknown) {
     { isolationLevel: "RepeatableRead" },
   );
 }
-export async function confirmConversion(id: number, value: unknown, command: WorkCommand) {
+export async function confirmConversion(
+  id: number,
+  value: unknown,
+  command: WorkCommand,
+) {
   const body = workBody(value, conversionFields);
-  if (typeof body.previewToken !== "string" || !/^[a-f0-9]{64}$/.test(body.previewToken))
-    throw new WorkValidationError("Preview the conversion before confirming.", 428);
+  if (
+    typeof body.previewToken !== "string" ||
+    !/^[a-f0-9]{64}$/.test(body.previewToken)
+  )
+    throw new WorkValidationError(
+      "Preview the conversion before confirming.",
+      428,
+    );
   const intentHash = hash(body);
   return mutation(`event:${id}:convert`, body, command, async (db) => {
     const existing = await db.workEventConversion.findFirst({
@@ -171,7 +217,7 @@ export async function confirmConversion(id: number, value: unknown, command: Wor
       task = await db.todo.create({
         data: {
           title: state.title,
-          userId: WORK_USER_ID,
+          userId: workUserId(),
           activityTypeId: state.activityTypeId,
         },
         include: {
@@ -236,12 +282,18 @@ export async function confirmConversion(id: number, value: unknown, command: Wor
         }),
       );
     }
-    const links = state.event.taskLinks.map((link) => ({ todoId: link.todoId, role: link.role }));
+    const links = state.event.taskLinks.map((link) => ({
+      todoId: link.todoId,
+      role: link.role,
+    }));
     if (!links.some((link) => link.todoId === task!.id)) {
       links.push({ todoId: task.id, role: "RELATED" });
       await writeEventLinks(db, id, links, state.event.kind);
     }
-    const event = await db.event.update({ where: { id }, data: { revision: { increment: 1 } } }),
+    const event = await db.event.update({
+        where: { id },
+        data: { revision: { increment: 1 } },
+      }),
       current = await db.todo.findUniqueOrThrow({ where: { id: task.id } });
     const conversion = await db.workEventConversion.create({
       data: {
@@ -262,26 +314,43 @@ export async function confirmConversion(id: number, value: unknown, command: Wor
     await appendEventActivity(db, id, "CONVERTED", {
       conversion: { before: null, after: conversion },
     });
-    return { conversion, event: eventDTO(await eventRow(db, id)), taskId: task.id };
+    return {
+      conversion,
+      event: eventDTO(await eventRow(db, id)),
+      taskId: task.id,
+    };
   });
 }
-export async function undoConversion(id: number, value: unknown, command: WorkCommand) {
+export async function undoConversion(
+  id: number,
+  value: unknown,
+  command: WorkCommand,
+) {
   const body = workBody(value, ["conversionId", "restoreDeadline"]),
     conversionId = workId(body.conversionId);
   if (typeof body.restoreDeadline !== "boolean")
-    throw new WorkValidationError("Choose whether to restore the previous task deadline.");
+    throw new WorkValidationError(
+      "Choose whether to restore the previous task deadline.",
+    );
   return mutation(`event:${id}:conversion:undo`, body, command, async (db) => {
     const event = await eventRow(db, id);
     version(event, command);
     const conversion = await db.workEventConversion.findFirst({
       where: { id: conversionId, eventId: id, active: true },
     });
-    if (!conversion) throw new WorkValidationError("This conversion is no longer active.", 409);
+    if (!conversion)
+      throw new WorkValidationError(
+        "This conversion is no longer active.",
+        409,
+      );
     const task = await todoRow(db, conversion.todoId);
     if (body.restoreDeadline && conversion.deadlineChanged) {
       if (
         task.revision !== conversion.taskRevisionAfter ||
-        !sameDate(deadlineOf(task), conversion.afterDeadline as unknown as StoredWorkDate)
+        !sameDate(
+          deadlineOf(task),
+          conversion.afterDeadline as unknown as StoredWorkDate,
+        )
       )
         throw new WorkValidationError(
           "The task changed after conversion. Restore event display only to preserve the current task, or review its deadline manually.",
@@ -298,14 +367,20 @@ export async function undoConversion(id: number, value: unknown, command: WorkCo
         },
       });
       await appendTaskActivity(db, task.id, "CONVERSION_DEADLINE_RESTORED", {
-        deadline: { before: conversion.afterDeadline, after: conversion.beforeDeadline },
+        deadline: {
+          before: conversion.afterDeadline,
+          after: conversion.beforeDeadline,
+        },
       });
     }
     const updated = await db.workEventConversion.update({
       where: { id: conversion.id },
       data: { active: false, undoneAt: new Date() },
     });
-    await db.event.update({ where: { id }, data: { revision: { increment: 1 } } });
+    await db.event.update({
+      where: { id },
+      data: { revision: { increment: 1 } },
+    });
     await appendEventActivity(db, id, "CONVERSION_UNDONE", {
       conversion: { before: conversion, after: updated },
       restoreDeadline: body.restoreDeadline,
@@ -315,13 +390,15 @@ export async function undoConversion(id: number, value: unknown, command: WorkCo
   });
 }
 export async function taskCalendar(id: number, params: URLSearchParams) {
+  if (!actorCan("calendar.read"))
+    return { items: [], occasionLinks: [], total: 0, page: 1, pageSize: 20 };
   const requested = params.has("page") ? workId(params.get("page")) : 1,
     pageSize = 20;
   return readSnapshot(prisma, async (db) => {
     await todoRow(db, id);
     const where = {
         taskLinks: { some: { todoId: id } },
-        userId: WORK_USER_ID,
+        userId: workUserId(),
         ...(await recurrenceVisibility(db)).event,
       },
       total = await db.event.count({ where }),
@@ -350,13 +427,17 @@ export async function calendarFeed(params: URLSearchParams) {
       !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value) ||
       !Number.isFinite(Date.parse(value))
     )
-      throw new WorkValidationError("Choose an explicit calendar range with timezone offsets.");
+      throw new WorkValidationError(
+        "Choose an explicit calendar range with timezone offsets.",
+      );
     return new Date(value);
   };
   const start = parseInstant("start"),
     end = parseInstant("end");
   if (end <= start || end.getTime() - start.getTime() > 370 * 86400000)
-    throw new WorkValidationError("Calendar ranges must be positive and at most one year.");
+    throw new WorkValidationError(
+      "Calendar ranges must be positive and at most one year.",
+    );
   const validLayers = [
       "events",
       "sessions",
@@ -368,7 +449,14 @@ export async function calendarFeed(params: URLSearchParams) {
     ],
     layers = (params.get("layers") ?? validLayers.join(","))
       .split(",")
-      .filter((layer) => !!layer && layer !== "keydates");
+      .filter((layer) => !!layer && layer !== "keydates")
+      .filter((layer) =>
+        ["deadlines", "followups", "sessions"].includes(layer)
+          ? actorCan("work.read")
+          : layer === "milestones"
+            ? actorCan("projects.read")
+            : true,
+      );
   if (layers.some((layer) => !validLayers.includes(layer)))
     throw new WorkValidationError("Choose valid calendar layers.");
   const project = params.get("project") || "",
@@ -376,7 +464,8 @@ export async function calendarFeed(params: URLSearchParams) {
   const history = params.get("history") === "true",
     from = localToday(start, getAppTimeZone()),
     through =
-      end.getTime() === dayStart(localToday(end, getAppTimeZone()), getAppTimeZone()).getTime()
+      end.getTime() ===
+      dayStart(localToday(end, getAppTimeZone()), getAppTimeZone()).getTime()
         ? localToday(end, getAppTimeZone())
         : nextCalendarDate(localToday(end, getAppTimeZone()));
   const activity = params.get("activityType") || "",
@@ -387,37 +476,47 @@ export async function calendarFeed(params: URLSearchParams) {
           {
             taskLinks: {
               some: {
-                todo: { userId: WORK_USER_ID, ...(project ? { projectId } : {}) },
+                todo: {
+                  userId: workUserId(),
+                  ...(project ? { projectId } : {}),
+                },
               },
             },
           },
           ...(!project || project === "none"
-            ? [{ taskLinks: { none: { todo: { userId: WORK_USER_ID } } } }]
+            ? [{ taskLinks: { none: { todo: { userId: workUserId() } } } }]
             : []),
         ],
       }
     : {};
   const taskWhere: Prisma.TodoWhereInput = {
-    userId: WORK_USER_ID,
+    userId: workUserId(),
     ...(history
       ? {
           OR: [
             { archivedAt: null },
-            { status: { in: ["DONE", "CANCELLED"] as ("DONE" | "CANCELLED")[] } },
+            {
+              status: { in: ["DONE", "CANCELLED"] as ("DONE" | "CANCELLED")[] },
+            },
           ],
         }
       : { archivedAt: null }),
     ...(activity ? { activityTypeId: activityId } : {}),
-    ...(project ? { projectId, ...(projectId ? { project: { userId: WORK_USER_ID } } : {}) } : {}),
+    ...(project
+      ? {
+          projectId,
+          ...(projectId ? { project: { userId: workUserId() } } : {}),
+        }
+      : {}),
     ...(!history ? { status: { notIn: ["DONE", "CANCELLED"] } } : {}),
   };
   const eventBase: Prisma.EventWhereInput = {
-    userId: WORK_USER_ID,
+    userId: workUserId(),
     ...eventContext,
     conversions: { none: { active: true, mode: "PLACEHOLDER" } },
   };
   if (layers.includes("holidays")) await initializeHolidaySelections();
-  await ensureOccurrences(prisma, WORK_USER_ID, new Date(), through);
+  await ensureOccurrences(prisma, workUserId(), new Date(), through);
   return prisma.$transaction(
     async (db) => {
       const visible = await recurrenceVisibility(db);
@@ -425,10 +524,10 @@ export async function calendarFeed(params: URLSearchParams) {
         project || activity
           ? await db.calendarOccasionTaskLink.findMany({
               where: {
-                userId: WORK_USER_ID,
+                userId: workUserId(),
                 date: { gte: from, lt: through },
                 todo: {
-                  userId: WORK_USER_ID,
+                  userId: workUserId(),
                   ...(project ? { projectId } : {}),
                   ...(activity ? { activityTypeId: activityId } : {}),
                 },
@@ -451,7 +550,9 @@ export async function calendarFeed(params: URLSearchParams) {
               db,
               from,
               through,
-              datedLinks?.flatMap((link) => (link.holidayId != null ? [link.holidayId] : [])),
+              datedLinks?.flatMap((link) =>
+                link.holidayId != null ? [link.holidayId] : [],
+              ),
             )
           : []),
         ...(layers.includes("birthdays")
@@ -459,7 +560,9 @@ export async function calendarFeed(params: URLSearchParams) {
               db,
               from,
               through,
-              datedLinks?.flatMap((link) => (link.birthdayId != null ? [link.birthdayId] : [])),
+              datedLinks?.flatMap((link) =>
+                link.birthdayId != null ? [link.birthdayId] : [],
+              ),
             )
           : []),
       ];
@@ -468,18 +571,22 @@ export async function calendarFeed(params: URLSearchParams) {
       );
       const types = await db.activityType.findMany();
       const color = (type: string | null, fallback: string) =>
-        types.find((row) => row.name.toLowerCase() === type?.toLowerCase())?.color ?? fallback;
+        types.find((row) => row.name.toLowerCase() === type?.toLowerCase())
+          ?.color ?? fallback;
       const linkedActivity = (row: CalendarEventRow) => {
         const links = row.taskLinks.filter(
-          (link) => link.todo.userId === WORK_USER_ID && link.todo.activityType,
+          (link) => link.todo.userId === workUserId() && link.todo.activityType,
         );
-        return (links.find((link) => link.role === "SESSION_TARGET") ?? links[0])?.todo
-          .activityType;
+        return (
+          links.find((link) => link.role === "SESSION_TARGET") ?? links[0]
+        )?.todo.activityType;
       };
       const matchesActivity = (row: CalendarEventRow) => {
         const effective =
           linkedActivity(row) ??
-          types.find((type) => type.name.toLowerCase() === row.type?.toLowerCase());
+          types.find(
+            (type) => type.name.toLowerCase() === row.type?.toLowerCase(),
+          );
         return !activity || (effective?.id ?? null) === activityId;
       };
       if (layers.some((layer) => layer === "events" || layer === "sessions")) {
@@ -500,7 +607,10 @@ export async function calendarFeed(params: URLSearchParams) {
                 OR: [
                   {
                     date: { lt: end },
-                    OR: [{ endDate: { gt: start } }, { endDate: null, date: { gte: start } }],
+                    OR: [
+                      { endDate: { gt: start } },
+                      { endDate: null, date: { gte: start } },
+                    ],
                   },
                   { allDayStart: { lt: through }, allDayEnd: { gt: from } },
                 ],
@@ -520,9 +630,13 @@ export async function calendarFeed(params: URLSearchParams) {
           if (!matchesActivity(row)) continue;
           const dto = eventDTO(row),
             session = row.kind === "WORK_SESSION",
-            target = dto.taskLinks.find((link) => link.role === "SESSION_TARGET"),
+            target = dto.taskLinks.find(
+              (link) => link.role === "SESSION_TARGET",
+            ),
             taskType = linkedActivity(row),
-            itemColor = taskType?.color ?? color(row.type, session ? "#8b5cf6" : "#3b82f6");
+            itemColor =
+              taskType?.color ??
+              color(row.type, session ? "#8b5cf6" : "#3b82f6");
           items.push({
             id: `event:${row.id}`,
             title: `${session ? "▣ Session" : row.kind === "INFORMATIONAL" ? "ⓘ Info" : "○ Event"} · ${row.title}${target?.task.status && isClosed(target.task.status) ? " · Task closed" : ""}`,
@@ -551,7 +665,10 @@ export async function calendarFeed(params: URLSearchParams) {
         }
       }
       const dateRange = (date: string, at: string) => ({
-        OR: [{ [date]: { gte: from, lt: through } }, { [at]: { gte: start, lt: end } }],
+        OR: [
+          { [date]: { gte: from, lt: through } },
+          { [at]: { gte: start, lt: end } },
+        ],
       });
       const marker = (
         layer: string,
@@ -579,7 +696,9 @@ export async function calendarFeed(params: URLSearchParams) {
             ...(closed ? ["calendar-historical"] : []),
           ],
           backgroundColor: "transparent",
-          borderColor: task.activityType?.color ?? (layer === "deadline" ? "#f43f5e" : "#f59e0b"),
+          borderColor:
+            task.activityType?.color ??
+            (layer === "deadline" ? "#f43f5e" : "#f59e0b"),
           extendedProps: {
             layer: layer === "deadline" ? "deadlines" : "followups",
             plainTitle: task.title,
@@ -594,30 +713,53 @@ export async function calendarFeed(params: URLSearchParams) {
       };
       if (layers.includes("deadlines")) {
         const rows = await db.todo.findMany({
-          where: { AND: [taskWhere, visible.task, dateRange("deadlineDate", "deadlineAt")] },
+          where: {
+            AND: [
+              taskWhere,
+              visible.task,
+              dateRange("deadlineDate", "deadlineAt"),
+            ],
+          },
           include: { activityType: true },
           take: 1001,
         });
         if (rows.length > 1000)
-          throw new WorkValidationError("Too many deadlines. Narrow the range.", 422);
+          throw new WorkValidationError(
+            "Too many deadlines. Narrow the range.",
+            422,
+          );
         for (const row of rows)
-          marker("deadline", row.id, row, { date: row.deadlineDate, at: row.deadlineAt }, "⚑ Due");
+          marker(
+            "deadline",
+            row.id,
+            row,
+            { date: row.deadlineDate, at: row.deadlineAt },
+            "⚑ Due",
+          );
       }
       if (layers.includes("followups")) {
         const rows = await db.workFollowUp.findMany({
-          where: { status: "ACTIVE", todo: taskWhere, ...dateRange("date", "at") },
+          where: {
+            status: "ACTIVE",
+            todo: taskWhere,
+            ...dateRange("date", "at"),
+          },
           include: { todo: { include: { activityType: true } } },
           take: 1001,
         });
         if (rows.length > 1000)
-          throw new WorkValidationError("Too many follow-ups. Narrow the range.", 422);
-        for (const row of rows) marker("followup", row.id, row.todo, row, "↻ Follow up");
+          throw new WorkValidationError(
+            "Too many follow-ups. Narrow the range.",
+            422,
+          );
+        for (const row of rows)
+          marker("followup", row.id, row.todo, row, "↻ Follow up");
       }
       if (layers.includes("milestones")) {
         if (project !== "none") {
           const targets = await db.workProject.findMany({
             where: {
-              userId: WORK_USER_ID,
+              userId: workUserId(),
               archivedAt: null,
               ...(projectId ? { id: projectId } : {}),
               ...(activity ? { activityTypeId: activityId } : {}),
@@ -628,7 +770,10 @@ export async function calendarFeed(params: URLSearchParams) {
             take: 1001,
           });
           if (targets.length > 1000)
-            throw new WorkValidationError("Too many project targets. Narrow the range.", 422);
+            throw new WorkValidationError(
+              "Too many project targets. Narrow the range.",
+              422,
+            );
           for (const target of targets)
             items.push({
               id: `project-target:${target.id}`,
@@ -660,7 +805,7 @@ export async function calendarFeed(params: URLSearchParams) {
                   todoId: null,
                   removedAt: null,
                   project: {
-                    userId: WORK_USER_ID,
+                    userId: workUserId(),
                     archivedAt: null,
                     ...(projectId ? { id: projectId } : {}),
                     ...(activity ? { activityTypeId: activityId } : {}),
@@ -672,7 +817,10 @@ export async function calendarFeed(params: URLSearchParams) {
                 take: 1001,
               });
         if (projectDates.length > 1000)
-          throw new WorkValidationError("Too many project milestones. Narrow the range.", 422);
+          throw new WorkValidationError(
+            "Too many project milestones. Narrow the range.",
+            422,
+          );
         for (const row of projectDates)
           if (row.project)
             items.push({
@@ -743,7 +891,8 @@ export async function calendarFeed(params: URLSearchParams) {
             return {
               ...eventDTO(row),
               activityLabel,
-              activityColor: activityType?.color ?? color(activityLabel, "#3b82f6"),
+              activityColor:
+                activityType?.color ?? color(activityLabel, "#3b82f6"),
             };
           })
         : [];
@@ -769,7 +918,7 @@ export async function calendarFeed(params: URLSearchParams) {
 export async function eventActivity(id: number) {
   await eventRow(prisma, id);
   return prisma.workEventActivity.findMany({
-    where: { eventId: id, userId: WORK_USER_ID },
+    where: { eventId: id, userId: workUserId() },
     orderBy: { id: "desc" },
     take: 100,
   });

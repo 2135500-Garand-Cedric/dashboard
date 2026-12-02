@@ -1,4 +1,5 @@
 "use client";
+import { useCapability } from "@/context/AccessContext";
 import { taskReturn } from "@/lib/dashboard-quick-add";
 import RepeatFields from "@/components/recurrence/RepeatFields";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -7,12 +8,18 @@ import { createWorkWriter, workRead } from "@/lib/work-management/client";
 import { useSnackbar } from "@/context/SnackbarContext";
 import { useWorkDraftGuard } from "@/components/work/useWorkDraftGuard";
 import { useViewState } from "@/context/ViewStateContext";
-import type { WorkActivityType, WorkTodo, WorkProject } from "@/lib/work-management/types";
+import type {
+  WorkActivityType,
+  WorkTodo,
+  WorkProject,
+} from "@/lib/work-management/types";
 import { KIND_LABELS, PRIORITY_LABELS } from "@/lib/work-management/types";
 
 const write = createWorkWriter();
-const input = "mt-1 w-full rounded-lg border border-card-border bg-card-bg p-3 text-sm";
+const input =
+  "mt-1 w-full rounded-lg border border-card-border bg-card-bg p-3 text-sm";
 function TaskForm() {
+  const projectsAllowed = useCapability("projects.read");
   const { showMessage } = useSnackbar();
   const params = useSearchParams(),
     router = useRouter(),
@@ -50,17 +57,26 @@ function TaskForm() {
   async function loadActivityTypes() {
     setCatalogError("");
     try {
-      setActivityTypes(await workRead<WorkActivityType[]>("/api/activity-types"));
+      setActivityTypes(
+        await workRead<WorkActivityType[]>("/api/activity-types"),
+      );
     } catch (error) {
-      setCatalogError(error instanceof Error ? error.message : "Unable to load activity types.");
+      setCatalogError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load activity types.",
+      );
     }
   }
   async function loadProjects() {
     setProjectError("");
     try {
       setProjects(
-        (await workRead<{ items: { id: number; name: string }[] }>("/api/projects?options=1"))
-          .items,
+        (
+          await workRead<{ items: { id: number; name: string }[] }>(
+            "/api/projects?options=1",
+          )
+        ).items,
       );
     } catch {
       setProjectError("Could not load projects.");
@@ -68,7 +84,7 @@ function TaskForm() {
   }
   useEffect(() => {
     void loadActivityTypes();
-    void loadProjects();
+    if (projectsAllowed) void loadProjects();
   }, []);
   useEffect(() => {
     let active = true;
@@ -81,7 +97,9 @@ function TaskForm() {
         })
         .catch(() => {
           if (active)
-            setStageError("Could not load project stages. Reselect the project to retry.");
+            setStageError(
+              "Could not load project stages. Reselect the project to retry.",
+            );
         });
     }
     return () => {
@@ -119,13 +137,22 @@ function TaskForm() {
           try {
             const row = await write<WorkTodo>("/api/todos", "POST", {
               ...(params.get("knowledgeArticleId")
-                ? { knowledgeArticleId: Number(params.get("knowledgeArticleId")) }
+                ? {
+                    knowledgeArticleId: Number(
+                      params.get("knowledgeArticleId"),
+                    ),
+                  }
                 : {}),
               ...(draft.firstDeadline
                 ? { firstDeadline: { kind: "DATE", date: draft.firstDeadline } }
                 : {}),
               ...(draft.frequency
-                ? { recurrence: { frequency: draft.frequency, until: draft.until || null } }
+                ? {
+                    recurrence: {
+                      frequency: draft.frequency,
+                      until: draft.until || null,
+                    },
+                  }
                 : {}),
               ...(params.get("occasionKind")
                 ? {
@@ -141,10 +168,15 @@ function TaskForm() {
               ...(draft.activityType
                 ? {
                     activityTypeId:
-                      draft.activityType === "none" ? null : Number(draft.activityType),
+                      draft.activityType === "none"
+                        ? null
+                        : Number(draft.activityType),
                   }
                 : {}),
-              projectId: draft.project && draft.project !== "none" ? Number(draft.project) : null,
+              projectId:
+                draft.project && draft.project !== "none"
+                  ? Number(draft.project)
+                  : null,
               stageId: draft.stage ? Number(draft.stage) : null,
               priorityLevel: draft.priority,
               kind: draft.kind,
@@ -154,7 +186,9 @@ function TaskForm() {
             showMessage(`${row.reference} created.`);
             router.push(returnTo);
           } catch (error) {
-            setError(error instanceof Error ? error.message : "Unable to create task.");
+            setError(
+              error instanceof Error ? error.message : "Unable to create task.",
+            );
             lock.current = false;
             setBusy(false);
           }
@@ -201,7 +235,9 @@ function TaskForm() {
                 <option value="none">No activity type</option>
               )}
               {activityTypes
-                .filter((row) => row.active || String(row.id) === draft.activityType)
+                .filter(
+                  (row) => row.active || String(row.id) === draft.activityType,
+                )
                 .map((row) => (
                   <option key={row.id} value={row.id}>
                     {row.name}
@@ -219,13 +255,20 @@ function TaskForm() {
                 disabled={busy}
                 value={draft.project === "none" ? "" : draft.project}
                 onChange={(event) =>
-                  setDraft((old) => ({ ...old, project: event.target.value, stage: "" }))
+                  setDraft((old) => ({
+                    ...old,
+                    project: event.target.value,
+                    stage: "",
+                  }))
                 }
               >
                 <option value="">No project</option>
-                {projectDetails && !projects.some((row) => row.id === projectDetails.id) && (
-                  <option value={projectDetails.id}>{projectDetails.name}</option>
-                )}
+                {projectDetails &&
+                  !projects.some((row) => row.id === projectDetails.id) && (
+                    <option value={projectDetails.id}>
+                      {projectDetails.name}
+                    </option>
+                  )}
                 {projects.map((project) => (
                   <option key={project.id} value={project.id}>
                     {project.name}
@@ -260,7 +303,11 @@ function TaskForm() {
             {projectError && (
               <p role="alert" className="text-sm text-rose-500">
                 {projectError}{" "}
-                <button type="button" onClick={() => void loadProjects()} className="underline">
+                <button
+                  type="button"
+                  onClick={() => void loadProjects()}
+                  className="underline"
+                >
                   Retry
                 </button>
               </p>

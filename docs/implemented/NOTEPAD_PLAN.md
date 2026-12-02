@@ -1,7 +1,8 @@
 # Simple notepad
 
-Status: proposal only. No application code or database changes are implemented
-by this document. Based on the repository reviewed November 27, 2026.
+Status: implemented. This document preserves the original design; see
+[Notepad maintenance](NOTEPAD_MAINTENANCE.md) for current behavior, migration,
+verification, and operational details. Implementation does not imply production deployment.
 
 ## Opinion and purpose
 

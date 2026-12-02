@@ -1,4 +1,5 @@
 "use client";
+
 import { useCallback, useEffect, useState } from "react";
 import {
   UserPlusIcon,
@@ -6,20 +7,44 @@ import {
   KeyIcon,
   ArrowPathIcon,
   ClipboardDocumentIcon,
+  PencilSquareIcon,
+  TrashIcon,
+  EyeIcon,
+  PlusIcon,
 } from "@heroicons/react/24/outline";
-import { JAPANESE_CAPABILITIES, validPermissions } from "@/lib/accounts/capabilities";
+import {
+  CAPABILITY_GROUPS,
+  MEMBER_PAGES,
+  OWNER_ONLY_MODULES,
+  prerequisites,
+  type Capability,
+} from "@/lib/accounts/capabilities";
 import TaskModal from "@/components/shared/TaskModal";
 import { useSnackbar } from "@/context/SnackbarContext";
+import { useDateTime } from "@/context/SettingsContext";
+
+type Role = {
+  id: number;
+  name: string;
+  description: string;
+  revision: number;
+  builtIn: boolean;
+  normalizedName: string;
+  capabilities: { capability: string }[];
+  _count: { users: number; invitations: number };
+};
 type Member = {
   id: number;
   name: string | null;
   email: string | null;
   role: string;
   active: boolean;
+  accessVersion: number;
+  accessRoleId: number | null;
+  accessRole: { name: string; capabilities: { capability: string }[] } | null;
   createdAt: string;
   lastSignedInAt: string | null;
   initialization: { choice: string } | null;
-  permissions: { capability: string }[];
   authAccounts: { provider: string }[];
 };
 type Invite = {
@@ -28,46 +53,69 @@ type Invite = {
   expires: string;
   usedAt: string | null;
   revokedAt: string | null;
+  accessRole: { name: string };
 };
 type Data = {
   users: Member[];
   invitations: Invite[];
+  roles: Role[];
   pack: { id: number; wordCount: number } | null;
 };
+type RoleDraft = {
+  id?: number;
+  revision?: number;
+  name: string;
+  description: string;
+  capabilities: Capability[];
+  creationKey?: string;
+};
 const button =
-  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-card-border px-3 py-2 text-sm hover:bg-white/5 disabled:opacity-40";
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-card-border px-3 py-2 text-sm font-medium hover:bg-white/5 disabled:opacity-40";
+const field =
+  "mt-1 block min-h-11 w-full rounded-lg border border-card-border bg-card-bg p-3";
+
 export default function UserManagement() {
-  const [data, setData] = useState<Data | null>(null),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [inviteOpen, setInviteOpen] = useState(false),
-    [label, setLabel] = useState(""),
-    [url, setUrl] = useState(""),
-    [selected, setSelected] = useState<Member | null>(null),
-    [permissions, setPermissions] = useState<string[]>([]),
-    [active, setActive] = useState(true),
-    [confirm, setConfirm] = useState<{
-      action: string;
-      userId?: number;
-      id?: string;
-      title: string;
-    } | null>(null);
   const { showMessage } = useSnackbar();
+  const { formatInstant } = useDateTime();
+  const [data, setData] = useState<Data | null>(null);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState<"Users" | "Roles" | "Invitations">("Users");
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<Member | null>(null);
+  const [assignment, setAssignment] = useState<Role | null>(null);
+  const [active, setActive] = useState(true);
+  const [roleDraft, setRoleDraft] = useState<RoleDraft | null>(null);
+  const [preview, setPreview] = useState<Role | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [label, setLabel] = useState("");
+  const [inviteRole, setInviteRole] = useState<Role | null>(null);
+  const [url, setUrl] = useState("");
+  const [confirm, setConfirm] = useState<{
+    message: string;
+    command: Record<string, unknown>;
+    after?: () => void;
+  } | null>(null);
+
   const reload = useCallback(async () => {
     try {
       const response = await fetch("/api/admin/users", { cache: "no-store" });
       const value = await response.json();
-      if (!response.ok) throw new Error(value.error);
+      if (!response.ok)
+        throw new Error(value.error || "Unable to load accounts.");
       setData(value);
       setError("");
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Unable to load accounts.");
+      setError(
+        error instanceof Error ? error.message : "Unable to load accounts.",
+      );
     }
   }, []);
   useEffect(() => {
     void reload();
   }, [reload]);
+
   async function command(body: Record<string, unknown>) {
+    if (busy) return null;
     setBusy(true);
     try {
       const response = await fetch("/api/admin/users", {
@@ -76,7 +124,8 @@ export default function UserManagement() {
         body: JSON.stringify(body),
       });
       const value = await response.json();
-      if (!response.ok) throw new Error(value.error);
+      if (!response.ok)
+        throw new Error(value.error || "Unable to save access.");
       await reload();
       showMessage("Change saved.");
       return value;
@@ -87,69 +136,153 @@ export default function UserManagement() {
       setBusy(false);
     }
   }
-  function toggle(capability: string, checked: boolean) {
-    let next = checked
-      ? [...permissions, capability]
-      : permissions.filter((item) => item !== capability);
-    if (checked && ["japanese.practice", "japanese.vocabulary.manage"].includes(capability))
-      next = [...new Set([...next, "japanese.vocabulary.read"])];
-    if (!checked && capability === "japanese.vocabulary.read")
-      next = next.filter(
-        (item) => !["japanese.practice", "japanese.vocabulary.manage"].includes(item),
-      );
-    setPermissions(next);
+  function toggle(capability: Capability, checked: boolean) {
+    if (!roleDraft) return;
+    let grants = new Set(roleDraft.capabilities);
+    if (checked) {
+      const add = (key: Capability) => {
+        if (grants.has(key)) return;
+        grants.add(key);
+        for (const required of prerequisites[key] || []) add(required);
+      };
+      add(capability);
+    } else {
+      grants.delete(capability);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const key of grants) {
+          if (
+            (prerequisites[key] || []).some((required) => !grants.has(required))
+          ) {
+            grants.delete(key);
+            changed = true;
+          }
+        }
+      }
+    }
+    setRoleDraft({ ...roleDraft, capabilities: [...grants] });
   }
+  const showInvite = () => {
+    setInviteOpen(true);
+    setLabel("");
+    setUrl("");
+    setInviteRole(null);
+  };
+  const roleSelect = (
+    value: Role | null,
+    change: (role: Role | null) => void,
+    title: string,
+  ) => (
+    <label className="block">
+      {title}
+      <select
+        aria-label={title}
+        required
+        className={field}
+        value={value?.id || ""}
+        onChange={(event) =>
+          change(
+            data?.roles.find(
+              (role) => role.id === Number(event.target.value),
+            ) || null,
+          )
+        }
+      >
+        <option value="">Choose a role</option>
+        {data?.roles.map((role) => (
+          <option key={role.id} value={role.id}>
+            {role.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const grantList = (role: { capabilities: { capability: string }[] }) => (
+    <ul className="space-y-1 text-sm">
+      {CAPABILITY_GROUPS.flatMap((group) =>
+        group.capabilities
+          .filter((capability) =>
+            role.capabilities.some((row) => row.capability === capability.key),
+          )
+          .map((capability) => (
+            <li key={capability.key}>
+              {group.name} · {capability.label}
+            </li>
+          )),
+      )}
+      {!role.capabilities.length && <li>Account settings only</li>}
+    </ul>
+  );
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-2xl font-bold">
           <ShieldCheckIcon className="h-7 w-7 text-blue-400" />
           User management
         </h1>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             className={`${button} border-blue-500/40`}
-            onClick={() => {
-              setInviteOpen(true);
-              setUrl("");
-              setLabel("");
-            }}
+            disabled={busy}
+            onClick={showInvite}
           >
             <UserPlusIcon className="h-5 w-5" />
             Invite someone
           </button>
-          <button className={button} onClick={reload}>
+          <button
+            className={button}
+            disabled={busy}
+            onClick={() => void reload()}
+          >
             <ArrowPathIcon className="h-4 w-4" />
             Refresh
           </button>
         </div>
       </header>
+      <nav
+        className="flex flex-wrap gap-2"
+        aria-label="User management sections"
+      >
+        {(["Users", "Roles", "Invitations"] as const).map((name) => (
+          <button
+            key={name}
+            className={`${button} ${tab === name ? "border-blue-400 bg-blue-500/10 text-blue-400" : ""}`}
+            aria-pressed={tab === name}
+            onClick={() => setTab(name)}
+          >
+            {name}
+          </button>
+        ))}
+      </nav>
       {error && (
-        <p role="alert" className="text-rose-300">
-          {error}
+        <p role="alert" className="text-rose-400">
+          {error}{" "}
+          <button className={button} onClick={() => void reload()}>
+            Retry
+          </button>
         </p>
       )}
       {!data && !error && <p role="status">Loading accounts…</p>}
-      {data && (
+      {data && tab === "Users" && (
         <>
           <section className="card flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="font-semibold">Starter vocabulary</h2>
               <p>
-                {data.pack?.wordCount ?? 0} words · Version {data.pack?.id ?? "—"}
-              </p>
-              <p className="mt-1 text-sm text-muted">
-                Contains all owner words. Publishing a new copy only affects future setups.
+                {data.pack?.wordCount ?? 0} words · Version{" "}
+                {data.pack?.id ?? "—"}
               </p>
             </div>
             <button
-              disabled={busy}
               className={`${button} border-emerald-500/40`}
+              disabled={busy}
               onClick={() =>
                 setConfirm({
-                  action: "publish",
-                  title:
-                    "Publish all your current vocabulary as a new starter version? Existing learner copies will stay independent.",
+                  message:
+                    "Publish your current vocabulary for future starter setups? Existing copies stay independent.",
+                  command: { action: "publish" },
                 })
               }
             >
@@ -158,53 +291,71 @@ export default function UserManagement() {
           </section>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {data.users.map((user) => (
-              <article key={user.id} className="card min-w-0 space-y-4">
-                <div className="flex items-start justify-between gap-2">
+              <article key={user.id} className="card min-w-0 space-y-3">
+                <div className="flex items-start justify-between gap-3">
                   <h2 className="break-words text-lg font-semibold">
                     {user.name || `Account #${user.id}`}
                   </h2>
                   <span
-                    className={`shrink-0 rounded-full border px-2 py-1 text-xs ${user.active ? "border-emerald-500/40 text-emerald-300" : "border-rose-500/40 text-rose-300"}`}
+                    className={`rounded-full border px-2 py-1 text-xs ${user.active ? "border-emerald-500/40" : "border-rose-500/40"}`}
                   >
-                    {user.active ? (user.role === "OWNER" ? "Owner" : "Active") : "Suspended"}
+                    {user.role === "OWNER"
+                      ? "Owner"
+                      : user.active
+                        ? "Active"
+                        : "Suspended"}
                   </span>
                 </div>
-                <p className="break-words text-sm text-muted">
+                <p className="break-words text-sm text-foreground/60">
                   {user.email || "No verified contact email"}
+                </p>
+                <p className="font-medium text-blue-400">
+                  {user.role === "OWNER"
+                    ? "Protected owner · all modules"
+                    : user.accessRole?.name || "No module access"}
                 </p>
                 <p className="text-sm">
                   {user.authAccounts
-                    .map((a) => (a.provider === "github" ? "GitHub" : "Google"))
-                    .join(" · ")}{" "}
-                  · {user.initialization ? "Setup complete" : "Awaiting setup"}
+                    .map((account) =>
+                      account.provider === "github" ? "GitHub" : "Google",
+                    )
+                    .join(" · ") || "No sign-in method"}
                 </p>
-                <p className="text-xs text-muted">
-                  Joined {new Date(user.createdAt).toLocaleDateString()}
-                  <br />
+                <p className="text-xs text-foreground/60">
                   Last sign-in:{" "}
                   {user.lastSignedInAt
-                    ? new Date(user.lastSignedInAt).toLocaleString()
+                    ? formatInstant(user.lastSignedInAt)
                     : "Not recorded"}
                 </p>
                 {user.role !== "OWNER" && (
                   <div className="flex flex-wrap gap-2">
                     <button
                       className={`${button} border-blue-500/40`}
+                      disabled={busy}
                       onClick={() => {
                         setSelected(user);
-                        setPermissions(user.permissions.map((p) => p.capability));
                         setActive(user.active);
+                        setAssignment(
+                          data.roles.find(
+                            (role) => role.id === user.accessRoleId,
+                          ) || null,
+                        );
                       }}
                     >
+                      <PencilSquareIcon className="h-4 w-4" />
                       Edit access
                     </button>
                     <button
                       className={`${button} border-amber-500/40`}
+                      disabled={busy}
                       onClick={() =>
                         setConfirm({
-                          action: "revoke-sessions",
-                          userId: user.id,
-                          title: `Sign ${user.name || "this member"} out on all devices?`,
+                          message: `Sign ${user.name || "this member"} out on all devices?`,
+                          command: {
+                            action: "revoke-sessions",
+                            userId: user.id,
+                            accessVersion: user.accessVersion,
+                          },
                         })
                       }
                     >
@@ -216,60 +367,331 @@ export default function UserManagement() {
               </article>
             ))}
           </div>
-          <section className="card space-y-4">
-            <h2 className="text-lg font-semibold">Invitations</h2>
-            {!data.invitations.length && <p className="text-muted">No invitations yet.</p>}
-            {data.invitations.map((invite) => {
-              const state = invite.usedAt
-                ? "Used"
-                : invite.revokedAt
-                  ? "Revoked"
-                  : new Date(invite.expires) < new Date()
-                    ? "Expired"
-                    : "Available";
-              return (
-                <div
-                  key={invite.id}
-                  className="flex flex-wrap items-center justify-between gap-3 border-b border-card-border pb-3"
-                >
-                  <div>
-                    <p className="font-medium">{invite.label}</p>
-                    <p className="text-sm text-muted">
-                      {state} · Expires {new Date(invite.expires).toLocaleDateString()}
-                    </p>
-                  </div>
-                  {state === "Available" && (
+        </>
+      )}
+      {data && tab === "Roles" && (
+        <>
+          <button
+            className={`${button} border-blue-500/40`}
+            onClick={() =>
+              setRoleDraft({
+                name: "",
+                description: "",
+                capabilities: [],
+                creationKey: crypto.randomUUID(),
+              })
+            }
+          >
+            <PlusIcon className="h-4 w-4" />
+            Create role
+          </button>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {data.roles.map((role) => (
+              <article key={role.id} className="card space-y-3">
+                <h2 className="text-lg font-semibold">{role.name}</h2>
+                <p className="text-sm text-foreground/60">{role.description}</p>
+                <p className="text-sm">
+                  {role._count.users} members · {role._count.invitations}{" "}
+                  pending invitations
+                </p>
+                {grantList(role)}
+                <div className="flex flex-wrap gap-2">
+                  <button className={button} onClick={() => setPreview(role)}>
+                    <EyeIcon className="h-4 w-4" />
+                    Access preview
+                  </button>
+                  {role.normalizedName !== "no access" && (
                     <button
-                      className={`${button} border-rose-500/40`}
+                      className={`${button} border-blue-500/40`}
                       onClick={() =>
-                        setConfirm({
-                          action: "revoke-invite",
-                          id: invite.id,
-                          title: `Revoke the invitation for ${invite.label}?`,
+                        setRoleDraft({
+                          id: role.id,
+                          revision: role.revision,
+                          name: role.name,
+                          description: role.description,
+                          capabilities: role.capabilities.map(
+                            (row) => row.capability as Capability,
+                          ),
                         })
                       }
                     >
-                      Revoke
+                      <PencilSquareIcon className="h-4 w-4" />
+                      Edit role
+                    </button>
+                  )}
+                  {!role.builtIn && (
+                    <button
+                      className={`${button} border-rose-500/40`}
+                      disabled={
+                        !!role._count.users || !!role._count.invitations || busy
+                      }
+                      onClick={() =>
+                        setConfirm({
+                          message: `Delete the unused role “${role.name}”?`,
+                          command: {
+                            action: "delete-role",
+                            id: role.id,
+                            revision: role.revision,
+                          },
+                        })
+                      }
+                    >
+                      <TrashIcon className="h-4 w-4" />
+                      Delete role
                     </button>
                   )}
                 </div>
-              );
-            })}
+              </article>
+            ))}
+          </div>
+          <section className="card space-y-2">
+            <h2 className="font-semibold">Owner administration</h2>
+            <p className="text-sm text-foreground/60">
+              Administration stays reserved to the protected owner. Module
+              grants always apply to each member’s own data.
+            </p>
+            <p className="text-sm">{OWNER_ONLY_MODULES.join(" · ")}</p>
           </section>
         </>
       )}
-      <TaskModal open={inviteOpen} title="Invite someone" onClose={() => setInviteOpen(false)}>
+      {data && tab === "Invitations" && (
+        <section className="space-y-3">
+          {!data.invitations.length && (
+            <div className="card">No invitations yet.</div>
+          )}
+          {data.invitations.map((invite) => {
+            const state = invite.usedAt
+              ? "Used"
+              : invite.revokedAt
+                ? "Revoked"
+                : new Date(invite.expires) < new Date()
+                  ? "Expired"
+                  : "Available";
+            return (
+              <article
+                key={invite.id}
+                className="card flex flex-wrap items-center justify-between gap-3"
+              >
+                <div>
+                  <h2 className="font-semibold">{invite.label}</h2>
+                  <p className="text-sm">
+                    {invite.accessRole.name} · {state}
+                  </p>
+                  <p className="text-xs text-foreground/60">
+                    Expires {formatInstant(invite.expires)}
+                  </p>
+                </div>
+                {state === "Available" && (
+                  <button
+                    className={`${button} border-rose-500/40`}
+                    disabled={busy}
+                    onClick={() =>
+                      setConfirm({
+                        message: `Revoke the invitation for ${invite.label}?`,
+                        command: { action: "revoke-invite", id: invite.id },
+                      })
+                    }
+                  >
+                    Revoke
+                  </button>
+                )}
+              </article>
+            );
+          })}
+        </section>
+      )}
+
+      <TaskModal
+        open={!!selected}
+        title={`Access for ${selected?.name || "member"}`}
+        busy={busy}
+        onClose={() => setSelected(null)}
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!selected || !assignment) return;
+            setConfirm({
+              message: `Assign ${assignment.name} to ${selected.name || "this member"}${active ? "" : " and suspend their account"}?`,
+              command: {
+                action: "update",
+                userId: selected.id,
+                accessRoleId: assignment.id,
+                roleRevision: assignment.revision,
+                accessVersion: selected.accessVersion,
+                active,
+              },
+              after: () => setSelected(null),
+            });
+          }}
+        >
+          {roleSelect(assignment, setAssignment, "Access role")}
+          {assignment && (
+            <div className="rounded-lg border border-card-border p-3">
+              {grantList(assignment)}
+            </div>
+          )}
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={active}
+              onChange={(event) => setActive(event.target.checked)}
+            />
+            Account active
+          </label>
+          <button
+            className={`${button} border-blue-500/40`}
+            disabled={busy || !assignment}
+          >
+            Review access change
+          </button>
+        </form>
+      </TaskModal>
+      <TaskModal
+        open={!!roleDraft}
+        title={roleDraft?.id ? "Edit role" : "Create role"}
+        busy={busy}
+        onClose={() => setRoleDraft(null)}
+      >
+        {roleDraft && (
+          <form
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const { id, revision, ...create } = roleDraft;
+              const payload = id
+                ? {
+                    action: "update-role",
+                    id,
+                    revision,
+                    name: roleDraft.name,
+                    description: roleDraft.description,
+                    capabilities: roleDraft.capabilities,
+                  }
+                : { action: "create-role", ...create };
+              const current = data?.roles.find((role) => role.id === id);
+              setConfirm({
+                message: `Save ${roleDraft.name} with ${roleDraft.capabilities.length} permissions? This affects ${current?._count.users || 0} members and ${current?._count.invitations || 0} pending invitations.${
+                  id
+                    ? " Members: " +
+                      (data?.users
+                        .filter((user) => user.accessRoleId === id)
+                        .map((user) => user.name || `Account #${user.id}`)
+                        .join(", ") || "none") +
+                      "."
+                    : ""
+                }`,
+                command: payload,
+                after: () => setRoleDraft(null),
+              });
+            }}
+          >
+            <label className="block">
+              Role name
+              <input
+                required
+                maxLength={80}
+                className={field}
+                value={roleDraft.name}
+                onChange={(event) =>
+                  setRoleDraft({ ...roleDraft, name: event.target.value })
+                }
+              />
+            </label>
+            <label className="block">
+              Description
+              <textarea
+                maxLength={500}
+                className={field}
+                value={roleDraft.description}
+                onChange={(event) =>
+                  setRoleDraft({
+                    ...roleDraft,
+                    description: event.target.value,
+                  })
+                }
+              />
+            </label>
+            {CAPABILITY_GROUPS.map((group) => (
+              <fieldset
+                key={group.name}
+                className="space-y-3 rounded-lg border border-card-border p-3"
+              >
+                <legend className="px-1 font-semibold">{group.name}</legend>
+                <p className="text-xs text-foreground/60">{group.scope}</p>
+                {group.capabilities.map((capability) => (
+                  <label
+                    key={capability.key}
+                    className="flex items-start gap-2"
+                  >
+                    <input
+                      className="mt-1"
+                      type="checkbox"
+                      checked={roleDraft.capabilities.includes(capability.key)}
+                      onChange={(event) =>
+                        toggle(capability.key, event.target.checked)
+                      }
+                    />
+                    {capability.label}
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+            <p className="text-xs text-foreground/60">
+              Write permissions include the required View permission. Removing
+              View also removes dependent actions.
+            </p>
+            <button className={`${button} border-blue-500/40`} disabled={busy}>
+              Review role
+            </button>
+          </form>
+        )}
+      </TaskModal>
+      <TaskModal
+        open={!!preview}
+        title={`Access preview · ${preview?.name || ""}`}
+        onClose={() => setPreview(null)}
+      >
+        {preview && (
+          <div className="space-y-4">
+            <h3 className="font-semibold">Visible navigation</h3>
+            <ul className="list-inside list-disc">
+              {MEMBER_PAGES.filter((page) =>
+                preview.capabilities.some(
+                  (row) => row.capability === page.capability,
+                ),
+              ).map((page) => (
+                <li key={page.href}>{page.name}</li>
+              ))}
+              <li>Settings · My account</li>
+            </ul>
+            <h3 className="font-semibold">Allowed actions</h3>
+            {grantList(preview)}
+            <p className="text-sm text-foreground/60">
+              Own records only. This preview does not sign in as a member or
+              load their data.
+            </p>
+          </div>
+        )}
+      </TaskModal>
+      <TaskModal
+        open={inviteOpen}
+        title="Invite someone"
+        busy={busy}
+        onClose={() => setInviteOpen(false)}
+      >
         {url ? (
           <div className="space-y-4">
             <p>
-              This single-use link expires in seven days. Copy it now; it is not stored in readable
-              form.
+              This single-use link expires in seven days. Copy it now; it cannot
+              be retrieved later.
             </p>
             <input
               aria-label="Invitation link"
               readOnly
               value={url}
-              className="w-full rounded-lg border border-card-border bg-card-bg p-3"
+              className={field}
             />
             <button
               className={button}
@@ -277,7 +699,9 @@ export default function UserManagement() {
                 void navigator.clipboard
                   .writeText(url)
                   .then(() => showMessage("Invitation copied."))
-                  .catch(() => showMessage("Select the link and copy it manually."))
+                  .catch(() =>
+                    showMessage("Select the link and copy it manually."),
+                  )
               }
             >
               <ClipboardDocumentIcon className="h-4 w-4" />
@@ -287,10 +711,16 @@ export default function UserManagement() {
         ) : (
           <form
             className="space-y-4"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const value = await command({ action: "invite", label });
-              if (value) setUrl(value.url);
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!inviteRole) return;
+              const result = await command({
+                action: "invite",
+                label,
+                accessRoleId: inviteRole.id,
+                roleRevision: inviteRole.revision,
+              });
+              if (result) setUrl(result.url);
             }}
           >
             <label className="block">
@@ -298,88 +728,52 @@ export default function UserManagement() {
               <input
                 required
                 maxLength={100}
+                className={field}
                 value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                className="mt-2 w-full rounded-lg border border-card-border bg-card-bg p-3"
+                onChange={(event) => setLabel(event.target.value)}
               />
             </label>
-            <button disabled={busy} className={button}>
+            {roleSelect(inviteRole, setInviteRole, "Invitation role")}
+            {inviteRole && grantList(inviteRole)}
+            <p className="text-xs text-foreground/60">
+              The role's current permissions apply when this invitation is
+              accepted.
+            </p>
+            <button
+              className={`${button} border-blue-500/40`}
+              disabled={busy || !inviteRole}
+            >
               Create invitation link
             </button>
           </form>
         )}
       </TaskModal>
       <TaskModal
-        open={!!selected}
-        title={`Access for ${selected?.name || "member"}`}
-        onClose={() => setSelected(null)}
+        open={!!confirm}
+        title="Confirm access change"
+        busy={busy}
+        onClose={() => setConfirm(null)}
       >
-        <form
-          className="space-y-5"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            try {
-              validPermissions(permissions);
-            } catch (error) {
-              showMessage((error as Error).message);
-              return;
-            }
-            const value = await command({
-              action: "update",
-              userId: selected!.id,
-              permissions,
-              active,
-            });
-            if (value) setSelected(null);
-          }}
-        >
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
-            Account active
-          </label>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className={button}
-              onClick={() => setPermissions([...JAPANESE_CAPABILITIES])}
-            >
-              Japanese learner
-            </button>
-            <button type="button" className={button} onClick={() => setPermissions([])}>
-              Remove access
-            </button>
-          </div>
-          {JAPANESE_CAPABILITIES.map((cap) => (
-            <label key={cap} className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={permissions.includes(cap)}
-                onChange={(e) => toggle(cap, e.target.checked)}
-              />
-              {cap.replace("japanese.", "").replaceAll(".", " ")}
-            </label>
-          ))}
-          <p className="rounded-lg border border-card-border p-3 text-sm text-muted">
-            Other modules remain owner-only until separately prepared for independent user data.
-          </p>
-          <button disabled={busy} className={`${button} border-blue-500/40`}>
-            Save access
-          </button>
-        </form>
-      </TaskModal>
-      <TaskModal open={!!confirm} title="Confirm change" onClose={() => setConfirm(null)}>
-        <p>{confirm?.title}</p>
-        <div className="mt-5 flex gap-3">
+        <p>{confirm?.message}</p>
+        <div className="mt-5 flex flex-wrap gap-3">
           <button
-            disabled={busy}
             className={`${button} border-amber-500/50`}
+            disabled={busy}
             onClick={async () => {
-              if (confirm && (await command(confirm))) setConfirm(null);
+              if (!confirm) return;
+              if (await command(confirm.command)) {
+                confirm.after?.();
+                setConfirm(null);
+              }
             }}
           >
             Confirm
           </button>
-          <button className={button} onClick={() => setConfirm(null)}>
+          <button
+            className={button}
+            disabled={busy}
+            onClick={() => setConfirm(null)}
+          >
             Cancel
           </button>
         </div>

@@ -1,11 +1,24 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import RepeatedTimeChoice from "@/components/shared/RepeatedTimeChoice";
-import { useInitialTaskLoad, useTaskRead } from "@/components/work/TaskInitialLoad";
+import {
+  useInitialTaskLoad,
+  useTaskRead,
+} from "@/components/work/TaskInitialLoad";
 import TaskModal from "@/components/shared/TaskModal";
 import { useDateTime } from "@/context/SettingsContext";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { createWorkWriter } from "@/lib/work-management/client";
-import { localParts, type StoredWorkDate } from "@/lib/work-management/date-format";
+import {
+  localParts,
+  type StoredWorkDate,
+} from "@/lib/work-management/date-format";
 import type {
   SupportEditorHandle,
   SupportEditorState,
@@ -50,7 +63,9 @@ export default forwardRef<
     [reload, setReload] = useState(0),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
-  const [draft, setDraft] = useState<Draft | null>(() => drafts.get(task.id) ?? null),
+  const [draft, setDraft] = useState<Draft | null>(
+      () => drafts.get(task.id) ?? null,
+    ),
     [busy, setBusy] = useState(false);
   const live = useRef(draft),
     lock = useRef(false);
@@ -85,13 +100,21 @@ export default forwardRef<
         if (active) setData(result);
       })
       .catch((error) => {
-        if (active) setError(error instanceof Error ? error.message : "Unable to load task dates.");
+        if (active)
+          setError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load task dates.",
+          );
       });
     return () => {
       active = false;
     };
   }, [task.id, task.revision, reload, read]);
-  function start(action: string, value?: StoredWorkDate & { id?: number; reason?: string | null }) {
+  function start(
+    action: string,
+    value?: StoredWorkDate & { id?: number; reason?: string | null },
+  ) {
     setError("");
     setNotice("");
     setDraft({
@@ -109,7 +132,9 @@ export default forwardRef<
   async function submit() {
     if (!draft || lock.current) return;
     const saved = { ...draft },
-      needsDate = ["deadline", "followup-create", "followup-snooze"].includes(saved.action);
+      needsDate = ["deadline", "followup-create", "followup-snooze"].includes(
+        saved.action,
+      );
     const date =
       saved.kind === "NONE"
         ? null
@@ -125,7 +150,9 @@ export default forwardRef<
       action: saved.action,
       ...(saved.id ? { id: saved.id } : {}),
       ...(needsDate ? { date } : {}),
-      ...(saved.action.startsWith("followup-") ? { reason: saved.reason || null } : {}),
+      ...(saved.action.startsWith("followup-")
+        ? { reason: saved.reason || null }
+        : {}),
     };
     lock.current = true;
     setBusy(true);
@@ -154,13 +181,18 @@ export default forwardRef<
     }
   }
   const needsDate =
-    draft && ["deadline", "followup-create", "followup-snooze"].includes(draft.action);
+    draft &&
+    ["deadline", "followup-create", "followup-snooze"].includes(draft.action);
   return (
     <section id="task-dates" aria-label="Task dates" className="my-5 min-w-0">
       {error && !draft && (
         <p role="alert" className="mb-3 text-sm text-rose-500">
           {error}{" "}
-          <button type="button" onClick={() => setReload((old) => old + 1)} className="underline">
+          <button
+            type="button"
+            onClick={() => setReload((old) => old + 1)}
+            className="underline"
+          >
             Retry dates
           </button>
         </p>
@@ -186,7 +218,9 @@ export default forwardRef<
                 onClick={() => start("deadline", data.deadline)}
                 className={button}
               >
-                {data.deadline.date || data.deadline.at ? "Edit deadline" : "Set deadline"}
+                {data.deadline.date || data.deadline.at
+                  ? "Edit deadline"
+                  : "Set deadline"}
               </button>
             </div>
             <p className="mt-3 break-words text-xl font-semibold">
@@ -195,7 +229,9 @@ export default forwardRef<
                 : "No deadline"}
             </p>
             {data.deadlineState === "OVERDUE" && (
-              <p className="mt-2 text-sm font-semibold text-rose-500">Overdue</p>
+              <p className="mt-2 text-sm font-semibold text-rose-500">
+                Overdue
+              </p>
             )}
           </section>
           <section
@@ -205,14 +241,16 @@ export default forwardRef<
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-semibold text-amber-500">Follow-up</h2>
               {!data.activeFollowUp && (
-                <button
-                  type="button"
-                  disabled={disabled || busy || !!draft || !data.actionable}
-                  onClick={() => start("followup-create")}
-                  className={button}
-                >
-                  Schedule follow-up
-                </button>
+                <Can capability="work.schedule">
+                  <button
+                    type="button"
+                    disabled={disabled || busy || !!draft || !data.actionable}
+                    onClick={() => start("followup-create")}
+                    className={button}
+                  >
+                    Schedule follow-up
+                  </button>
+                </Can>
               )}
             </div>
             {data.activeFollowUp ? (
@@ -226,10 +264,16 @@ export default forwardRef<
                   </p>
                 )}
                 {data.activeFollowUp.state === "DUE" && (
-                  <p className="mt-2 text-sm font-semibold text-amber-500">Follow-up due</p>
+                  <p className="mt-2 text-sm font-semibold text-amber-500">
+                    Follow-up due
+                  </p>
                 )}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {["followup-complete", "followup-snooze", "followup-cancel"].map((action) => (
+                  {[
+                    "followup-complete",
+                    "followup-snooze",
+                    "followup-cancel",
+                  ].map((action) => (
                     <button
                       type="button"
                       key={action}
@@ -270,8 +314,8 @@ export default forwardRef<
             )}
             {draft.revision !== task.revision && (
               <p role="alert" className="text-sm text-amber-500">
-                This draft has an older task version. Discard it and reload the task before editing
-                again.
+                This draft has an older task version. Discard it and reload the
+                task before editing again.
               </p>
             )}
             {needsDate && (
@@ -282,10 +326,14 @@ export default forwardRef<
                     aria-label="Date type"
                     value={draft.kind}
                     disabled={busy || disabled}
-                    onChange={(event) => setDraft({ ...draft, kind: event.target.value })}
+                    onChange={(event) =>
+                      setDraft({ ...draft, kind: event.target.value })
+                    }
                     className={`${input} mt-1`}
                   >
-                    {draft.action === "deadline" && <option value="NONE">No deadline</option>}
+                    {draft.action === "deadline" && (
+                      <option value="NONE">No deadline</option>
+                    )}
                     <option value="DATE">Calendar date only</option>
                     <option value="TIME">Exact date and time</option>
                   </select>
@@ -301,7 +349,9 @@ export default forwardRef<
                       required
                       disabled={busy || disabled}
                       value={draft.date}
-                      onChange={(event) => setDraft({ ...draft, date: event.target.value })}
+                      onChange={(event) =>
+                        setDraft({ ...draft, date: event.target.value })
+                      }
                       className={`${input} mt-1`}
                     />
                   </label>
@@ -318,7 +368,11 @@ export default forwardRef<
                         value={draft.local}
                         disabled={busy || disabled}
                         onChange={(event) =>
-                          setDraft({ ...draft, local: event.target.value, occurrence: "" })
+                          setDraft({
+                            ...draft,
+                            local: event.target.value,
+                            occurrence: "",
+                          })
                         }
                         className={`${input} mt-1`}
                       />
@@ -329,7 +383,9 @@ export default forwardRef<
                       timeZone={draft.timeZone}
                       value={draft.occurrence}
                       disabled={busy || disabled}
-                      onChange={(value) => setDraft({ ...draft, occurrence: value })}
+                      onChange={(value) =>
+                        setDraft({ ...draft, occurrence: value })
+                      }
                       className={input}
                     />
                   </>
@@ -338,7 +394,8 @@ export default forwardRef<
             )}
             {draft.action.startsWith("followup-") && (
               <label className="block text-sm">
-                {draft.action === "followup-create" || draft.action === "followup-snooze"
+                {draft.action === "followup-create" ||
+                draft.action === "followup-snooze"
                   ? "Follow-up reason (optional)"
                   : "Outcome note (optional)"}
                 <textarea
@@ -347,7 +404,9 @@ export default forwardRef<
                   rows={2}
                   value={draft.reason}
                   disabled={busy || disabled}
-                  onChange={(event) => setDraft({ ...draft, reason: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, reason: event.target.value })
+                  }
                   className={`${input} mt-1`}
                 />
               </label>
@@ -364,7 +423,12 @@ export default forwardRef<
                     ? "Save deadline"
                     : labels[draft.action]}
               </button>
-              <button type="button" disabled={busy} onClick={clear} className={button}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={clear}
+                className={button}
+              >
                 Cancel
               </button>
             </div>

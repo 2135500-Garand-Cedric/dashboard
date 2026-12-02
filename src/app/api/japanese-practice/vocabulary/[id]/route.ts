@@ -1,7 +1,11 @@
+import { assertWriteAccess, AccessError } from "@/lib/accounts/policy";
 import { categoryKind } from "@/lib/japanese/category-kind";
 import { auditedCommand } from "@/lib/audit/command";
 import { withUserTimeZone } from "@/lib/user-settings";
-import { validateReadings, VocabularyReadingError } from "@/lib/japanese/readings";
+import {
+  validateReadings,
+  VocabularyReadingError,
+} from "@/lib/japanese/readings";
 import { requirePermission } from "@/lib/accounts/access";
 import { currentUserId } from "@/lib/accounts/context.mjs";
 // GET /api/japanese-practice/vocabulary/[id]
@@ -9,7 +13,10 @@ import { currentUserId } from "@/lib/accounts/context.mjs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { recordJapaneseProgress } from "@/lib/japanese/progress-history";
-import { conjugateVerb, VerbConjugationError } from "@/lib/japanese/conjugation";
+import {
+  conjugateVerb,
+  VerbConjugationError,
+} from "@/lib/japanese/conjugation";
 import { calculateActivityStats } from "@/lib/japanese/utils"; // import the util
 import {
   getKnownKanji,
@@ -18,7 +25,10 @@ import {
 } from "@/lib/japanese/kanji-writing";
 import { ActivityVocabStatus, type Prisma } from "@/generated/prisma";
 
-export async function GET(req: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(
+  req: Request,
+  context: { params: Promise<{ id: string }> },
+) {
   const accessError = await requirePermission("japanese.vocabulary.read", req);
   if (accessError) return accessError;
   return withUserTimeZone(async () => {
@@ -35,7 +45,9 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       const userId = currentUserId();
 
       // fetch total activities once
-      const activities = await prisma.activity.findMany({ select: { id: true } });
+      const activities = await prisma.activity.findMany({
+        select: { id: true },
+      });
       const activityIds = activities.map((activity) => activity.id);
 
       const vocab = await prisma.vocabulary.findUnique({
@@ -66,7 +78,10 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       const knownKanji = getKnownKanji(kanjiVocabulary);
       const { worstStatus, percentage } = calculateActivityStats(
         vocab.activityVocab,
-        getApplicableActivityIds(activityIds, isKanjiWritingEligible(vocab.japanese, knownKanji)),
+        getApplicableActivityIds(
+          activityIds,
+          isKanjiWritingEligible(vocab.japanese, knownKanji),
+        ),
       );
 
       // Calculate stats for verb forms if category is Verb
@@ -80,10 +95,11 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       }[] = [];
       if (categoryKind(vocab.category) === "VERB") {
         verbFormsResult = vocab.verbForms.map((vf) => {
-          const { worstStatus: worst_status, percentage: percentage } = calculateActivityStats(
-            vf.activityVocab,
-            getApplicableActivityIds(activityIds, false, true),
-          );
+          const { worstStatus: worst_status, percentage: percentage } =
+            calculateActivityStats(
+              vf.activityVocab,
+              getApplicableActivityIds(activityIds, false, true),
+            );
 
           return {
             id: vf.id,
@@ -112,6 +128,11 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
 
       return NextResponse.json({ success: true, vocabulary: result });
     } catch (error: unknown) {
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
       console.error("Japanese operation failed.");
       return NextResponse.json(
         {
@@ -128,8 +149,14 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
 }
 
 // PATCH /api/japanese-practice/vocabulary/[id]
-export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
-  const accessError = await requirePermission("japanese.vocabulary.manage", req);
+export async function PATCH(
+  req: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const accessError = await requirePermission(
+    "japanese.vocabulary.manage",
+    req,
+  );
   if (accessError) return accessError;
   return withUserTimeZone(async () => {
     try {
@@ -148,6 +175,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
       let { hiragana } = body;
 
       const result = await prisma.$transaction(async (tx) => {
+        await assertWriteAccess(tx, "japanese.vocabulary.manage");
         return auditedCommand(
           tx,
           {
@@ -168,7 +196,10 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
             }
 
             const category = await tx.category.findUnique({
-              where: { id: categoryId ?? existing.categoryId ?? 0, userId: currentUserId() },
+              where: {
+                id: categoryId ?? existing.categoryId ?? 0,
+                userId: currentUserId(),
+              },
             });
             const isKanji = categoryKind(category) === "KANJI";
             const readingInput =
@@ -181,19 +212,31 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
                       ? existing.readings
                       : [existing.hiragana]
                     : [existing.hiragana];
-            if (!category && (categoryId !== undefined || existing.categoryId !== null))
+            if (
+              !category &&
+              (categoryId !== undefined || existing.categoryId !== null)
+            )
               throw new Error("Choose one of your categories.");
-            const readings = validateReadings(readingInput, hiragana ?? existing.hiragana, isKanji);
+            const readings = validateReadings(
+              readingInput,
+              hiragana ?? existing.hiragana,
+              isKanji,
+            );
             hiragana = readings[0];
             // 2️⃣ Detect changes
             const changes = {
-              readings: JSON.stringify(readings) !== JSON.stringify(existing.readings),
+              readings:
+                JSON.stringify(readings) !== JSON.stringify(existing.readings),
               english: english !== undefined && english !== existing.english,
-              japanese: japanese !== undefined && japanese !== existing.japanese,
-              hiragana: hiragana !== undefined && hiragana !== existing.hiragana,
-              categoryId: categoryId !== undefined && categoryId !== existing.categoryId,
+              japanese:
+                japanese !== undefined && japanese !== existing.japanese,
+              hiragana:
+                hiragana !== undefined && hiragana !== existing.hiragana,
+              categoryId:
+                categoryId !== undefined && categoryId !== existing.categoryId,
               starred: starred !== undefined && starred !== existing.starred,
-              verbType: verbType !== undefined && verbType !== existing.verbType,
+              verbType:
+                verbType !== undefined && verbType !== existing.verbType,
             };
 
             const hasChanges = Object.values(changes).some(Boolean);
@@ -210,7 +253,8 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
             if (changes.japanese) data.japanese = japanese;
             if (changes.hiragana) data.hiragana = hiragana;
             if (changes.starred) data.starred = starred;
-            if (changes.categoryId) data.category = { connect: { id: categoryId } };
+            if (changes.categoryId)
+              data.category = { connect: { id: categoryId } };
             if (changes.verbType) data.verbType = verbType;
 
             // 5️⃣ Update vocab ONLY if needed
@@ -220,9 +264,12 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
             });
 
             // 6️⃣ Determine if we need to regenerate verb forms
-            const isVerb = categoryKind(category) === "VERB" && (verbType ?? existing.verbType);
+            const isVerb =
+              categoryKind(category) === "VERB" &&
+              (verbType ?? existing.verbType);
 
-            const baseChanged = changes.japanese || changes.hiragana || changes.verbType;
+            const baseChanged =
+              changes.japanese || changes.hiragana || changes.verbType;
 
             if (isVerb && baseChanged) {
               const base = japanese ?? existing.japanese;
@@ -292,8 +339,19 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
 
       return NextResponse.json({ success: true, vocabulary: result });
     } catch (error: unknown) {
-      if (error instanceof VerbConjugationError || error instanceof VocabularyReadingError) {
-        return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
+      if (
+        error instanceof VerbConjugationError ||
+        error instanceof VocabularyReadingError
+      ) {
+        return NextResponse.json(
+          { success: false, error: error.message },
+          { status: 400 },
+        );
       }
       console.error("Japanese operation failed.");
       return NextResponse.json(
@@ -311,8 +369,14 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
 }
 
 // DELETE /api/japanese-practice/vocabulary/[id]
-export async function DELETE(req: Request, context: { params: Promise<{ id: string }> }) {
-  const accessError = await requirePermission("japanese.vocabulary.manage", req);
+export async function DELETE(
+  req: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const accessError = await requirePermission(
+    "japanese.vocabulary.manage",
+    req,
+  );
   if (accessError) return accessError;
   return withUserTimeZone(async () => {
     try {
@@ -326,6 +390,7 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
       }
 
       await prisma.$transaction(async (tx) => {
+        await assertWriteAccess(tx, "japanese.vocabulary.manage");
         return auditedCommand(
           tx,
           {
@@ -336,13 +401,20 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
             id: vocabId,
           },
           async () => {
-            await tx.vocabulary.delete({ where: { id: vocabId, userId: currentUserId() } });
+            await tx.vocabulary.delete({
+              where: { id: vocabId, userId: currentUserId() },
+            });
             await recordJapaneseProgress(tx, currentUserId());
           },
         );
       });
       return NextResponse.json({ success: true });
     } catch (error: unknown) {
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
       console.error("Japanese operation failed.");
       return NextResponse.json(
         {

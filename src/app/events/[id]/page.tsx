@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -9,7 +10,8 @@ import { useSettings } from "@/context/SettingsContext";
 import { writtenEventDate } from "@/lib/work-management/event-display";
 import EventForm from "@/components/calendar/EventForm";
 import EventConversion from "@/components/calendar/EventConversion";
-const button = "rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50";
+const button =
+  "rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50";
 export default function EventPage() {
   const { timeZone } = useSettings();
   const params = useParams(),
@@ -19,7 +21,9 @@ export default function EventPage() {
     [editing, setEditing] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [activity, setActivity] = useState<{ id: number; action: string; createdAt: string }[]>([]);
+    [activity, setActivity] = useState<
+      { id: number; action: string; createdAt: string }[]
+    >([]);
   const writer = useRef(createWorkWriter()),
     lock = useRef(false),
     generation = useRef(0);
@@ -35,7 +39,9 @@ export default function EventPage() {
       const result = await workRead<CalendarEvent>(`/api/events/${id}`);
       if (version === generation.current) setEvent(result);
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Unable to load event.");
+      setError(
+        error instanceof Error ? error.message : "Unable to load event.",
+      );
     }
   }, [id]);
   useEffect(() => {
@@ -50,7 +56,9 @@ export default function EventPage() {
     try {
       await action();
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Unable to update event.");
+      setError(
+        error instanceof Error ? error.message : "Unable to update event.",
+      );
     } finally {
       lock.current = false;
       setBusy(false);
@@ -65,37 +73,41 @@ export default function EventPage() {
         <div className="flex flex-wrap gap-2">
           {event?.id === id && !editing && (
             <>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setEditing(true)}
-                className={button}
-              >
-                Edit event
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Delete only this event/session? Linked tasks and conversion history will remain.",
+              <Can capability="calendar.update">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setEditing(true)}
+                  className={button}
+                >
+                  Edit event
+                </button>
+              </Can>
+              <Can capability="calendar.delete">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Delete only this event/session? Linked tasks and conversion history will remain.",
+                      )
                     )
-                  )
-                    void perform(async () => {
-                      await writer.current(
-                        `/api/events/${id}`,
-                        "DELETE",
-                        undefined,
-                        event.revision,
-                      );
-                      router.push("/events");
-                    });
-                }}
-                className={`${button} text-rose-500`}
-              >
-                Delete event
-              </button>
+                      void perform(async () => {
+                        await writer.current(
+                          `/api/events/${id}`,
+                          "DELETE",
+                          undefined,
+                          event.revision,
+                        );
+                        router.push("/events");
+                      });
+                  }}
+                  className={`${button} text-rose-500`}
+                >
+                  Delete event
+                </button>
+              </Can>
             </>
           )}
         </div>
@@ -136,11 +148,15 @@ export default function EventPage() {
               )
             }
           />
-          <EventConversion
-            key={`${event.id}-${event.revision}`}
-            event={event}
-            onChanged={setEvent}
-          />
+          <Can capability="work.update">
+            <Can capability="calendar.update">
+              <EventConversion
+                key={`${event.id}-${event.revision}`}
+                event={event}
+                onChanged={setEvent}
+              />
+            </Can>
+          </Can>
           <details className="rounded-xl border border-card-border bg-card-bg p-4">
             <summary
               className="cursor-pointer"
@@ -155,7 +171,8 @@ export default function EventPage() {
             <ul className="mt-3 space-y-2 text-sm">
               {activity.map((item) => (
                 <li key={item.id}>
-                  {item.action.replaceAll("_", " ")} · {writtenEventDate(item.createdAt, timeZone)}
+                  {item.action.replaceAll("_", " ")} ·{" "}
+                  {writtenEventDate(item.createdAt, timeZone)}
                 </li>
               ))}
             </ul>

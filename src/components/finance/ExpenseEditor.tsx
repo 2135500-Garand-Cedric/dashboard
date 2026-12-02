@@ -1,4 +1,7 @@
 "use client";
+import { usePathname } from "next/navigation";
+import { useCapability } from "@/context/AccessContext";
+import Can from "@/components/accounts/Can";
 import { useWorkDraftGuard } from "@/components/work/useWorkDraftGuard";
 import Link from "next/link";
 import FinancialRecordLink from "./FinancialRecordLink";
@@ -9,9 +12,19 @@ import FinanceDocumentPanel from "./FinanceDocumentPanel";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { useSnackbar } from "@/context/SnackbarContext";
-import { receiptDifference, receiptTotal, type FinanceReceipt } from "@/lib/finance/receipts";
-import { type FinanceAccount, type FinanceCategory } from "@/lib/finance/validation";
-import { twoDecimalAmount, type FinanceTransaction } from "@/lib/finance/transactions";
+import {
+  receiptDifference,
+  receiptTotal,
+  type FinanceReceipt,
+} from "@/lib/finance/receipts";
+import {
+  type FinanceAccount,
+  type FinanceCategory,
+} from "@/lib/finance/validation";
+import {
+  twoDecimalAmount,
+  type FinanceTransaction,
+} from "@/lib/finance/transactions";
 import {
   fieldClass,
   financeRequest,
@@ -97,8 +110,10 @@ function ExistingReceipt({
   const result = useFinanceData<{
     receipt: FinanceReceipt;
   }>(`/api/finance/expenses/${id}`);
-  if (result.error) return <FinanceLoadError error={result.error} retry={result.retry} />;
-  if (result.loading || !result.data) return <p role="status">Loading receipt…</p>;
+  if (result.error)
+    return <FinanceLoadError error={result.error} retry={result.retry} />;
+  if (result.loading || !result.data)
+    return <p role="status">Loading receipt…</p>;
   return (
     <ReceiptForm
       key={result.data.receipt.updatedAt}
@@ -143,6 +158,12 @@ function ReceiptForm({
   hideHeader?: boolean;
   notesTransaction?: FinanceTransaction;
 }) {
+  const creating = usePathname().endsWith("/new");
+  const changeAllowed = useCapability(
+    creating ? "finance.create" : "finance.update",
+  );
+  readOnly = readOnly || !changeAllowed;
+
   const accounts = useFinanceData<{
     accounts: FinanceAccount[];
   }>("/api/finance/accounts");
@@ -158,12 +179,23 @@ function ReceiptForm({
       "",
     date: initialTransaction?.date ?? prefill?.date ?? initialDate,
     accountId: String(
-      existing?.account?.id ?? initialTransaction?.account.id ?? prefill?.accountId ?? "",
+      existing?.account?.id ??
+        initialTransaction?.account.id ??
+        prefill?.accountId ??
+        "",
     ),
-    categoryId: String(existing?.category?.id ?? initialTransaction?.category?.id ?? ""),
-    currency: existing?.currency ?? initialTransaction?.currency ?? prefill?.currency ?? "CAD",
+    categoryId: String(
+      existing?.category?.id ?? initialTransaction?.category?.id ?? "",
+    ),
+    currency:
+      existing?.currency ??
+      initialTransaction?.currency ??
+      prefill?.currency ??
+      "CAD",
     subtotal:
-      (existing?.subtotal ?? initialTransaction?.amount.replace(/^-/, "") ?? prefill?.amount)
+      (existing?.subtotal ??
+      initialTransaction?.amount.replace(/^-/, "") ??
+      prefill?.amount)
         ? twoDecimalAmount(
             (existing?.subtotal ??
               initialTransaction?.amount.replace(/^-/, "") ??
@@ -173,14 +205,21 @@ function ReceiptForm({
     tax: existing ? twoDecimalAmount(existing.tax) : "",
     tip: existing ? twoDecimalAmount(existing.tip) : "",
     total:
-      (existing?.total ?? initialTransaction?.amount.replace(/^-/, "") ?? prefill?.amount)
+      (existing?.total ??
+      initialTransaction?.amount.replace(/^-/, "") ??
+      prefill?.amount)
         ? twoDecimalAmount(
-            (existing?.total ?? initialTransaction?.amount.replace(/^-/, "") ?? prefill?.amount)!,
+            (existing?.total ??
+              initialTransaction?.amount.replace(/^-/, "") ??
+              prefill?.amount)!,
           )
         : "",
     notes: existing?.notes ?? initialTransaction?.notes ?? "",
-    transactionAction: existing?.transaction || initialTransaction ? "LINK" : "CREATE",
-    transactionId: String(existing?.transaction?.id ?? initialTransaction?.id ?? ""),
+    transactionAction:
+      existing?.transaction || initialTransaction ? "LINK" : "CREATE",
+    transactionId: String(
+      existing?.transaction?.id ?? initialTransaction?.id ?? "",
+    ),
   }));
   const baseline = useRef(JSON.stringify(draft));
   const clean = useRef(false);
@@ -196,7 +235,9 @@ function ReceiptForm({
     { showMessage } = useSnackbar();
   useWorkDraftGuard(
     () =>
-      !!returnTo && !clean.current && (JSON.stringify(draft) !== baseline.current || file !== null),
+      !!returnTo &&
+      !clean.current &&
+      (JSON.stringify(draft) !== baseline.current || file !== null),
     () => {
       clean.current = true;
     },
@@ -206,7 +247,9 @@ function ReceiptForm({
       const next = { ...previous, [key]: value };
       if (["subtotal", "tax", "tip"].includes(key)) {
         try {
-          next.total = twoDecimalAmount(receiptTotal(next.subtotal, next.tax, next.tip));
+          next.total = twoDecimalAmount(
+            receiptTotal(next.subtotal, next.tax, next.tip),
+          );
         } catch {
           // Leave the last valid total while an amount is incomplete.
         }
@@ -218,7 +261,12 @@ function ReceiptForm({
   };
   let difference: string | null = null;
   try {
-    difference = receiptDifference(draft.subtotal, draft.tax || "0", draft.tip || "0", draft.total);
+    difference = receiptDifference(
+      draft.subtotal,
+      draft.tax || "0",
+      draft.tip || "0",
+      draft.total,
+    );
   } catch {
     /* Show the warning only once all amounts are valid. */
   }
@@ -228,14 +276,17 @@ function ReceiptForm({
       (account) => account.active || account.id === existing?.account?.id,
     ) ?? [];
   const currency =
-    accounts.data?.accounts.find((account) => account.id === Number(draft.accountId))?.currency ??
+    accounts.data?.accounts.find(
+      (account) => account.id === Number(draft.accountId),
+    )?.currency ??
     existing?.account?.currency ??
     initialTransaction?.account.currency ??
     draft.currency;
   const categoryOptions =
     categories.data?.categories.filter(
       (category) =>
-        category.type === "EXPENSE" && (category.active || category.id === existing?.category?.id),
+        category.type === "EXPENSE" &&
+        (category.active || category.id === existing?.category?.id),
     ) ?? [];
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -252,7 +303,10 @@ function ReceiptForm({
         categoryId: Number(draft.categoryId),
         tax: draft.tax || "0",
         tip: draft.tip || "0",
-        transactionId: draft.transactionAction === "LINK" ? Number(draft.transactionId) : null,
+        transactionId:
+          draft.transactionAction === "LINK"
+            ? Number(draft.transactionId)
+            : null,
         acknowledgeMismatch: acknowledge,
         syncMovement: true,
         allowDuplicate,
@@ -270,23 +324,33 @@ function ReceiptForm({
       if (file) body.append("file", file);
       const result = await financeRequest<{
         receipt: FinanceReceipt;
-      }>(existing ? `/api/finance/expenses/${existing.id}` : "/api/finance/expenses", {
-        method: existing ? "PATCH" : "POST",
-        body,
-      });
+      }>(
+        existing
+          ? `/api/finance/expenses/${existing.id}`
+          : "/api/finance/expenses",
+        {
+          method: existing ? "PATCH" : "POST",
+          body,
+        },
+      );
       showMessage("Expense saved successfully.");
       refresh?.();
       if (result.receipt.transaction) {
         clean.current = true;
-        router.push(returnTo ?? `/finance/expenses/${result.receipt.transaction.id}`);
+        router.push(
+          returnTo ?? `/finance/expenses/${result.receipt.transaction.id}`,
+        );
       } else if (existing) refresh?.();
-      else throw new Error("The saved expense has no associated money movement.");
+      else
+        throw new Error("The saved expense has no associated money movement.");
     } catch (error) {
       const failure =
         error instanceof FinanceRequestError
           ? error
           : new FinanceRequestError(
-              error instanceof Error ? error.message : "Could not save the receipt.",
+              error instanceof Error
+                ? error.message
+                : "Could not save the receipt.",
             );
       setFailure(failure);
       showMessage(failure.message);
@@ -308,7 +372,10 @@ function ReceiptForm({
       showMessage("Document deleted. Receipt details were kept.");
       refresh?.();
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not delete the receipt.";
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Could not delete the receipt.";
       setFailure(new FinanceRequestError(message));
       showMessage(message);
     } finally {
@@ -328,13 +395,18 @@ function ReceiptForm({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <h2 className="text-2xl font-semibold">
-              {existing || initialTransaction ? "Expense details" : "New expense"}
+              {existing || initialTransaction
+                ? "Expense details"
+                : "New expense"}
             </h2>
             {headerMeta}
           </div>
           <div className="flex flex-wrap gap-2">
             {headerActions}
-            <Link href={returnTo ?? "/finance/expenses"} className={secondaryButton}>
+            <Link
+              href={returnTo ?? "/finance/expenses"}
+              className={secondaryButton}
+            >
               ← Expenses
             </Link>
           </div>
@@ -343,18 +415,24 @@ function ReceiptForm({
       {failure && (
         <div className="card space-y-3" role="alert">
           <p className="text-rose-500">{failure.message}</p>
-          {["EXISTING_EXPENSE", "DUPLICATE_TRANSACTION"].includes(failure.code ?? "") && (
-            <button
-              type="button"
-              className={secondaryButton}
-              onClick={() => {
-                setAllowDuplicate(true);
-                setFailure(null);
-                showMessage("Separate purchase confirmed. Save the expense to continue.");
-              }}
-            >
-              Record a separate purchase
-            </button>
+          {["EXISTING_EXPENSE", "DUPLICATE_TRANSACTION"].includes(
+            failure.code ?? "",
+          ) && (
+            <Can capability="finance.create">
+              <button
+                type="button"
+                className={secondaryButton}
+                onClick={() => {
+                  setAllowDuplicate(true);
+                  setFailure(null);
+                  showMessage(
+                    "Separate purchase confirmed. Save the expense to continue.",
+                  );
+                }}
+              >
+                Record a separate purchase
+              </button>
+            </Can>
           )}
           {failure.existingId && (
             <div className="flex flex-wrap gap-2">
@@ -368,7 +446,8 @@ function ReceiptForm({
                 }
               >
                 Review existing{" "}
-                {failure.code === "DUPLICATE_RECEIPT" || failure.code === "RECEIPT_REQUEST_USED"
+                {failure.code === "DUPLICATE_RECEIPT" ||
+                failure.code === "RECEIPT_REQUEST_USED"
                   ? "receipt"
                   : "expense"}
               </FinancialRecordLink>
@@ -391,8 +470,12 @@ function ReceiptForm({
           )}
         </div>
       )}
-      {accounts.error && <FinanceLoadError error={accounts.error} retry={accounts.retry} />}
-      {categories.error && <FinanceLoadError error={categories.error} retry={categories.retry} />}
+      {accounts.error && (
+        <FinanceLoadError error={accounts.error} retry={accounts.retry} />
+      )}
+      {categories.error && (
+        <FinanceLoadError error={categories.error} retry={categories.retry} />
+      )}
       {existing?.linkWarning && (
         <p role="alert" className="card text-amber-500">
           {existing.linkWarning}
@@ -491,7 +574,9 @@ function ReceiptForm({
                     required
                     className={fieldClass}
                     value={draft.categoryId}
-                    onChange={(event) => patch("categoryId", event.target.value)}
+                    onChange={(event) =>
+                      patch("categoryId", event.target.value)
+                    }
                   >
                     <option value="">Choose a category</option>
                     {categoryOptions.map((category) => (
@@ -504,14 +589,24 @@ function ReceiptForm({
                 </label>
               </div>
               {!accounts.loading && !accountOptions.length && (
-                <Link href="/finance/settings/accounts" className={secondaryButton}>
-                  Create a payment account
-                </Link>
+                <Can capability="finance.settings">
+                  <Link
+                    href="/finance/settings/accounts"
+                    className={secondaryButton}
+                  >
+                    Create a payment account
+                  </Link>
+                </Can>
               )}
               {!categories.loading && !categoryOptions.length && (
-                <Link href="/finance/settings/categories" className={secondaryButton}>
-                  Create an expense category
-                </Link>
+                <Can capability="finance.settings">
+                  <Link
+                    href="/finance/settings/categories"
+                    className={secondaryButton}
+                  >
+                    Create an expense category
+                  </Link>
+                </Can>
               )}
               <div className="grid gap-4 sm:grid-cols-2">
                 {(
@@ -537,7 +632,8 @@ function ReceiptForm({
                         const value = event.target.value.startsWith(".")
                           ? `0${event.target.value}`
                           : event.target.value;
-                        if (/^\d*(?:\.\d{0,2})?$/.test(value)) patch(key, value);
+                        if (/^\d*(?:\.\d{0,2})?$/.test(value))
+                          patch(key, value);
                       }}
                       onBlur={() => {
                         const value = draft[key].replace(/\.$/, "");
@@ -570,7 +666,11 @@ function ReceiptForm({
               )}
             </fieldset>
             {readOnly && notesTransaction ? (
-              <ActivityNotes inline transaction={notesTransaction} onSaved={() => refresh?.()} />
+              <ActivityNotes
+                inline
+                transaction={notesTransaction}
+                onSaved={() => refresh?.()}
+              />
             ) : (
               <label className="block space-y-1">
                 Notes (optional)
@@ -586,17 +686,25 @@ function ReceiptForm({
             )}
             <fieldset disabled={readOnly} className="min-w-0 space-y-4">
               <div className="flex flex-col gap-2 pt-3 sm:flex-row sm:flex-wrap">
-                <button className={primaryButton} type="submit" hidden={readOnly}>
+                <button
+                  className={primaryButton}
+                  type="submit"
+                  hidden={readOnly}
+                >
                   {busy ? "Saving…" : "Save expense"}
                 </button>
-                <Link href={returnTo ?? "/finance/expenses"} className={secondaryButton}>
+                <Link
+                  href={returnTo ?? "/finance/expenses"}
+                  className={secondaryButton}
+                >
                   Cancel
                 </Link>
               </div>
             </fieldset>
           </section>
-          <fieldset disabled={readOnly} className="min-w-0">
+          <fieldset className="min-w-0">
             <FinanceDocumentPanel
+              readOnly={readOnly}
               document={existing?.document ?? null}
               baseUrl={`/api/finance/expenses/${existing?.id}/document`}
               title="Receipt"

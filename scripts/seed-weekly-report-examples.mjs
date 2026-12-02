@@ -14,7 +14,9 @@ if (
 }
 
 function stableKey(value) {
-  const bytes = createHash("sha256").update(`weekly-report-examples:v1:${value}`).digest();
+  const bytes = createHash("sha256")
+    .update(`weekly-report-examples:v1:${value}`)
+    .digest();
   bytes[6] = (bytes[6] & 15) | 64;
   bytes[8] = (bytes[8] & 63) | 128;
   const hex = bytes.subarray(0, 16).toString("hex");
@@ -25,7 +27,12 @@ const db = new PrismaClient({ log: [] });
 const userId = 1,
   actorGithubId = "89470930";
 try {
-  const { timeZone } = await loadWorkServices(db).settings.readUserSettings();
+  const { timeZone } = await loadWorkServices(db, {
+    id: 1,
+    role: "OWNER",
+    permissions: [],
+    initialized: true,
+  }).settings.readUserSettings();
   const now = new Date();
   const local = DateTime.fromJSDate(now, { zone: timeZone });
   const start = local.startOf("week"),
@@ -34,7 +41,8 @@ try {
   const requestKey = stableKey(week);
   const available = Math.max(0, now.getTime() - start.toMillis() - 2000);
   const at = (fraction) => new Date(start.toMillis() + available * fraction);
-  const day = (fraction) => DateTime.fromJSDate(at(fraction), { zone: timeZone }).toISODate();
+  const day = (fraction) =>
+    DateTime.fromJSDate(at(fraction), { zone: timeZone }).toISODate();
   const dayInstant = (value) => new Date(`${value}T00:00:00Z`);
   const result = await db.$transaction(
     async (tx) => {
@@ -45,12 +53,15 @@ try {
       if (previous) return { ...previous.result, reused: true };
       if (!(await tx.user.findUnique({ where: { id: userId } })))
         throw new Error("Initialize the development owner first.");
-      const activity = await tx.activityType.findFirst({ where: { active: true } });
+      const activity = await tx.activityType.findFirst({
+        where: { userId, active: true },
+      });
       const project = await tx.workProject.create({
         data: {
           userId,
           name: `[Example] Weekly review ${week}`,
-          summary: "Fictional sample history for the weekly report. No real work was performed.",
+          summary:
+            "Fictional sample history for the weekly report. No real work was performed.",
           activityTypeId: activity?.id,
           targetDate: local.plus({ days: 3 }).toISODate(),
         },
@@ -92,7 +103,10 @@ try {
             todoId: row.id,
             todoReference: `TASK-${String(row.id).padStart(4, "0")}`,
             action,
-            changes: { status: { before, after }, title: { before: null, after: row.title } },
+            changes: {
+              status: { before, after },
+              title: { before: null, after: row.title },
+            },
             createdAt: at(fraction),
           },
         });
@@ -103,12 +117,18 @@ try {
         "Review calendar reminders",
         "Resolve the printer connection issue",
       ].entries()) {
-        const row = await task(title, { status: "DONE", completedAt: at(0.25 + index * 0.08) });
+        const row = await task(title, {
+          status: "DONE",
+          completedAt: at(0.25 + index * 0.08),
+        });
         await audit(row, "COMPLETED", "TODO", "DONE", 0.25 + index * 0.08);
       }
-      const reopened = await task("Investigate an intermittent VPN connection", {
-        status: "IN_PROGRESS",
-      });
+      const reopened = await task(
+        "Investigate an intermittent VPN connection",
+        {
+          status: "IN_PROGRESS",
+        },
+      );
       await audit(reopened, "COMPLETED", "IN_PROGRESS", "DONE", 0.45);
       await audit(reopened, "REOPENED", "DONE", "IN_PROGRESS", 0.7);
       const cancelled = await task("Replace the old keyboard", {
@@ -138,20 +158,28 @@ try {
       // review timers, progress snapshots, user XP, or gold for these examples.
       const practices = [];
       for (const [index, activityId] of [1, 3, 1, 5, 5].entries()) {
-        const activityRow = await tx.activity.findUnique({ where: { id: activityId } });
-        if (!activityRow) throw new Error(`Practice activity ${activityId} is missing.`);
+        const activityRow = await tx.activity.findUnique({
+          where: { id: activityId },
+        });
+        if (!activityRow)
+          throw new Error(`Practice activity ${activityId} is missing.`);
         const entries = await tx.activityVocab.findMany({
           where: {
             activityId,
             verbFormId: null,
-            vocab: { userId, ...(activityId === 5 ? { category: { name: "Kanji" } } : {}) },
+            vocab: {
+              userId,
+              ...(activityId === 5 ? { category: { name: "Kanji" } } : {}),
+            },
           },
           include: { vocab: { include: { category: true } } },
           orderBy: { id: "asc" },
           take: 10,
         });
         if (entries.length < 10)
-          throw new Error(`Activity ${activityId} needs ten vocabulary entries for the examples.`);
+          throw new Error(
+            `Activity ${activityId} needs ten vocabulary entries for the examples.`,
+          );
         const weak = index % 2 ? 1 : 2,
           good = index % 2 ? 4 : 3;
         const completedAt = at(0.3 + index * 0.1),
@@ -203,7 +231,9 @@ try {
       });
       const articles = [];
       async function article(title, index, edited = false) {
-        const createdAt = edited ? start.minus({ days: 2 }).toJSDate() : at(0.2 + index * 0.1);
+        const createdAt = edited
+          ? start.minus({ days: 2 }).toJSDate()
+          : at(0.2 + index * 0.1);
         const body = `# ${title}\n\nExample documentation for the weekly report. This is a fictional scenario.\n\n## Procedure\n\n1. Identify the affected system.\n2. Check the relevant settings and logs.\n3. Verify the result and record the outcome.\n`;
         const row = await tx.knowledgeArticle.create({
           data: {
@@ -250,7 +280,12 @@ try {
             },
           });
         await tx.knowledgeProjectLink.create({
-          data: { articleId: row.id, projectId: project.id, userId, actorGithubId },
+          data: {
+            articleId: row.id,
+            projectId: project.id,
+            userId,
+            actorGithubId,
+          },
         });
         articles.push(row.id);
       }
@@ -262,11 +297,16 @@ try {
 
       // Merge into the existing Examples manifest so none of this fictional money
       // appears in Personal reporting and existing example IDs remain intact.
-      const oldDataset = await tx.financialExampleDataset.findUnique({ where: { userId } });
+      const oldDataset = await tx.financialExampleDataset.findUnique({
+        where: { userId },
+      });
       const manifest = { ...(oldDataset?.manifest ?? {}) };
       function track(key, row) {
         manifest[key] = [
-          ...new Set([...(Array.isArray(manifest[key]) ? manifest[key] : []), row.id]),
+          ...new Set([
+            ...(Array.isArray(manifest[key]) ? manifest[key] : []),
+            row.id,
+          ]),
         ];
         return row;
       }
@@ -304,7 +344,14 @@ try {
       const food = await category("Weekly food"),
         books = await category("Weekly books"),
         software = await category("Weekly software");
-      async function movement(type, amount, accountId, description, fraction, extra = {}) {
+      async function movement(
+        type,
+        amount,
+        accountId,
+        description,
+        fraction,
+        extra = {},
+      ) {
         return track(
           "transactionIds",
           await tx.financialTransaction.create({
@@ -316,7 +363,8 @@ try {
               description: `[Example] ${description}`,
               currency: "CAD",
               occurredOn: dayInstant(day(fraction)),
-              notes: "Fictional weekly report example; not a real financial record.",
+              notes:
+                "Fictional weekly report example; not a real financial record.",
               ...extra,
             },
           }),
@@ -353,7 +401,8 @@ try {
             grossAmount: "2000",
             netAmount: "1600",
             currency: "CAD",
-            notes: "Fictional pay: 2,000 gross minus 400 deductions equals 1,600 deposited.",
+            notes:
+              "Fictional pay: 2,000 gross minus 400 deductions equals 1,600 deposited.",
           },
         }),
       );
@@ -377,17 +426,51 @@ try {
         });
       }
       const expenses = [];
-      for (const [description, subtotal, tax, tip, total, payment, cat, fraction] of [
+      for (const [
+        description,
+        subtotal,
+        tax,
+        tip,
+        total,
+        payment,
+        cat,
+        fraction,
+      ] of [
         ["Weekly groceries", "45.50", "0", "0", "45.50", chequing, food, 0.3],
-        ["Lunch after work", "15", "2.25", "1.50", "18.75", chequing, food, 0.4],
+        [
+          "Lunch after work",
+          "15",
+          "2.25",
+          "1.50",
+          "18.75",
+          chequing,
+          food,
+          0.4,
+        ],
         ["Japanese study books", "89", "0", "0", "89", card, books, 0.5],
-        ["Software subscription", "24.99", "0", "0", "24.99", card, software, 0.6],
+        [
+          "Software subscription",
+          "24.99",
+          "0",
+          "0",
+          "24.99",
+          card,
+          software,
+          0.6,
+        ],
       ]) {
         const negative = total.startsWith("-") ? total : `-${total}`;
-        const row = await movement("EXPENSE", negative, payment.id, description, fraction, {
-          categoryId: cat.id,
-          counterparty: `[Example] ${description}`,
-        });
+        const row = await movement(
+          "EXPENSE",
+          negative,
+          payment.id,
+          description,
+          fraction,
+          {
+            categoryId: cat.id,
+            counterparty: `[Example] ${description}`,
+          },
+        );
         track(
           "receiptIds",
           await tx.financialReceipt.create({
@@ -403,22 +486,44 @@ try {
               tip,
               total,
               currency: "CAD",
-              notes: "Fictional receipt details; no original document was uploaded.",
+              notes:
+                "Fictional receipt details; no original document was uploaded.",
             },
           }),
         );
         expenses.push(row);
       }
-      await movement("REFUND", "12", chequing.id, "Returned grocery item", 0.7, {
-        categoryId: food.id,
-      });
+      await movement(
+        "REFUND",
+        "12",
+        chequing.id,
+        "Returned grocery item",
+        0.7,
+        {
+          categoryId: food.id,
+        },
+      );
       const transfer = await tx.financialTransfer.create({ data: { userId } });
-      await movement("TRANSFER", "-100", chequing.id, "Move money to savings", 0.8, {
-        transferId: transfer.id,
-      });
-      await movement("TRANSFER", "100", savings.id, "Move money to savings", 0.8, {
-        transferId: transfer.id,
-      });
+      await movement(
+        "TRANSFER",
+        "-100",
+        chequing.id,
+        "Move money to savings",
+        0.8,
+        {
+          transferId: transfer.id,
+        },
+      );
+      await movement(
+        "TRANSFER",
+        "100",
+        savings.id,
+        "Move money to savings",
+        0.8,
+        {
+          transferId: transfer.id,
+        },
+      );
       const statement = track(
         "importIds",
         await tx.financialImport.create({
@@ -426,7 +531,9 @@ try {
             userId,
             accountId: chequing.id,
             originalName: `[Example] Weekly statement ${week}.csv`,
-            fingerprint: createHash("sha256").update(`weekly-statement:${week}`).digest("hex"),
+            fingerprint: createHash("sha256")
+              .update(`weekly-statement:${week}`)
+              .digest("hex"),
             status: "COMPLETED",
             matchingOnly: true,
             periodStart: dayInstant(week),
@@ -486,7 +593,9 @@ try {
         data: {
           userId,
           requestKey,
-          fingerprint: createHash("sha256").update(`weekly-report-examples:${week}`).digest("hex"),
+          fingerprint: createHash("sha256")
+            .update(`weekly-report-examples:${week}`)
+            .digest("hex"),
           operation: "seed:weekly-report-examples",
           result: summary,
         },

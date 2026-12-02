@@ -1,8 +1,15 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import { dashboardReturn } from "@/lib/dashboard-quick-add";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { workRead, createWorkWriter } from "@/lib/work-management/client";
 import { templates, linkLabel } from "@/lib/knowledge/markdown";
 import { useWorkDraftGuard } from "@/components/work/useWorkDraftGuard";
@@ -10,7 +17,10 @@ import { useSnackbar } from "@/context/SnackbarContext";
 import { useDateTime } from "@/context/SettingsContext";
 import TaskModal from "@/components/shared/TaskModal";
 import { FolderSelect } from "./Folders";
-import { formatInsertion, type FormatKind } from "@/lib/knowledge/editor-format";
+import {
+  formatInsertion,
+  type FormatKind,
+} from "@/lib/knowledge/editor-format";
 import WorkPicker from "./WorkPicker";
 import { TemplatePicker } from "./Templates";
 import { InlineImages } from "./InlineImages";
@@ -57,7 +67,9 @@ export default function ArticleEditor({ id }: { id?: number }) {
   return id ? <ExistingEditor id={id} /> : <Editor />;
 }
 function ExistingEditor({ id }: { id: number }) {
-  const { data, error, reload } = useKnowledgeRead<EditableArticle>(`/api/knowledge/${id}`);
+  const { data, error, reload } = useKnowledgeRead<EditableArticle>(
+    `/api/knowledge/${id}`,
+  );
   if (!data) return <ReadState error={error} retry={reload} />;
   return <Editor key={id} existing={data} />;
 }
@@ -65,7 +77,9 @@ function Editor({ existing }: { existing?: EditableArticle }) {
   const params = useSearchParams(),
     router = useRouter(),
     { showMessage } = useSnackbar();
-  const returnTo = !existing ? dashboardReturn(params.get("returnTo")) : undefined;
+  const returnTo = !existing
+    ? dashboardReturn(params.get("returnTo"))
+    : undefined;
   const taskId =
     !existing && /^\d+$/.test(params.get("taskId") || "")
       ? Number(params.get("taskId"))
@@ -93,10 +107,22 @@ function Editor({ existing }: { existing?: EditableArticle }) {
     : {
         relatedWork: [
           ...(taskId
-            ? [{ kind: "task", id: taskId, title: `TASK-${String(taskId).padStart(4, "0")}` }]
+            ? [
+                {
+                  kind: "task",
+                  id: taskId,
+                  title: `TASK-${String(taskId).padStart(4, "0")}`,
+                },
+              ]
             : []),
           ...(projectId
-            ? [{ kind: "project", id: projectId, title: `Project #${projectId}` }]
+            ? [
+                {
+                  kind: "project",
+                  id: projectId,
+                  title: `Project #${projectId}`,
+                },
+              ]
             : []),
         ],
         imageDraftId: null,
@@ -112,7 +138,10 @@ function Editor({ existing }: { existing?: EditableArticle }) {
         archived: false,
       };
   const baseline = useRef(JSON.stringify(initial));
-  const [draft, setDraft] = useState<ArticleDraft>(() => ({ ...initial, ...drafts.get(key) })),
+  const [draft, setDraft] = useState<ArticleDraft>(() => ({
+      ...initial,
+      ...drafts.get(key),
+    })),
     [mode, setMode] = useState("write"),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -131,11 +160,16 @@ function Editor({ existing }: { existing?: EditableArticle }) {
   current.current = draft;
   const dirty = JSON.stringify(draft) !== baseline.current;
   useWorkDraftGuard(
-    () => !saved.current && JSON.stringify(current.current) !== baseline.current,
+    () =>
+      !saved.current && JSON.stringify(current.current) !== baseline.current,
     () => {
       drafts.delete(key);
       const id = current.current.imageDraftId;
-      if (id) void fetch(`/api/knowledge/drafts/${id}`, { method: "DELETE", keepalive: true });
+      if (id)
+        void fetch(`/api/knowledge/drafts/${id}`, {
+          method: "DELETE",
+          keepalive: true,
+        });
     },
   );
   useEffect(() => {
@@ -146,7 +180,10 @@ function Editor({ existing }: { existing?: EditableArticle }) {
     saved.current = false;
     setDraft((old) => ({ ...old, ...value }));
   }
-  const selection = useRef({ start: draft.body.length, end: draft.body.length });
+  const selection = useRef({
+    start: draft.body.length,
+    end: draft.body.length,
+  });
   const pendingCaret = useRef<number | null>(null);
   const restoreCaret = useCallback(() => {
     const node = textarea.current,
@@ -160,7 +197,14 @@ function Editor({ existing }: { existing?: EditableArticle }) {
   useLayoutEffect(restoreCaret, [restoreCaret, draft.body, mode]);
   // A native picker dialog closes in its passive effect. Retry only if its modal
   // focus trap prevented the layout effect from focusing the editor.
-  useEffect(restoreCaret, [restoreCaret, draft.body, mode, picker, templateOpen, imageOpen]);
+  useEffect(restoreCaret, [
+    restoreCaret,
+    draft.body,
+    mode,
+    picker,
+    templateOpen,
+    imageOpen,
+  ]);
   function insert(value: string, caret = value.length) {
     const start = Math.min(
       textarea.current?.selectionStart ?? selection.current.start,
@@ -171,7 +215,9 @@ function Editor({ existing }: { existing?: EditableArticle }) {
       draft.body.length,
     );
     pendingCaret.current = start + caret;
-    change({ body: draft.body.slice(0, start) + value + draft.body.slice(end) });
+    change({
+      body: draft.body.slice(0, start) + value + draft.body.slice(end),
+    });
     if (mode === "preview") setMode("write");
   }
   function format(kind: FormatKind) {
@@ -196,7 +242,9 @@ function Editor({ existing }: { existing?: EditableArticle }) {
             .filter(Boolean),
           ...(!existing
             ? {
-                taskIds: relatedWork.filter((row) => row.kind === "task").map((row) => row.id),
+                taskIds: relatedWork
+                  .filter((row) => row.kind === "task")
+                  .map((row) => row.id),
                 projectIds: relatedWork
                   .filter((row) => row.kind === "project")
                   .map((row) => row.id),
@@ -222,34 +270,61 @@ function Editor({ existing }: { existing?: EditableArticle }) {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <Link
-            href={existing ? `/knowledge/${existing.id}` : (returnTo ?? "/knowledge")}
+            href={
+              existing
+                ? `/knowledge/${existing.id}`
+                : (returnTo ?? "/knowledge")
+            }
             className={button}
           >
             ← Back
           </Link>
-          <h1 className="text-2xl font-bold">{existing ? "Edit article" : "New article"}</h1>
+          <h1 className="text-2xl font-bold">
+            {existing ? "Edit article" : "New article"}
+          </h1>
         </div>
         <div className="flex items-center gap-3">
           <span className="text-sm text-gray-400" role="status">
-            {busy ? "Saving…" : dirty ? "Unsaved changes" : "No unsaved changes"}
+            {busy
+              ? "Saving…"
+              : dirty
+                ? "Unsaved changes"
+                : "No unsaved changes"}
           </span>
-          <button className={primary} onClick={save} disabled={busy || !draft.title.trim()}>
-            Save article
-          </button>
+          <Can capability="knowledge.update">
+            <button
+              className={primary}
+              onClick={save}
+              disabled={busy || !draft.title.trim()}
+            >
+              Save article
+            </button>
+          </Can>
         </div>
       </header>
       {error && (
-        <div role="alert" className="rounded-lg border border-rose-500/40 p-3 text-rose-400">
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-500/40 p-3 text-rose-400"
+        >
           {error}
           {existing && (
             <button
               className={`${button} ml-3`}
               onClick={async () => {
                 try {
-                  setLatest(await workRead<EditableArticle>(`/api/knowledge/${existing.id}`));
+                  setLatest(
+                    await workRead<EditableArticle>(
+                      `/api/knowledge/${existing.id}`,
+                    ),
+                  );
                   setLatestOpen(true);
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : "Could not load saved article.");
+                  setError(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not load saved article.",
+                  );
                 }
               }}
             >
@@ -282,7 +357,10 @@ function Editor({ existing }: { existing?: EditableArticle }) {
             </label>
           </div>
           <div className="space-y-3">
-            <FolderSelect value={draft.folderId} onChange={(folderId) => change({ folderId })} />
+            <FolderSelect
+              value={draft.folderId}
+              onChange={(folderId) => change({ folderId })}
+            />
             <label className="block">
               Type
               <select
@@ -299,7 +377,8 @@ function Editor({ existing }: { existing?: EditableArticle }) {
               </select>
             </label>
             <label className="block">
-              Tags <span className="text-sm text-gray-400">separated by commas</span>
+              Tags{" "}
+              <span className="text-sm text-gray-400">separated by commas</span>
               <input
                 className={`${input} mt-1`}
                 value={draft.tags}
@@ -320,7 +399,9 @@ function Editor({ existing }: { existing?: EditableArticle }) {
                   <input
                     type="checkbox"
                     checked={draft.archived}
-                    onChange={(event) => change({ archived: event.target.checked })}
+                    onChange={(event) =>
+                      change({ archived: event.target.checked })
+                    }
                   />{" "}
                   Archived
                 </label>
@@ -332,7 +413,11 @@ function Editor({ existing }: { existing?: EditableArticle }) {
           <section className={card} aria-label="Related work">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-semibold">Related tasks & projects</h2>
-              <button className={button} type="button" onClick={() => setWorkOpen(true)}>
+              <button
+                className={button}
+                type="button"
+                onClick={() => setWorkOpen(true)}
+              >
                 Link task or project
               </button>
             </div>
@@ -355,7 +440,8 @@ function Editor({ existing }: { existing?: EditableArticle }) {
                     onClick={() =>
                       change({
                         relatedWork: draft.relatedWork.filter(
-                          (item) => item.kind !== row.kind || item.id !== row.id,
+                          (item) =>
+                            item.kind !== row.kind || item.id !== row.id,
                         ),
                       })
                     }
@@ -366,7 +452,9 @@ function Editor({ existing }: { existing?: EditableArticle }) {
               ))}
             </ul>
             {taskId &&
-              draft.relatedWork.some((row) => row.kind === "task" && row.id === taskId) && (
+              draft.relatedWork.some(
+                (row) => row.kind === "task" && row.id === taskId,
+              ) && (
                 <button
                   type="button"
                   className={`${button} mt-3`}
@@ -392,25 +480,53 @@ function Editor({ existing }: { existing?: EditableArticle }) {
                 </button>
               ))}
             </div>
-            <button type="button" className={button} onClick={() => setTemplateOpen(true)}>
+            <button
+              type="button"
+              className={button}
+              onClick={() => setTemplateOpen(true)}
+            >
               Templates
             </button>
-            <button type="button" className={button} onClick={() => setImageOpen(true)}>
+            <button
+              type="button"
+              className={button}
+              onClick={() => setImageOpen(true)}
+            >
               Insert image
             </button>
-            <button type="button" className={button} onClick={() => format("heading")}>
+            <button
+              type="button"
+              className={button}
+              onClick={() => format("heading")}
+            >
               Heading
             </button>
-            <button type="button" className={button} onClick={() => format("bold")}>
+            <button
+              type="button"
+              className={button}
+              onClick={() => format("bold")}
+            >
               Bold
             </button>
-            <button type="button" className={button} onClick={() => format("code")}>
+            <button
+              type="button"
+              className={button}
+              onClick={() => format("code")}
+            >
               Code
             </button>
-            <button type="button" className={button} onClick={() => format("checklist")}>
+            <button
+              type="button"
+              className={button}
+              onClick={() => format("checklist")}
+            >
               Bullet list
             </button>
-            <button type="button" className={button} onClick={() => setPicker(true)}>
+            <button
+              type="button"
+              className={button}
+              onClick={() => setPicker(true)}
+            >
               Insert article link
             </button>
           </div>
@@ -439,12 +555,22 @@ function Editor({ existing }: { existing?: EditableArticle }) {
           </div>
         </div>
       </fieldset>
-      <TaskModal open={workOpen} title="Link related work" onClose={() => setWorkOpen(false)}>
+      <TaskModal
+        open={workOpen}
+        title="Link related work"
+        onClose={() => setWorkOpen(false)}
+      >
         {workOpen && (
           <WorkPicker
             onLink={(kind, id, title) => {
-              if (!draft.relatedWork.some((row) => row.kind === kind && row.id === id))
-                change({ relatedWork: [...draft.relatedWork, { kind, id, title }] });
+              if (
+                !draft.relatedWork.some(
+                  (row) => row.kind === kind && row.id === id,
+                )
+              )
+                change({
+                  relatedWork: [...draft.relatedWork, { kind, id, title }],
+                });
               setWorkOpen(false);
             }}
           />
@@ -513,7 +639,11 @@ function Editor({ existing }: { existing?: EditableArticle }) {
             <button
               className={button}
               onClick={() => {
-                if (window.confirm("Discard your draft and edit the latest saved version?")) {
+                if (
+                  window.confirm(
+                    "Discard your draft and edit the latest saved version?",
+                  )
+                ) {
                   saved.current = true;
                   drafts.delete(key);
                   window.location.reload();
@@ -540,10 +670,17 @@ function NoteSelection({
 }) {
   const { formatInstant } = useDateTime();
   const [page, setPage] = useState(1),
-    [selected, setSelected] = useState<Record<number, { body: string; createdAt: string }>>({});
+    [selected, setSelected] = useState<
+      Record<number, { body: string; createdAt: string }>
+    >({});
   const { data, error, reload } = useKnowledgeRead<
     Page<never> & {
-      notes: { id: number; body: string; createdAt: string; removedAt: string | null }[];
+      notes: {
+        id: number;
+        body: string;
+        createdAt: string;
+        removedAt: string | null;
+      }[];
     }
   >(`/api/todos/${taskId}/timeline?filter=notes&page=${page}`);
   return (
@@ -555,7 +692,10 @@ function NoteSelection({
           {data.notes
             .filter((note) => !note.removedAt)
             .map((note) => (
-              <label key={note.id} className="flex gap-3 rounded-lg border border-card-border p-3">
+              <label
+                key={note.id}
+                className="flex gap-3 rounded-lg border border-card-border p-3"
+              >
                 <input
                   type="checkbox"
                   checked={!!selected[note.id]}

@@ -1,12 +1,18 @@
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { prisma } from "@/lib/prisma";
-import { OWNER_DATABASE_USER_ID as owner } from "@/lib/owner-policy";
+
 import { getAppTimeZone } from "@/lib/time-zone-context";
 import { dateInZone, snapshotTemplate } from "@/lib/recurrence/rules.mjs";
 import { ensureSeriesWindow } from "@/lib/recurrence/engine.mjs";
 import { appendTaskActivity } from "./activity-server";
 import { mutation, version } from "./server";
 import { attachRecurrence, repeatRule } from "./recurrence-core";
-import { WorkValidationError, workBody, workId, type WorkCommand } from "./validation";
+import {
+  WorkValidationError,
+  workBody,
+  workId,
+  type WorkCommand,
+} from "./validation";
 import { parseWorkDate } from "./dates";
 import type { Prisma } from "@/generated/prisma";
 
@@ -15,17 +21,22 @@ async function source(db: DB, kind: string, id: number) {
   const row =
     kind === "TASK"
       ? await db.todo.findFirst({
-          where: { id, userId: owner },
+          where: { id, userId: currentUserId() },
           include: { subtasks: true, affectedPeople: true },
         })
-      : await db.event.findFirst({ where: { id, userId: owner }, include: { taskLinks: true } });
+      : await db.event.findFirst({
+          where: { id, userId: currentUserId() },
+          include: { taskLinks: true },
+        });
   if (!row) throw new WorkValidationError("Record not found.", 404);
   return row;
 }
 export async function readRecurrence(kind: string, id: number) {
   const row = await source(prisma, kind, id);
   return row.recurrenceId
-    ? prisma.recurrenceSeries.findFirst({ where: { id: row.recurrenceId, userId: owner } })
+    ? prisma.recurrenceSeries.findFirst({
+        where: { id: row.recurrenceId, userId: currentUserId() },
+      })
     : null;
 }
 
@@ -41,7 +52,7 @@ export async function pruneFuture(
   if (kind === "TASK") {
     const rows = await db.todo.findMany({
       where: {
-        userId: owner,
+        userId: currentUserId(),
         recurrenceId: seriesId,
         id: { not: keepId },
         recurrenceDate: { gt: today },
@@ -69,11 +80,13 @@ export async function pruneFuture(
     const ids = rows.map((row) => row.id);
     await db.subtask.deleteMany({ where: { todoId: { in: ids } } });
     await db.todoAffectedContact.deleteMany({ where: { todoId: { in: ids } } });
-    await db.todo.deleteMany({ where: { id: { in: ids }, userId: owner } });
+    await db.todo.deleteMany({
+      where: { id: { in: ids }, userId: currentUserId() },
+    });
   } else {
     const rows = await db.event.findMany({
       where: {
-        userId: owner,
+        userId: currentUserId(),
         recurrenceId: seriesId,
         id: { not: keepId },
         recurrenceDate: { gt: today },
@@ -85,7 +98,9 @@ export async function pruneFuture(
     });
     const ids = rows.map((row) => row.id);
     await db.eventTaskLink.deleteMany({ where: { eventId: { in: ids } } });
-    await db.event.deleteMany({ where: { id: { in: ids }, userId: owner } });
+    await db.event.deleteMany({
+      where: { id: { in: ids }, userId: currentUserId() },
+    });
   }
 }
 export async function saveRecurrence(
@@ -94,7 +109,13 @@ export async function saveRecurrence(
   value: unknown,
   command: WorkCommand,
 ) {
-  const body = workBody(value, ["frequency", "until", "active", "firstDeadline", "sourceRevision"]);
+  const body = workBody(value, [
+    "frequency",
+    "until",
+    "active",
+    "firstDeadline",
+    "sourceRevision",
+  ]);
   if (body.active !== undefined && typeof body.active !== "boolean")
     throw new WorkValidationError("Choose a valid repeat status.");
   return mutation(`${kind}:${id}:recurrence`, body, command, (db) =>
@@ -110,13 +131,15 @@ export async function saveRecurrenceInTransaction(
 ) {
   let row = await source(db, kind, id);
   if (!row.recurrenceId) {
-    if (body.active === false) throw new WorkValidationError("This record does not repeat.");
+    if (body.active === false)
+      throw new WorkValidationError("This record does not repeat.");
     version(row, { ...command, revision: workId(body.sourceRevision) });
     if (body.firstDeadline !== undefined) {
-      if (kind !== "TASK") throw new WorkValidationError("Only tasks have deadlines.");
+      if (kind !== "TASK")
+        throw new WorkValidationError("Only tasks have deadlines.");
       const date = parseWorkDate(body.firstDeadline, getAppTimeZone());
       await db.todo.update({
-        where: { id, userId: owner },
+        where: { id, userId: currentUserId() },
         data: {
           deadlineDate: date.date,
           deadlineAt: date.at ? new Date(date.at) : null,
@@ -124,16 +147,20 @@ export async function saveRecurrenceInTransaction(
         },
       });
     }
-    return attachRecurrence(db, kind, id, { frequency: body.frequency, until: body.until });
+    return attachRecurrence(db, kind, id, {
+      frequency: body.frequency,
+      until: body.until,
+    });
   }
   if (body.firstDeadline !== undefined)
     throw new WorkValidationError(
       "Edit this occurrence's deadline before updating the repeating schedule.",
     );
   const series = await db.recurrenceSeries.findFirst({
-    where: { id: row.recurrenceId, userId: owner },
+    where: { id: row.recurrenceId, userId: currentUserId() },
   });
-  if (!series) throw new WorkValidationError("Repeating schedule not found.", 404);
+  if (!series)
+    throw new WorkValidationError("Repeating schedule not found.", 404);
   version(series, command);
   version(row, { ...command, revision: workId(body.sourceRevision) });
   const today = dateInZone(new Date(), series.timeZone);
@@ -157,18 +184,22 @@ export async function saveRecurrenceInTransaction(
     throw new WorkValidationError((error as Error).message);
   }
   if (rule.until && rule.until < snapshot.anchor.slice(0, 10))
-    throw new WorkValidationError("The repeat end date cannot precede the selected occurrence.");
+    throw new WorkValidationError(
+      "The repeat end date cannot precede the selected occurrence.",
+    );
   // A moved occurrence keeps its original identity. Its new date is already
   // represented by this record, so regeneration must not create it again.
   const anchorDate = snapshot.anchor.slice(0, 10);
   if (body.active !== false && row.recurrenceDate !== anchorDate)
     await db.recurrenceSkip.upsert({
-      where: { recurrenceId_date: { recurrenceId: series.id, date: anchorDate } },
+      where: {
+        recurrenceId_date: { recurrenceId: series.id, date: anchorDate },
+      },
       create: { recurrenceId: series.id, date: anchorDate },
       update: {},
     });
   const updated = await db.recurrenceSeries.update({
-    where: { id: series.id, userId: owner },
+    where: { id: series.id, userId: currentUserId() },
     data: {
       ...snapshot,
       ...rule,
@@ -180,15 +211,24 @@ export async function saveRecurrenceInTransaction(
   if (updated.active) await ensureSeriesWindow(db, updated);
   const changes = {
     recurrence: {
-      before: { active: series.active, frequency: series.frequency, until: series.until },
-      after: { active: updated.active, frequency: updated.frequency, until: updated.until },
+      before: {
+        active: series.active,
+        frequency: series.frequency,
+        until: series.until,
+      },
+      after: {
+        active: updated.active,
+        frequency: updated.frequency,
+        until: updated.until,
+      },
     },
   };
-  if (kind === "TASK") await appendTaskActivity(db, id, "RECURRENCE_UPDATED", changes);
+  if (kind === "TASK")
+    await appendTaskActivity(db, id, "RECURRENCE_UPDATED", changes);
   else
     await db.workEventActivity.create({
       data: {
-        userId: owner,
+        userId: currentUserId(),
         actorGithubId: "89470930",
         eventId: id,
         sourceEventId: id,

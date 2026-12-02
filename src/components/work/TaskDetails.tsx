@@ -1,4 +1,6 @@
 "use client";
+import { useCapability } from "@/context/AccessContext";
+import Can from "@/components/accounts/Can";
 import WorkDocumentation from "@/components/knowledge/WorkDocumentation";
 import type {
   InitialTaskReads,
@@ -67,7 +69,9 @@ type TaskDraft = {
 // Browser-memory only: no localStorage, database draft writes or fake history.
 const taskDrafts = new Map<number, TaskDraft>();
 const time = (value?: string | null, timeZone = "UTC") =>
-  value ? new Date(value).toLocaleString("en-CA", { timeZone }) : "Not recorded";
+  value
+    ? new Date(value).toLocaleString("en-CA", { timeZone })
+    : "Not recorded";
 
 export default function TaskDetails({
   todoId,
@@ -82,8 +86,12 @@ export default function TaskDetails({
   onClose: () => void;
   onChanged?: () => void;
 }) {
+  const editable = useCapability("work.update");
   const [initialReads, setInitialReads] = useState<InitialTaskReads>();
-  const initialRequest = useRef<{ id: number; promise: Promise<TaskDetailsResponse> } | null>(null);
+  const initialRequest = useRef<{
+    id: number;
+    promise: Promise<TaskDetailsResponse>;
+  } | null>(null);
   const initialized = useRef<number | null>(null);
   const [todo, setTodo] = useState<WorkTodo | null>(null),
     [activityTypes, setActivityTypes] = useState<WorkActivityType[]>([]),
@@ -99,20 +107,32 @@ export default function TaskDetails({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
-    [closure, setClosure] = useState<"IN_PROGRESS" | "DONE" | "CANCELLED" | null>(null);
+    [closure, setClosure] = useState<
+      "IN_PROGRESS" | "DONE" | "CANCELLED" | null
+    >(null);
   const notes = useRef<SupportEditorHandle>(null),
     files = useRef<SupportEditorHandle>(null),
     relationships = useRef<SupportEditorHandle>(null),
     dates = useRef<SupportEditorHandle>(null),
     membership = useRef<SupportEditorHandle>(null),
     schedule = useRef<SupportEditorHandle>(null);
-  const [notesState, setNotesState] = useState<SupportEditorState>({ dirty: false, busy: false }),
-    [filesState, setFilesState] = useState<SupportEditorState>({ dirty: false, busy: false });
-  const [relationshipState, setRelationshipState] = useState<SupportEditorState>({
+  const [notesState, setNotesState] = useState<SupportEditorState>({
+      dirty: false,
+      busy: false,
+    }),
+    [filesState, setFilesState] = useState<SupportEditorState>({
+      dirty: false,
+      busy: false,
+    });
+  const [relationshipState, setRelationshipState] =
+    useState<SupportEditorState>({
+      dirty: false,
+      busy: false,
+    });
+  const [datesState, setDatesState] = useState<SupportEditorState>({
     dirty: false,
     busy: false,
   });
-  const [datesState, setDatesState] = useState<SupportEditorState>({ dirty: false, busy: false });
   const [membershipState, setMembershipState] = useState<SupportEditorState>({
     dirty: false,
     busy: false,
@@ -124,7 +144,8 @@ export default function TaskDetails({
   });
   const peopleDirty =
     !!todo &&
-    JSON.stringify(personPayload(people)) !== JSON.stringify(personPayload(peopleOf(todo)));
+    JSON.stringify(personPayload(people)) !==
+      JSON.stringify(personPayload(peopleOf(todo)));
   const supportingBusy =
     calendarState.busy ||
     membershipState.busy ||
@@ -136,7 +157,13 @@ export default function TaskDetails({
     () =>
       setTodo((previous) =>
         previous
-          ? { ...previous, supportingRecordCount: Math.max(1, previous.supportingRecordCount ?? 0) }
+          ? {
+              ...previous,
+              supportingRecordCount: Math.max(
+                1,
+                previous.supportingRecordCount ?? 0,
+              ),
+            }
           : previous,
       ),
     [],
@@ -162,7 +189,16 @@ export default function TaskDetails({
     discarded = useRef(false);
   liveDraft.current =
     dirty && todo && draft && !discarded.current
-      ? { base: todo, title, description, summary, draft, people, newStep, stepDrafts }
+      ? {
+          base: todo,
+          title,
+          description,
+          summary,
+          draft,
+          people,
+          newStep,
+          stepDrafts,
+        }
       : null;
   const forgetDraft = useCallback(() => {
     discarded.current = true;
@@ -199,7 +235,8 @@ export default function TaskDetails({
       ...task,
       dependents: task.dependents ?? previous?.dependents,
       dependentCount: task.dependentCount ?? previous?.dependentCount,
-      supportingRecordCount: task.supportingRecordCount ?? previous?.supportingRecordCount,
+      supportingRecordCount:
+        task.supportingRecordCount ?? previous?.supportingRecordCount,
     }));
     setTitle(task.title);
     setDescription(task.description ?? "");
@@ -215,10 +252,13 @@ export default function TaskDetails({
     let task: WorkTodo, catalog: WorkActivityType[];
     if (initialized.current !== todoId) {
       if (initialRequest.current?.id !== todoId) {
-        const promise = workRead<TaskDetailsResponse>(`/api/todos/${todoId}/details`);
+        const promise = workRead<TaskDetailsResponse>(
+          `/api/todos/${todoId}/details`,
+        );
         initialRequest.current = { id: todoId, promise };
         void promise.catch(() => {
-          if (initialRequest.current?.promise === promise) initialRequest.current = null;
+          if (initialRequest.current?.promise === promise)
+            initialRequest.current = null;
         });
       }
       const result = await initialRequest.current.promise;
@@ -258,7 +298,9 @@ export default function TaskDetails({
   useEffect(() => {
     void load().catch((error) => {
       if (current.current === todoId)
-        setLoadError(error instanceof Error ? error.message : "Unable to load task.");
+        setLoadError(
+          error instanceof Error ? error.message : "Unable to load task.",
+        );
     });
   }, [load, todoId]);
   async function perform(action: () => Promise<void>) {
@@ -273,7 +315,11 @@ export default function TaskDetails({
       retryAction.current = null;
     } catch (error) {
       if (current.current === todoId)
-        setError(error instanceof Error ? error.message : "Unable to save this change.");
+        setError(
+          error instanceof Error
+            ? error.message
+            : "Unable to save this change.",
+        );
     } finally {
       lock.current = false;
       setBusy(false);
@@ -295,7 +341,12 @@ export default function TaskDetails({
   if (!todo || todo.id !== todoId || !draft)
     return (
       <div className="p-5">
-        <button type="button" data-close-task onClick={close} className={buttonClass}>
+        <button
+          type="button"
+          data-close-task
+          onClick={close}
+          className={buttonClass}
+        >
           {panel ? "Close details" : "Back to All Work"}
         </button>
         {loadError ? (
@@ -305,7 +356,11 @@ export default function TaskDetails({
               type="button"
               onClick={() =>
                 void load().catch((error) =>
-                  setLoadError(error instanceof Error ? error.message : "Unable to load task."),
+                  setLoadError(
+                    error instanceof Error
+                      ? error.message
+                      : "Unable to load task.",
+                  ),
                 )
               }
               className="underline"
@@ -320,15 +375,25 @@ export default function TaskDetails({
         )}
       </div>
     );
-  async function patch(body: Record<string, unknown>, revision = todo!.revision) {
-    const updated = await write.current<WorkTodo>(`/api/todos/${todoId}`, "PATCH", body, revision);
+  async function patch(
+    body: Record<string, unknown>,
+    revision = todo!.revision,
+  ) {
+    const updated = await write.current<WorkTodo>(
+      `/api/todos/${todoId}`,
+      "PATCH",
+      body,
+      revision,
+    );
     if (current.current !== todoId) return;
     adopt(updated);
     onChanged?.();
   }
   async function save() {
     if (Object.keys(stepDrafts).length || newStep.trim())
-      throw new Error("Save or discard the pending checklist changes before saving the task.");
+      throw new Error(
+        "Save or discard the pending checklist changes before saving the task.",
+      );
     await patch({
       title,
       ...(description !== (todo!.description ?? "") ? { description } : {}),
@@ -340,7 +405,11 @@ export default function TaskDetails({
     setEditing(false);
     setNotice("Task saved.");
   }
-  async function stepChange(step: ChecklistItem, body: Record<string, unknown>, remove = false) {
+  async function stepChange(
+    step: ChecklistItem,
+    body: Record<string, unknown>,
+    remove = false,
+  ) {
     const result = await write.current<ChecklistItem>(
       `/api/todos/subtasks/${step.id}`,
       remove ? "DELETE" : "PATCH",
@@ -355,7 +424,9 @@ export default function TaskDetails({
             revision: previous.revision + 1,
             subtasks: remove
               ? previous.subtasks?.filter((item) => item.id !== step.id)
-              : previous.subtasks?.map((item) => (item.id === step.id ? result : item)),
+              : previous.subtasks?.map((item) =>
+                  item.id === step.id ? result : item,
+                ),
           }
         : previous,
     );
@@ -372,7 +443,12 @@ export default function TaskDetails({
       initial={initialReads}
       fallback={
         <div className="p-5">
-          <button type="button" data-close-task onClick={close} className={buttonClass}>
+          <button
+            type="button"
+            data-close-task
+            onClick={close}
+            className={buttonClass}
+          >
             {panel ? "Close details" : "Back to All Work"}
           </button>
           <p role="status" className="mt-4">
@@ -409,68 +485,79 @@ export default function TaskDetails({
             >
               Reload task
             </button>
-            <button
-              type="button"
-              disabled={
-                busy ||
-                editing ||
-                supportingBusy ||
-                dirty ||
-                datesState.dirty ||
-                membershipState.dirty ||
-                relationshipState.dirty ||
-                !!todo.archivedAt
-              }
-              onClick={() => setScheduleOpen(true)}
-              className={`${buttonClass} bg-blue-600 text-white`}
-            >
-              Schedule work session
-            </button>
-            <FocusControl
-              compact
-              id={todoId}
-              revision={todo.revision}
-              disabled={
-                busy ||
-                editing ||
-                supportingBusy ||
-                dirty ||
-                relationshipState.dirty ||
-                datesState.dirty ||
-                membershipState.dirty ||
-                calendarState.dirty
-              }
-              onToggle={(date, active) =>
-                void perform(async () => {
-                  const task = await write.current<WorkTodo>(
-                    `/api/todos/${todoId}/focus`,
-                    "POST",
-                    { date, active },
-                    todo.revision,
-                  );
-                  adopt(task);
-                  onChanged?.();
-                })
-              }
-            />
-            <button
-              type="button"
-              disabled={
-                busy ||
-                supportingBusy ||
-                editing ||
-                dirty ||
-                peopleDirty ||
-                relationshipState.dirty ||
-                datesState.dirty ||
-                membershipState.dirty ||
-                calendarState.dirty
-              }
-              onClick={() => void perform(() => patch({ archived: !todo.archivedAt }))}
-              className={`${buttonClass} border-amber-500/40`}
-            >
-              {todo.archivedAt ? "Restore task" : "Archive task"}
-            </button>
+            <Can capability="work.schedule">
+              <button
+                type="button"
+                disabled={
+                  !editable ||
+                  busy ||
+                  editing ||
+                  supportingBusy ||
+                  dirty ||
+                  datesState.dirty ||
+                  membershipState.dirty ||
+                  relationshipState.dirty ||
+                  !!todo.archivedAt
+                }
+                onClick={() => setScheduleOpen(true)}
+                className={`${buttonClass} bg-blue-600 text-white`}
+              >
+                Schedule work session
+              </button>
+            </Can>
+            <Can capability="work.update">
+              <FocusControl
+                compact
+                id={todoId}
+                revision={todo.revision}
+                disabled={
+                  !editable ||
+                  busy ||
+                  editing ||
+                  supportingBusy ||
+                  dirty ||
+                  relationshipState.dirty ||
+                  datesState.dirty ||
+                  membershipState.dirty ||
+                  calendarState.dirty
+                }
+                onToggle={(date, active) =>
+                  void perform(async () => {
+                    const task = await write.current<WorkTodo>(
+                      `/api/todos/${todoId}/focus`,
+                      "POST",
+                      { date, active },
+                      todo.revision,
+                    );
+                    adopt(task);
+                    onChanged?.();
+                  })
+                }
+              />
+            </Can>
+            <Can capability="work.update">
+              <button
+                type="button"
+                disabled={
+                  !editable ||
+                  busy ||
+                  supportingBusy ||
+                  editing ||
+                  dirty ||
+                  peopleDirty ||
+                  relationshipState.dirty ||
+                  datesState.dirty ||
+                  membershipState.dirty ||
+                  calendarState.dirty
+                }
+                onClick={() =>
+                  void perform(() => patch({ archived: !todo.archivedAt }))
+                }
+                className={`${buttonClass} border-amber-500/40`}
+              >
+                {todo.archivedAt ? "Restore task" : "Archive task"}
+              </button>
+            </Can>
             {panel && (
               <Link
                 href={`/todos/${todoId}?returnTo=${encodeURIComponent(returnTo)}`}
@@ -483,14 +570,16 @@ export default function TaskDetails({
           <div className="flex flex-wrap gap-2">
             {editing ? (
               <>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void perform(save)}
-                  className={`${buttonClass} bg-blue-600 text-white`}
-                >
-                  Save
-                </button>
+                <Can capability="work.update">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void perform(save)}
+                    className={`${buttonClass} bg-blue-600 text-white`}
+                  >
+                    Save
+                  </button>
+                </Can>
                 <button
                   type="button"
                   disabled={busy}
@@ -507,26 +596,29 @@ export default function TaskDetails({
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                disabled={
-                  busy ||
-                  supportingBusy ||
-                  relationshipState.dirty ||
-                  datesState.dirty ||
-                  membershipState.dirty ||
-                  calendarState.dirty ||
-                  peopleDirty ||
-                  !!todo.archivedAt
-                }
-                onClick={() => {
-                  discarded.current = false;
-                  setEditing(true);
-                }}
-                className={buttonClass}
-              >
-                Edit
-              </button>
+              <Can capability="work.update">
+                <button
+                  type="button"
+                  disabled={
+                    !editable ||
+                    busy ||
+                    supportingBusy ||
+                    relationshipState.dirty ||
+                    datesState.dirty ||
+                    membershipState.dirty ||
+                    calendarState.dirty ||
+                    peopleDirty ||
+                    !!todo.archivedAt
+                  }
+                  onClick={() => {
+                    discarded.current = false;
+                    setEditing(true);
+                  }}
+                  className={buttonClass}
+                >
+                  Edit
+                </button>
+              </Can>
             )}
           </div>
         </header>
@@ -571,11 +663,14 @@ export default function TaskDetails({
                 onChange={(event) =>
                   setDraft({
                     ...draft,
-                    priorityLevel: event.target.value as TaskFoundationDraft["priorityLevel"],
+                    priorityLevel: event.target
+                      .value as TaskFoundationDraft["priorityLevel"],
                   })
                 }
               >
-                {!draft.priorityLevel && <option value="">Unmapped priority</option>}
+                {!draft.priorityLevel && (
+                  <option value="">Unmapped priority</option>
+                )}
                 {WORK_PRIORITIES.map((value) => (
                   <option key={value} value={value}>
                     {PRIORITY_LABELS[value]} priority
@@ -590,13 +685,17 @@ export default function TaskDetails({
                 onChange={(event) =>
                   setDraft({
                     ...draft,
-                    activityTypeId: event.target.value ? Number(event.target.value) : null,
+                    activityTypeId: event.target.value
+                      ? Number(event.target.value)
+                      : null,
                   })
                 }
               >
                 <option value="">Unclassified</option>
                 {activityTypes
-                  .filter((type) => type.active || type.id === draft.activityTypeId)
+                  .filter(
+                    (type) => type.active || type.id === draft.activityTypeId,
+                  )
                   .map((type) => (
                     <option key={type.id} value={type.id}>
                       {type.name}
@@ -612,7 +711,9 @@ export default function TaskDetails({
                 onChange={(event) =>
                   setDraft({
                     ...draft,
-                    kind: (event.target.value as TaskFoundationDraft["kind"]) || null,
+                    kind:
+                      (event.target.value as TaskFoundationDraft["kind"]) ||
+                      null,
                   })
                 }
               >
@@ -691,7 +792,9 @@ export default function TaskDetails({
           id={todo.id}
           revision={todo.revision}
           date={todo.deadlineDate || todo.deadlineAt}
-          disabled={busy || supportingBusy || editing || !!todo.archivedAt}
+          disabled={
+            !editable || busy || supportingBusy || editing || !!todo.archivedAt
+          }
           onChanged={() => {
             void perform(load);
             onChanged?.();
@@ -701,6 +804,7 @@ export default function TaskDetails({
           ref={dates}
           task={todo}
           disabled={
+            !editable ||
             busy ||
             editing ||
             relationshipState.busy ||
@@ -740,13 +844,17 @@ export default function TaskDetails({
                 </p>
               )}
             </section>
-            <WorkDocumentation kind="task" id={todoId} title={todo.title} />
-            <TaskAttachments
-              ref={files}
-              id={todoId}
-              onStateChange={setFilesState}
-              onRecordsChanged={recordAdded}
-            />
+            <Can capability="knowledge.read">
+              <WorkDocumentation kind="task" id={todoId} title={todo.title} />
+            </Can>
+            <Can capability="work.files.read">
+              <TaskAttachments
+                ref={files}
+                id={todoId}
+                onStateChange={setFilesState}
+                onRecordsChanged={recordAdded}
+              />
+            </Can>
             <TaskTimeline
               ref={notes}
               id={todoId}
@@ -786,7 +894,9 @@ export default function TaskDetails({
                 <p className="mt-2">
                   {todo.status === "DONE" ? "Completed" : "Cancelled"}:{" "}
                   {time(
-                    todo.status === "DONE" ? todo.completedAt : todo.cancelledAt,
+                    todo.status === "DONE"
+                      ? todo.completedAt
+                      : todo.cancelledAt,
                     todo.timeZone,
                   )}
                 </p>
@@ -808,12 +918,17 @@ export default function TaskDetails({
                   </label>
                 ) : (
                   todo.completionSummary && (
-                    <p className="mt-2 whitespace-pre-wrap break-words">{todo.completionSummary}</p>
+                    <p className="mt-2 whitespace-pre-wrap break-words">
+                      {todo.completionSummary}
+                    </p>
                   )
                 )}
               </section>
             )}
-            <section aria-label="Checklist" className="rounded-xl border border-card-border p-4">
+            <section
+              aria-label="Checklist"
+              className="rounded-xl border border-card-border p-4"
+            >
               <div className="mb-3 flex items-center justify-between gap-2">
                 <h2 className="font-semibold">Checklist</h2>
                 <span className="text-xs text-gray-500">
@@ -823,12 +938,16 @@ export default function TaskDetails({
               </div>
               <ul className="space-y-3">
                 {todo.subtasks?.map((step) => (
-                  <li key={step.id} className="flex flex-wrap items-center gap-2">
+                  <li
+                    key={step.id}
+                    className="flex flex-wrap items-center gap-2"
+                  >
                     <input
                       type="checkbox"
                       aria-label={`Complete checklist: ${step.title}`}
                       checked={step.done}
                       disabled={
+                        !editable ||
                         busy ||
                         editing ||
                         supportingBusy ||
@@ -840,7 +959,9 @@ export default function TaskDetails({
                         !!todo.archivedAt
                       }
                       onChange={(event) =>
-                        void perform(() => stepChange(step, { done: event.target.checked }))
+                        void perform(() =>
+                          stepChange(step, { done: event.target.checked }),
+                        )
                       }
                     />
                     {editing ? (
@@ -852,26 +973,33 @@ export default function TaskDetails({
                           onChange={(event) =>
                             setStepDrafts((previous) => {
                               const next = { ...previous };
-                              if (event.target.value === step.title) delete next[step.id];
+                              if (event.target.value === step.title)
+                                delete next[step.id];
                               else next[step.id] = event.target.value;
                               return next;
                             })
                           }
                           onBlur={(event) => {
                             if (event.target.value !== step.title)
-                              void perform(() => stepChange(step, { title: event.target.value }));
+                              void perform(() =>
+                                stepChange(step, { title: event.target.value }),
+                              );
                           }}
                           className="min-w-0 flex-1 rounded border bg-card-bg p-2"
                         />
-                        <button
-                          type="button"
-                          disabled={busy}
-                          aria-label={`Delete checklist: ${step.title}`}
-                          onClick={() => void perform(() => stepChange(step, {}, true))}
-                          className={`${buttonClass} text-rose-500`}
-                        >
-                          Delete
-                        </button>
+                        <Can capability="work.delete">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            aria-label={`Delete checklist: ${step.title}`}
+                            onClick={() =>
+                              void perform(() => stepChange(step, {}, true))
+                            }
+                            className={`${buttonClass} text-rose-500`}
+                          >
+                            Delete
+                          </button>
+                        </Can>
                       </>
                     ) : (
                       <span
@@ -897,35 +1025,40 @@ export default function TaskDetails({
                     onChange={(event) => setNewStep(event.target.value)}
                     className={inputClass}
                   />
-                  <button
-                    type="button"
-                    disabled={busy || !newStep.trim()}
-                    onClick={() =>
-                      void perform(async () => {
-                        const step = await write.current<ChecklistItem>(
-                          `/api/todos/${todoId}/subtasks`,
-                          "POST",
-                          { title: newStep },
-                          todo.revision,
-                        );
-                        if (current.current !== todoId) return;
-                        setTodo((previous) =>
-                          previous
-                            ? {
-                                ...previous,
-                                revision: previous.revision + 1,
-                                subtasks: [...(previous.subtasks ?? []), step],
-                              }
-                            : previous,
-                        );
-                        setNewStep("");
-                        onChanged?.();
-                      })
-                    }
-                    className={buttonClass}
-                  >
-                    Add step
-                  </button>
+                  <Can capability="work.update">
+                    <button
+                      type="button"
+                      disabled={busy || !newStep.trim()}
+                      onClick={() =>
+                        void perform(async () => {
+                          const step = await write.current<ChecklistItem>(
+                            `/api/todos/${todoId}/subtasks`,
+                            "POST",
+                            { title: newStep },
+                            todo.revision,
+                          );
+                          if (current.current !== todoId) return;
+                          setTodo((previous) =>
+                            previous
+                              ? {
+                                  ...previous,
+                                  revision: previous.revision + 1,
+                                  subtasks: [
+                                    ...(previous.subtasks ?? []),
+                                    step,
+                                  ],
+                                }
+                              : previous,
+                          );
+                          setNewStep("");
+                          onChanged?.();
+                        })
+                      }
+                      className={buttonClass}
+                    >
+                      Add step
+                    </button>
+                  </Can>
                 </div>
               )}
             </section>
@@ -934,6 +1067,7 @@ export default function TaskDetails({
               task={todo}
               activityTypes={activityTypes}
               disabled={
+                !editable ||
                 busy ||
                 editing ||
                 datesState.busy ||
@@ -949,34 +1083,37 @@ export default function TaskDetails({
                 onChanged?.();
               }}
             />
-            <TaskCalendar
-              ref={schedule}
-              open={scheduleOpen}
-              onOpen={() => setScheduleOpen(true)}
-              onClose={() => setScheduleOpen(false)}
-              id={todoId}
-              revision={todo.revision}
-              title={todo.title}
-              archived={!!todo.archivedAt}
-              disabled={
-                busy ||
-                editing ||
-                dirty ||
-                notesState.busy ||
-                filesState.busy ||
-                relationshipState.busy ||
-                relationshipState.dirty ||
-                membershipState.busy ||
-                membershipState.dirty ||
-                datesState.busy ||
-                datesState.dirty
-              }
-              onStateChange={setCalendarState}
-              onScheduled={async () => {
-                await load();
-                onChanged?.();
-              }}
-            />
+            <Can capability="calendar.read">
+              <TaskCalendar
+                ref={schedule}
+                open={scheduleOpen}
+                onOpen={() => setScheduleOpen(true)}
+                onClose={() => setScheduleOpen(false)}
+                id={todoId}
+                revision={todo.revision}
+                title={todo.title}
+                archived={!!todo.archivedAt}
+                disabled={
+                  !editable ||
+                  busy ||
+                  editing ||
+                  dirty ||
+                  notesState.busy ||
+                  filesState.busy ||
+                  relationshipState.busy ||
+                  relationshipState.dirty ||
+                  membershipState.busy ||
+                  membershipState.dirty ||
+                  datesState.busy ||
+                  datesState.dirty
+                }
+                onStateChange={setCalendarState}
+                onScheduled={async () => {
+                  await load();
+                  onChanged?.();
+                }}
+              />
+            </Can>
           </div>
           <aside className="min-w-0 space-y-5 self-start rounded-xl border border-card-border bg-card-bg p-4 lg:sticky lg:top-5">
             <section className="space-y-3">
@@ -986,6 +1123,7 @@ export default function TaskDetails({
                   aria-label="Task status"
                   value={todo.status}
                   disabled={
+                    !editable ||
                     busy ||
                     editing ||
                     supportingBusy ||
@@ -1001,7 +1139,9 @@ export default function TaskDetails({
                     const status = event.target.value as WorkStatus;
                     if (isClosed(status) || status === "IN_PROGRESS") {
                       setError("");
-                      setClosure(status as "IN_PROGRESS" | "DONE" | "CANCELLED");
+                      setClosure(
+                        status as "IN_PROGRESS" | "DONE" | "CANCELLED",
+                      );
                     } else void perform(() => patch({ status }));
                   }}
                   className={`${inputClass} mt-1`}
@@ -1015,110 +1155,133 @@ export default function TaskDetails({
               </label>
               <div className="flex flex-wrap gap-2">
                 {isClosed(todo.status) && (
-                  <button
-                    type="button"
-                    disabled={
-                      busy ||
-                      editing ||
-                      supportingBusy ||
-                      relationshipState.dirty ||
-                      datesState.dirty ||
-                      membershipState.dirty ||
-                      calendarState.dirty ||
-                      peopleDirty
-                    }
-                    onClick={() => void perform(() => patch({ status: "TODO" }))}
-                    className={buttonClass}
-                  >
-                    Reopen task
-                  </button>
+                  <Can capability="work.update">
+                    <button
+                      type="button"
+                      disabled={
+                        !editable ||
+                        busy ||
+                        editing ||
+                        supportingBusy ||
+                        relationshipState.dirty ||
+                        datesState.dirty ||
+                        membershipState.dirty ||
+                        calendarState.dirty ||
+                        peopleDirty
+                      }
+                      onClick={() =>
+                        void perform(() => patch({ status: "TODO" }))
+                      }
+                      className={buttonClass}
+                    >
+                      Reopen task
+                    </button>
+                  </Can>
                 )}
               </div>
             </section>
             <section aria-label="Task people" className="space-y-3">
               <h2 className="font-semibold">People</h2>
-              <ContactPicker
-                label="Requester"
-                value={people.requester}
-                disabled={
-                  busy ||
-                  editing ||
-                  supportingBusy ||
-                  !!todo.archivedAt ||
-                  relationshipState.dirty ||
-                  membershipState.dirty ||
-                  datesState.dirty ||
-                  calendarState.dirty
-                }
-                onChange={(requester) => setPeople((old) => ({ ...old, requester }))}
-              />
-              <ContactPicker
-                label="Affected people"
-                multiple
-                value={people.affected}
-                disabled={
-                  busy ||
-                  editing ||
-                  supportingBusy ||
-                  !!todo.archivedAt ||
-                  relationshipState.dirty ||
-                  membershipState.dirty ||
-                  datesState.dirty ||
-                  calendarState.dirty
-                }
-                onChange={(affected) => setPeople((old) => ({ ...old, affected }))}
-              />
-              {peopleDirty && !editing && (
-                <button
-                  type="button"
-                  className={`${buttonClass} bg-blue-600 text-white`}
+              <Can capability="people.read">
+                <ContactPicker
+                  label="Requester"
+                  value={people.requester}
                   disabled={
+                    !editable ||
                     busy ||
+                    editing ||
                     supportingBusy ||
-                    !!newStep ||
-                    Object.keys(stepDrafts).length > 0 ||
+                    !!todo.archivedAt ||
                     relationshipState.dirty ||
                     membershipState.dirty ||
                     datesState.dirty ||
                     calendarState.dirty
                   }
-                  onClick={() =>
-                    void perform(async () => {
-                      await patch(personPayload(people));
-                      setNotice("People saved.");
-                    })
+                  onChange={(requester) =>
+                    setPeople((old) => ({ ...old, requester }))
                   }
-                >
-                  Save people
-                </button>
+                />
+              </Can>
+              <Can capability="people.read">
+                <ContactPicker
+                  label="Affected people"
+                  multiple
+                  value={people.affected}
+                  disabled={
+                    !editable ||
+                    busy ||
+                    editing ||
+                    supportingBusy ||
+                    !!todo.archivedAt ||
+                    relationshipState.dirty ||
+                    membershipState.dirty ||
+                    datesState.dirty ||
+                    calendarState.dirty
+                  }
+                  onChange={(affected) =>
+                    setPeople((old) => ({ ...old, affected }))
+                  }
+                />
+              </Can>
+              {peopleDirty && !editing && (
+                <Can capability="work.update">
+                  <button
+                    type="button"
+                    className={`${buttonClass} bg-blue-600 text-white`}
+                    disabled={
+                      !editable ||
+                      busy ||
+                      supportingBusy ||
+                      !!newStep ||
+                      Object.keys(stepDrafts).length > 0 ||
+                      relationshipState.dirty ||
+                      membershipState.dirty ||
+                      datesState.dirty ||
+                      calendarState.dirty
+                    }
+                    onClick={() =>
+                      void perform(async () => {
+                        await patch(personPayload(people));
+                        setNotice("People saved.");
+                      })
+                    }
+                  >
+                    Save people
+                  </button>
+                </Can>
               )}
             </section>
-            <TaskProject
-              ref={membership}
-              task={todo}
-              disabled={
-                busy ||
-                editing ||
-                supportingBusy ||
-                relationshipState.dirty ||
-                datesState.dirty ||
-                peopleDirty ||
-                calendarState.dirty ||
-                !!newStep ||
-                Object.keys(stepDrafts).length > 0 ||
-                !!todo.archivedAt
-              }
-              onStateChange={setMembershipState}
-              onChanged={(task) => {
-                adopt(task);
-                onChanged?.();
-              }}
-            />
+            <Can capability="projects.read">
+              <TaskProject
+                ref={membership}
+                task={todo}
+                disabled={
+                  !editable ||
+                  busy ||
+                  editing ||
+                  supportingBusy ||
+                  relationshipState.dirty ||
+                  datesState.dirty ||
+                  peopleDirty ||
+                  calendarState.dirty ||
+                  !!newStep ||
+                  Object.keys(stepDrafts).length > 0 ||
+                  !!todo.archivedAt
+                }
+                onStateChange={setMembershipState}
+                onChanged={(task) => {
+                  adopt(task);
+                  onChanged?.();
+                }}
+              />
+            </Can>
             <details
               open={editing || undefined}
               className="task-secondary-section border-t border-card-border pt-3"
             >
-              <summary className="cursor-pointer font-medium">Record details</summary>
+              <summary className="cursor-pointer font-medium">
+                Record details
+              </summary>
               <div className="space-y-3 mb-4">
                 {([["system", "System"]] as const)
                   .filter(([key]) => editing || !!todo[key])
@@ -1131,7 +1294,9 @@ export default function TaskDetails({
                           maxLength={120}
                           disabled={busy}
                           value={draft[key]}
-                          onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
+                          onChange={(event) =>
+                            setDraft({ ...draft, [key]: event.target.value })
+                          }
                           className={inputClass}
                         />
                       ) : (
@@ -1158,44 +1323,48 @@ export default function TaskDetails({
               </dl>
               {!!todo.supportingRecordCount && (
                 <p className="text-xs text-gray-500">
-                  This task has retained history; completing or cancelling it keeps that history.
+                  This task has retained history; completing or cancelling it
+                  keeps that history.
                 </p>
               )}
               {!editing && (
-                <button
-                  type="button"
-                  disabled={
-                    busy ||
-                    supportingBusy ||
-                    !!todo.dependentCount ||
-                    !!todo.supportingRecordCount ||
-                    !!todo.parentId ||
-                    !!todo.childCount ||
-                    !!todo.dependencyCount ||
-                    !!todo.relatedCount
-                  }
-                  onClick={() => {
-                    if (
-                      confirmLeave() &&
-                      window.confirm(
-                        "Delete this task and its checklist? Linked calendar events and recorded history will be kept.",
+                <Can capability="work.delete">
+                  <button
+                    type="button"
+                    disabled={
+                      !editable ||
+                      busy ||
+                      supportingBusy ||
+                      !!todo.dependentCount ||
+                      !!todo.supportingRecordCount ||
+                      !!todo.parentId ||
+                      !!todo.childCount ||
+                      !!todo.dependencyCount ||
+                      !!todo.relatedCount
+                    }
+                    onClick={() => {
+                      if (
+                        confirmLeave() &&
+                        window.confirm(
+                          "Delete this task and its checklist? Linked calendar events and recorded history will be kept.",
+                        )
                       )
-                    )
-                      void perform(async () => {
-                        await write.current(
-                          `/api/todos/${todoId}`,
-                          "DELETE",
-                          undefined,
-                          todo.revision,
-                        );
-                        onChanged?.();
-                        onClose();
-                      });
-                  }}
-                  className={`${buttonClass} text-rose-500`}
-                >
-                  Delete task
-                </button>
+                        void perform(async () => {
+                          await write.current(
+                            `/api/todos/${todoId}`,
+                            "DELETE",
+                            undefined,
+                            todo.revision,
+                          );
+                          onChanged?.();
+                          onClose();
+                        });
+                    }}
+                    className={`${buttonClass} text-rose-500`}
+                  >
+                    Delete task
+                  </button>
+                </Can>
               )}
             </details>
           </aside>

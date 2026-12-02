@@ -1,3 +1,4 @@
+import { assertWriteAccess, AccessError } from "@/lib/accounts/policy";
 import { categoryKind } from "@/lib/japanese/category-kind";
 import { auditedCommand } from "@/lib/audit/command";
 import { withUserTimeZone } from "@/lib/user-settings";
@@ -36,6 +37,11 @@ export async function GET() {
 
       return NextResponse.json({ success: true, categories: result });
     } catch (error) {
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
       console.error("GET /api/categories error:");
       return NextResponse.json(
         {
@@ -53,7 +59,10 @@ export async function GET() {
 
 // ✅ POST /api/categories — Create a new category
 export async function POST(req: Request) {
-  const accessError = await requirePermission("japanese.vocabulary.manage", req);
+  const accessError = await requirePermission(
+    "japanese.vocabulary.manage",
+    req,
+  );
   if (accessError) return accessError;
   return withUserTimeZone(async () => {
     try {
@@ -67,8 +76,9 @@ export async function POST(req: Request) {
       }
 
       const newCategory = await prisma.$transaction(
-        (db) =>
-          auditedCommand(
+        async (db) => {
+          await assertWriteAccess(db, "japanese.vocabulary.manage");
+          return auditedCommand(
             db,
             {
               model: "category",
@@ -85,12 +95,18 @@ export async function POST(req: Request) {
                   kind: categoryKind({ name }),
                 },
               }),
-          ),
+          );
+        },
         { isolationLevel: "Serializable" },
       );
 
       return NextResponse.json({ success: true, category: newCategory });
     } catch (error) {
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
       console.error("POST /api/categories error:");
       return NextResponse.json(
         {

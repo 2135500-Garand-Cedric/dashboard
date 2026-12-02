@@ -1,11 +1,20 @@
 "use client";
+import Can from "@/components/accounts/Can";
 /* eslint-disable @next/next/no-img-element -- Private originals are authenticated. */
 import { useRef, useState } from "react";
 import TaskModal from "@/components/shared/TaskModal";
 import PrivatePdfPreview from "@/components/documents/PrivatePdfPreview";
 import { createWorkWriter } from "@/lib/work-management/client";
 import { savePrivateFile } from "./files";
-import { button, input, primary, useKnowledgeRead, ReadState, Paging, type Page } from "./shared";
+import {
+  button,
+  input,
+  primary,
+  useKnowledgeRead,
+  ReadState,
+  Paging,
+  type Page,
+} from "./shared";
 type Attachment = {
   id: number;
   originalName: string;
@@ -16,7 +25,13 @@ type Attachment = {
   cleanupPending: boolean;
 };
 const uploadKeys = new WeakMap<File, Map<string, string>>();
-export default function ArticleFiles({ id, onChanged }: { id: number; onChanged: () => void }) {
+export default function ArticleFiles({
+  id,
+  onChanged,
+}: {
+  id: number;
+  onChanged: () => void;
+}) {
   const [page, setPage] = useState(1),
     [file, setFile] = useState<File | null>(null),
     [replace, setReplace] = useState<Attachment | null>(null),
@@ -27,7 +42,11 @@ export default function ArticleFiles({ id, onChanged }: { id: number; onChanged:
     [error, setError] = useState("");
   const writer = useRef(createWorkWriter());
   const base = `/api/knowledge/${id}/attachments`,
-    { data, error: readError, reload } = useKnowledgeRead<Page<Attachment>>(`${base}?page=${page}`);
+    {
+      data,
+      error: readError,
+      reload,
+    } = useKnowledgeRead<Page<Attachment>>(`${base}?page=${page}`);
   function url(item: Attachment) {
     return `${base}/${item.id}/file`;
   }
@@ -70,7 +89,9 @@ export default function ArticleFiles({ id, onChanged }: { id: number; onChanged:
     const body = await response.json().catch(() => null);
     if (!response.ok) {
       if (response.status < 500) keys.delete(identity);
-      throw new Error(body?.error || "Upload could not be confirmed. Retry safely.");
+      throw new Error(
+        body?.error || "Upload could not be confirmed. Retry safely.",
+      );
     }
     keys.delete(identity);
     setFile(null);
@@ -84,7 +105,9 @@ export default function ArticleFiles({ id, onChanged }: { id: number; onChanged:
         </p>
       )}
       <label className="block text-sm">
-        {replace ? `Replace ${replace.originalName}` : "Add image or PDF (up to 15 MB)"}
+        {replace
+          ? `Replace ${replace.originalName}`
+          : "Add image or PDF (up to 15 MB)"}
         <input
           key={`${replace?.id || 0}:${file?.name || ""}`}
           className={`${input} mt-2`}
@@ -94,7 +117,10 @@ export default function ArticleFiles({ id, onChanged }: { id: number; onChanged:
           onChange={(event) => {
             const selected = event.target.files?.[0];
             setError("");
-            if (selected && (!selected.size || selected.size > 15 * 1024 * 1024)) {
+            if (
+              selected &&
+              (!selected.size || selected.size > 15 * 1024 * 1024)
+            ) {
               setError("Choose a nonempty image or PDF up to 15 MB.");
               return;
             }
@@ -103,7 +129,11 @@ export default function ArticleFiles({ id, onChanged }: { id: number; onChanged:
         />
       </label>
       {file && (
-        <button className={primary} disabled={busy} onClick={() => run(upload, true)}>
+        <button
+          className={primary}
+          disabled={busy}
+          onClick={() => run(upload, true)}
+        >
           Upload {replace ? "replacement" : "file"}
         </button>
       )}
@@ -122,16 +152,23 @@ export default function ArticleFiles({ id, onChanged }: { id: number; onChanged:
         <ReadState error={readError} retry={reload} />
       ) : (
         <>
-          {!data.total && <p className="text-sm text-gray-400">No attachments yet.</p>}
+          {!data.total && (
+            <p className="text-sm text-gray-400">No attachments yet.</p>
+          )}
           <ul className="space-y-3">
             {data.items.map((item) => (
-              <li key={item.id} className="min-w-0 rounded-lg border border-card-border p-3">
+              <li
+                key={item.id}
+                className="min-w-0 rounded-lg border border-card-border p-3"
+              >
                 <p className="break-words font-medium">{item.originalName}</p>
                 {item.removedAt ? (
                   <span className="text-sm text-gray-400">Removed</span>
                 ) : (
                   <>
-                    <p className="text-xs text-gray-400">{Math.ceil(item.byteSize / 1024)} KB</p>
+                    <p className="text-xs text-gray-400">
+                      {Math.ceil(item.byteSize / 1024)} KB
+                    </p>
                     <div className="mt-2 flex flex-wrap gap-2">
                       <button
                         className={button}
@@ -142,29 +179,36 @@ export default function ArticleFiles({ id, onChanged }: { id: number; onChanged:
                       >
                         Open
                       </button>
-                      <button
-                        className={button}
-                        disabled={busy}
-                        onClick={() =>
-                          run(() =>
-                            savePrivateFile(`${url(item)}?v=${item.revision}`, item.originalName),
-                          )
-                        }
-                      >
-                        Save original
-                      </button>
+                      <Can capability="knowledge.files.manage">
+                        <button
+                          className={button}
+                          disabled={busy}
+                          onClick={() =>
+                            run(() =>
+                              savePrivateFile(
+                                `${url(item)}?v=${item.revision}`,
+                                item.originalName,
+                              ),
+                            )
+                          }
+                        >
+                          Save original
+                        </button>
+                      </Can>
 
-                      <button
-                        className={button}
-                        disabled={busy}
-                        onClick={() => {
-                          setRenaming(item);
-                          setName(item.originalName);
-                          setError("");
-                        }}
-                      >
-                        Rename
-                      </button>
+                      <Can capability="knowledge.files.manage">
+                        <button
+                          className={button}
+                          disabled={busy}
+                          onClick={() => {
+                            setRenaming(item);
+                            setName(item.originalName);
+                            setError("");
+                          }}
+                        >
+                          Rename
+                        </button>
+                      </Can>
                       <button
                         className={button}
                         disabled={busy}
@@ -175,29 +219,31 @@ export default function ArticleFiles({ id, onChanged }: { id: number; onChanged:
                       >
                         Replace
                       </button>
-                      <button
-                        className={`${button} text-rose-300`}
-                        disabled={busy}
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              "Remove this file? Old article revisions will no longer be able to display it.",
+                      <Can capability="knowledge.files.manage">
+                        <button
+                          className={`${button} text-rose-300`}
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                "Remove this file? Old article revisions will no longer be able to display it.",
+                              )
                             )
-                          )
-                            void run(
-                              () =>
-                                writer.current(
-                                  `${base}/${item.id}`,
-                                  "DELETE",
-                                  undefined,
-                                  item.revision,
-                                ),
-                              true,
-                            );
-                        }}
-                      >
-                        Remove
-                      </button>
+                              void run(
+                                () =>
+                                  writer.current(
+                                    `${base}/${item.id}`,
+                                    "DELETE",
+                                    undefined,
+                                    item.revision,
+                                  ),
+                                true,
+                              );
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </Can>
                     </div>
                   </>
                 )}
@@ -239,7 +285,12 @@ export default function ArticleFiles({ id, onChanged }: { id: number; onChanged:
             event.preventDefault();
             if (!renaming) return;
             void run(async () => {
-              await writer.current(`${base}/${renaming.id}`, "PATCH", { name }, renaming.revision);
+              await writer.current(
+                `${base}/${renaming.id}`,
+                "PATCH",
+                { name },
+                renaming.revision,
+              );
               setRenaming(null);
             }, true);
           }}
@@ -284,7 +335,11 @@ export default function ArticleFiles({ id, onChanged }: { id: number; onChanged:
         {view && (
           <div className="space-y-4">
             {view.mimeType === "application/pdf" ? (
-              <PrivatePdfPreview key={view.id} url={url(view)} label={view.originalName} />
+              <PrivatePdfPreview
+                key={view.id}
+                url={url(view)}
+                label={view.originalName}
+              />
             ) : (
               <img
                 src={url(view)}
@@ -292,15 +347,22 @@ export default function ArticleFiles({ id, onChanged }: { id: number; onChanged:
                 className="max-h-[65dvh] w-full object-contain"
               />
             )}
-            <button
-              className={button}
-              disabled={busy}
-              onClick={() =>
-                run(() => savePrivateFile(`${url(view)}?v=${view.revision}`, view.originalName))
-              }
-            >
-              Save original
-            </button>
+            <Can capability="knowledge.files.manage">
+              <button
+                className={button}
+                disabled={busy}
+                onClick={() =>
+                  run(() =>
+                    savePrivateFile(
+                      `${url(view)}?v=${view.revision}`,
+                      view.originalName,
+                    ),
+                  )
+                }
+              >
+                Save original
+              </button>
+            </Can>
             {error && (
               <p role="alert" className="text-rose-400">
                 {error}

@@ -1,7 +1,12 @@
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma";
 import { identityAudit } from "./identity";
-import { getKnownKanji, isKanjiWritingEligible } from "@/lib/japanese/kanji-writing";
+import { effectivePermissions } from "./capabilities";
+import { AccessError } from "./policy";
+import {
+  getKnownKanji,
+  isKanjiWritingEligible,
+} from "@/lib/japanese/kanji-writing";
 
 type Pack = {
   categories: { key: number; name: string; kind: string }[];
@@ -18,6 +23,15 @@ type Pack = {
   }[];
 };
 export async function initializeJapanese(userId: number, value: unknown) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.keys(value).some(
+      (key) => !["choice", "timeZone", "name"].includes(key),
+    )
+  )
+    throw new Error("This setup request contains unsupported fields.");
   const body = value as { choice?: string; timeZone?: string; name?: string };
   if (
     !body ||
@@ -29,18 +43,36 @@ export async function initializeJapanese(userId: number, value: unknown) {
     body.name.length > 100
   )
     throw new Error("Choose a name, timezone and vocabulary option.");
-  const zone = new Intl.DateTimeFormat("en", { timeZone: body.timeZone }).resolvedOptions()
-    .timeZone;
+  const zone = new Intl.DateTimeFormat("en", {
+    timeZone: body.timeZone,
+  }).resolvedOptions().timeZone;
   return prisma.$transaction(
     async (db) => {
+      await db.$executeRaw`SELECT pg_advisory_xact_lock_shared(94740, 1)`;
       await db.$executeRaw`SELECT pg_advisory_xact_lock(94741, ${userId}::integer)`;
-      const user = await db.user.findFirst({ where: { id: userId, active: true } });
+      const user = await db.user.findFirst({
+        where: { id: userId, active: true },
+        include: { accessRole: { include: { capabilities: true } } },
+      });
       if (!user) throw new Error("Account unavailable.");
-      const done = await db.japaneseInitialization.findUnique({ where: { userId } });
+      if (
+        user.role !== "OWNER" &&
+        !effectivePermissions(user.accessRole).some((permission) =>
+          permission.startsWith("japanese."),
+        )
+      )
+        throw new AccessError(
+          "Japanese access is required to initialize vocabulary.",
+        );
+      const done = await db.japaneseInitialization.findUnique({
+        where: { userId },
+      });
       if (done) return done;
       const version =
         body.choice === "PACK"
-          ? await db.vocabularyPackVersion.findFirst({ orderBy: { id: "desc" } })
+          ? await db.vocabularyPackVersion.findFirst({
+              orderBy: { id: "desc" },
+            })
           : null;
       if (body.choice === "PACK" && !version)
         throw new Error("The starter vocabulary is not available yet.");
@@ -56,7 +88,11 @@ export async function initializeJapanese(userId: number, value: unknown) {
         ["Verb", "VERB"],
         ["Kanji", "KANJI"],
       ]) {
-        if (!categories.some((c) => c.name.trim().toLowerCase() === name.toLowerCase()))
+        if (
+          !categories.some(
+            (c) => c.name.trim().toLowerCase() === name.toLowerCase(),
+          )
+        )
           categories.push({ key: -categories.length - 1, name, kind });
       }
       await db.category.createMany({
@@ -80,7 +116,9 @@ export async function initializeJapanese(userId: number, value: unknown) {
       const catMap = new Map(
         categories.map((c) => [
           c.key,
-          owned.find((row) => row.normalizedName === c.name.trim().toLowerCase())!.id,
+          owned.find(
+            (row) => row.normalizedName === c.name.trim().toLowerCase(),
+          )!.id,
         ]),
       );
       const words = pack?.words ?? [];
@@ -95,12 +133,18 @@ export async function initializeJapanese(userId: number, value: unknown) {
             readings: w.readings,
             readHiragana: w.readHiragana,
             verbType: w.verbType,
-            categoryId: w.categoryKey === null ? null : catMap.get(w.categoryKey),
+            categoryId:
+              w.categoryKey === null ? null : catMap.get(w.categoryKey),
           })),
         });
       }
-      const rows = await db.vocabulary.findMany({ where: { userId }, include: { category: true } });
-      const lookup = new Map(rows.map((w) => [JSON.stringify([w.english, w.hiragana]), w.id]));
+      const rows = await db.vocabulary.findMany({
+        where: { userId },
+        include: { category: true },
+      });
+      const lookup = new Map(
+        rows.map((w) => [JSON.stringify([w.english, w.hiragana]), w.id]),
+      );
       const formData = words.flatMap((w) =>
         w.forms.map((f) => ({
           ...f,
@@ -109,14 +153,21 @@ export async function initializeJapanese(userId: number, value: unknown) {
         })),
       );
       for (let start = 0; start < formData.length; start += 500)
-        await db.verbForm.createMany({ data: formData.slice(start, start + 500) });
-      const forms = await db.verbForm.findMany({ where: { userId }, select: { id: true } });
+        await db.verbForm.createMany({
+          data: formData.slice(start, start + 500),
+        });
+      const forms = await db.verbForm.findMany({
+        where: { userId },
+        select: { id: true },
+      });
       const activities = await db.activity.findMany({ select: { id: true } });
       const known = getKnownKanji(rows);
       const links = [
         ...rows.flatMap((w) =>
           activities
-            .filter((a) => a.id !== 5 || isKanjiWritingEligible(w.japanese, known))
+            .filter(
+              (a) => a.id !== 5 || isKanjiWritingEligible(w.japanese, known),
+            )
             .map((a) => ({ userId, activityId: a.id, vocabId: w.id })),
         ),
         ...forms.flatMap((f) =>
@@ -126,7 +177,9 @@ export async function initializeJapanese(userId: number, value: unknown) {
         ),
       ];
       for (let start = 0; start < links.length; start += 1000)
-        await db.activityVocab.createMany({ data: links.slice(start, start + 1000) });
+        await db.activityVocab.createMany({
+          data: links.slice(start, start + 1000),
+        });
       await db.user.update({
         where: { id: userId },
         data: { name: body.name!.trim(), timeZone: zone },
@@ -152,7 +205,9 @@ export async function publishStarter(db: Prisma.TransactionClient) {
     db.category.findMany({ where: { userId: 1 } }),
     db.vocabulary.findMany({
       where: { userId: 1 },
-      include: { verbForms: { select: { formTypeId: true, form: true, reading: true } } },
+      include: {
+        verbForms: { select: { formTypeId: true, form: true, reading: true } },
+      },
       orderBy: { id: "asc" },
     }),
   ]);
@@ -160,7 +215,11 @@ export async function publishStarter(db: Prisma.TransactionClient) {
     data: {
       wordCount: words.length,
       content: {
-        categories: categories.map((c) => ({ key: c.id, name: c.name, kind: c.kind })),
+        categories: categories.map((c) => ({
+          key: c.id,
+          name: c.name,
+          kind: c.kind,
+        })),
         words: words.map((w) => ({
           key: w.id,
           english: w.english,

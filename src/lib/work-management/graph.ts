@@ -1,11 +1,12 @@
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@/generated/prisma";
-import { OWNER_DATABASE_USER_ID } from "@/lib/owner-policy";
+
 import { appendTaskActivity } from "./activity-server";
 import { WorkValidationError } from "./validation";
 import { isClosed, taskReference } from "./types";
 type DB = Prisma.TransactionClient;
-const owner = OWNER_DATABASE_USER_ID;
+const owner = () => currentUserId();
 export const taskStubSelect = {
   id: true,
   title: true,
@@ -15,9 +16,11 @@ export const taskStubSelect = {
   parentId: true,
   archivedAt: true,
 };
-export type GraphTask = Prisma.TodoGetPayload<{ select: typeof taskStubSelect }>;
+export type GraphTask = Prisma.TodoGetPayload<{
+  select: typeof taskStubSelect;
+}>;
 export function graphStub(task: GraphTask) {
-  return task.userId === owner
+  return task.userId === owner()
     ? {
         id: task.id,
         reference: taskReference(task.id),
@@ -38,9 +41,15 @@ export function graphStub(task: GraphTask) {
       };
 }
 export async function ownedGraphTask(db: DB, id: number) {
-  const task = await db.todo.findFirst({ where: { id, userId: owner }, select: taskStubSelect });
+  const task = await db.todo.findFirst({
+    where: { id, userId: owner() },
+    select: taskStubSelect,
+  });
   if (!task)
-    throw new WorkValidationError("Choose a task belonging to the application owner.", 400);
+    throw new WorkValidationError(
+      "Choose a task belonging to the application owner.",
+      400,
+    );
   return task;
 }
 export function assertDependencyAddition(
@@ -72,7 +81,10 @@ export function assertDependencyAddition(
       continue;
     }
     if (item.id === dependent || visiting.has(item.id))
-      throw new WorkValidationError("This dependency would create or join a cycle.", 409);
+      throw new WorkValidationError(
+        "This dependency would create or join a cycle.",
+        409,
+      );
     if (finished.has(item.id)) continue;
     visiting.add(item.id);
     stack.push({ id: item.id, exit: true });
@@ -110,23 +122,35 @@ export function descendants(id: number, tasks: GraphTask[]) {
     }
   return result;
 }
-export function assertParentChange(childId: number, parentId: number | null, tasks: GraphTask[]) {
+export function assertParentChange(
+  childId: number,
+  parentId: number | null,
+  tasks: GraphTask[],
+) {
   const byId = new Map(tasks.map((task) => [task.id, task])),
     seen = new Set<number>();
   let current = parentId;
   while (current !== null) {
     if (current === childId || seen.has(current))
-      throw new WorkValidationError("This parent would create or join a hierarchy cycle.", 409);
+      throw new WorkValidationError(
+        "This parent would create or join a hierarchy cycle.",
+        409,
+      );
     seen.add(current);
     const parent = byId.get(current);
     if (!parent)
-      throw new WorkValidationError("Choose a parent belonging to the application owner.");
+      throw new WorkValidationError(
+        "Choose a parent belonging to the application owner.",
+      );
     current = parent.parentId;
   }
   return [...seen].map((id) => byId.get(id)!);
 }
 const touch = (db: DB, id: number) =>
-  db.todo.update({ where: { id, userId: owner }, data: { revision: { increment: 1 } } });
+  db.todo.update({
+    where: { id, userId: owner() },
+    data: { revision: { increment: 1 } },
+  });
 export async function syncLegacyDependency(db: DB, id: number, bump = true) {
   const rows = await db.todoDependency.findMany({
     where: { dependentId: id },
@@ -135,7 +159,7 @@ export async function syncLegacyDependency(db: DB, id: number, bump = true) {
     orderBy: { prerequisiteId: "asc" },
   });
   await db.todo.update({
-    where: { id, userId: owner },
+    where: { id, userId: owner() },
     data: {
       dependsOnId: rows.length === 1 ? rows[0].prerequisiteId : null,
       ...(bump ? { revision: { increment: 1 } } : {}),
@@ -146,7 +170,11 @@ export async function addDependency(
   db: DB,
   dependentId: number,
   prerequisiteId: number,
-  options: { bumpDependent?: boolean; recordDependent?: boolean; resultingStatus?: string } = {},
+  options: {
+    bumpDependent?: boolean;
+    recordDependent?: boolean;
+    resultingStatus?: string;
+  } = {},
 ) {
   const dependent = await ownedGraphTask(db, dependentId),
     prerequisite = await ownedGraphTask(db, prerequisiteId);
@@ -157,7 +185,7 @@ export async function addDependency(
   )
     throw new WorkValidationError("This prerequisite is already linked.", 409);
   const edges = await db.todoDependency.findMany({
-    where: { dependent: { userId: owner } },
+    where: { dependent: { userId: owner() } },
     select: {
       dependentId: true,
       prerequisiteId: true,
@@ -168,10 +196,16 @@ export async function addDependency(
   assertDependencyAddition(
     dependentId,
     prerequisiteId,
-    edges.map((edge) => ({ ...edge, foreign: edge.prerequisite.userId !== owner })),
+    edges.map((edge) => ({
+      ...edge,
+      foreign: edge.prerequisite.userId !== owner(),
+    })),
   );
   const status = options.resultingStatus ?? dependent.status;
-  if ((status === "IN_PROGRESS" || isClosed(status)) && prerequisite.status !== "DONE")
+  if (
+    (status === "IN_PROGRESS" || isClosed(status)) &&
+    prerequisite.status !== "DONE"
+  )
     throw new WorkValidationError(
       "Move this task back to To do before adding an unresolved prerequisite, then review starting or closing it explicitly.",
       409,
@@ -198,18 +232,25 @@ export async function removeDependency(
     where: { dependentId_prerequisiteId: { dependentId, prerequisiteId } },
     include: { prerequisite: { select: taskStubSelect } },
   });
-  if (!edge) throw new WorkValidationError("This prerequisite link no longer exists.", 404);
+  if (!edge)
+    throw new WorkValidationError(
+      "This prerequisite link no longer exists.",
+      404,
+    );
   await db.todoDependency.delete({
     where: { dependentId_prerequisiteId: { dependentId, prerequisiteId } },
   });
   await syncLegacyDependency(db, dependentId, options.bumpDependent !== false);
   await appendTaskActivity(db, dependentId, "DEPENDENCY_REMOVED", {
     blockedBy: {
-      before: { ...graphStub(edge.prerequisite), legacyReviewReason: edge.legacyReviewReason },
+      before: {
+        ...graphStub(edge.prerequisite),
+        legacyReviewReason: edge.legacyReviewReason,
+      },
       after: null,
     },
   });
-  if (edge.prerequisite.userId === owner) {
+  if (edge.prerequisite.userId === owner()) {
     await touch(db, prerequisiteId);
     await appendTaskActivity(db, prerequisiteId, "BLOCKS_REMOVED", {
       blocks: { before: graphStub(dependent), after: null },
@@ -234,22 +275,37 @@ export async function legacyDependencyWrite(
   if ((edges[0]?.prerequisiteId ?? null) === target) return false;
   // Validate the replacement before deleting anything; the whole command is atomic.
   if (edges.length)
-    await removeDependency(db, id, edges[0].prerequisiteId, { bumpDependent: false });
+    await removeDependency(db, id, edges[0].prerequisiteId, {
+      bumpDependent: false,
+    });
   if (target !== null)
-    await addDependency(db, id, target, { bumpDependent: false, resultingStatus });
+    await addDependency(db, id, target, {
+      bumpDependent: false,
+      resultingStatus,
+    });
   return true;
 }
 export async function setParent(
   db: DB,
   childId: number,
   parentId: number | null,
-  options: { bumpChild?: boolean; recordChild?: boolean; expectedParentRevision?: number } = {},
+  options: {
+    bumpChild?: boolean;
+    recordChild?: boolean;
+    expectedParentRevision?: number;
+  } = {},
 ) {
   const child = await ownedGraphTask(db, childId);
   if (child.archivedAt)
-    throw new WorkValidationError("Restore the child task before changing its parent.", 409);
+    throw new WorkValidationError(
+      "Restore the child task before changing its parent.",
+      409,
+    );
   if (child.parentId === parentId) return;
-  const tasks = await db.todo.findMany({ where: { userId: owner }, select: taskStubSelect });
+  const tasks = await db.todo.findMany({
+    where: { userId: owner() },
+    select: taskStubSelect,
+  });
   const ancestors = assertParentChange(childId, parentId, tasks);
   if (parentId !== null) {
     const parent = ancestors[0];
@@ -262,9 +318,13 @@ export async function setParent(
         409,
       );
     if (parent.archivedAt)
-      throw new WorkValidationError("Restore the parent before adding child tasks.", 409);
+      throw new WorkValidationError(
+        "Restore the parent before adding child tasks.",
+        409,
+      );
     const unfinished =
-      child.status !== "DONE" || descendants(childId, tasks).some((task) => task.status !== "DONE");
+      child.status !== "DONE" ||
+      descendants(childId, tasks).some((task) => task.status !== "DONE");
     if (unfinished && ancestors.some((task) => isClosed(task.status)))
       throw new WorkValidationError(
         "Reopen the closed parent or ancestor before adding unfinished work beneath it.",
@@ -273,8 +333,11 @@ export async function setParent(
   }
   const oldParent = tasks.find((task) => task.id === child.parentId);
   await db.todo.update({
-    where: { id: childId, userId: owner },
-    data: { parentId, ...(options.bumpChild === false ? {} : { revision: { increment: 1 } }) },
+    where: { id: childId, userId: owner() },
+    data: {
+      parentId,
+      ...(options.bumpChild === false ? {} : { revision: { increment: 1 } }),
+    },
   });
   if (options.recordChild !== false)
     await appendTaskActivity(db, childId, "PARENT_CHANGED", {
@@ -304,8 +367,14 @@ export async function setParent(
     });
   }
 }
-export async function relatedLink(db: DB, id: number, otherId: number, remove: boolean) {
-  if (id === otherId) throw new WorkValidationError("A task cannot be related to itself.", 409);
+export async function relatedLink(
+  db: DB,
+  id: number,
+  otherId: number,
+  remove: boolean,
+) {
+  if (id === otherId)
+    throw new WorkValidationError("A task cannot be related to itself.", 409);
   const first = await ownedGraphTask(db, id),
     other = await ownedGraphTask(db, otherId);
   const firstId = Math.min(id, otherId),
@@ -313,18 +382,38 @@ export async function relatedLink(db: DB, id: number, otherId: number, remove: b
     where = { firstId_secondId: { firstId, secondId } };
   const existing = await db.todoRelation.findUnique({ where });
   if (remove && !existing)
-    throw new WorkValidationError("This related-task link no longer exists.", 404);
-  if (!remove && existing) throw new WorkValidationError("These tasks are already related.", 409);
+    throw new WorkValidationError(
+      "This related-task link no longer exists.",
+      404,
+    );
+  if (!remove && existing)
+    throw new WorkValidationError("These tasks are already related.", 409);
   if (remove) await db.todoRelation.delete({ where });
   else await db.todoRelation.create({ data: { firstId, secondId } });
   await touch(db, id);
   await touch(db, otherId);
-  await appendTaskActivity(db, id, remove ? "RELATION_REMOVED" : "RELATION_ADDED", {
-    related: { before: remove ? graphStub(other) : null, after: remove ? null : graphStub(other) },
-  });
-  await appendTaskActivity(db, otherId, remove ? "RELATION_REMOVED" : "RELATION_ADDED", {
-    related: { before: remove ? graphStub(first) : null, after: remove ? null : graphStub(first) },
-  });
+  await appendTaskActivity(
+    db,
+    id,
+    remove ? "RELATION_REMOVED" : "RELATION_ADDED",
+    {
+      related: {
+        before: remove ? graphStub(other) : null,
+        after: remove ? null : graphStub(other),
+      },
+    },
+  );
+  await appendTaskActivity(
+    db,
+    otherId,
+    remove ? "RELATION_REMOVED" : "RELATION_ADDED",
+    {
+      related: {
+        before: remove ? graphStub(first) : null,
+        after: remove ? null : graphStub(first),
+      },
+    },
+  );
 }
 export async function graphStats(db: DB, ids: number[]) {
   const result = new Map(
@@ -342,59 +431,64 @@ export async function graphStats(db: DB, ids: number[]) {
     ]),
   );
   if (!ids.length) return result;
-  const [dependencies, blocked, children, incoming, first, second] = await Promise.all([
-    db.todoDependency.groupBy({
-      by: ["dependentId", "legacyReviewReason"],
-      where: { dependentId: { in: ids } },
-      _count: { _all: true },
-    }),
-    db.todoDependency.groupBy({
-      by: ["dependentId"],
-      where: {
-        dependentId: { in: ids },
-        OR: [
-          { legacyReviewReason: { not: null } },
-          { prerequisite: { userId: { not: owner } } },
-          { prerequisite: { status: { not: "DONE" } } },
-        ],
-      },
-      _count: { _all: true },
-    }),
-    db.todo.groupBy({
-      by: ["parentId", "status"],
-      where: { parentId: { in: ids }, userId: owner },
-      _count: { _all: true },
-    }),
-    db.todoDependency.groupBy({
-      by: ["prerequisiteId"],
-      where: { prerequisiteId: { in: ids }, dependent: { userId: owner } },
-      _count: { _all: true },
-    }),
-    db.todoRelation.groupBy({
-      by: ["firstId"],
-      where: { firstId: { in: ids }, second: { userId: owner } },
-      _count: { _all: true },
-    }),
-    db.todoRelation.groupBy({
-      by: ["secondId"],
-      where: { secondId: { in: ids }, first: { userId: owner } },
-      _count: { _all: true },
-    }),
-  ]);
+  const [dependencies, blocked, children, incoming, first, second] =
+    await Promise.all([
+      db.todoDependency.groupBy({
+        by: ["dependentId", "legacyReviewReason"],
+        where: { dependentId: { in: ids } },
+        _count: { _all: true },
+      }),
+      db.todoDependency.groupBy({
+        by: ["dependentId"],
+        where: {
+          dependentId: { in: ids },
+          OR: [
+            { legacyReviewReason: { not: null } },
+            { prerequisite: { userId: { not: owner() } } },
+            { prerequisite: { status: { not: "DONE" } } },
+          ],
+        },
+        _count: { _all: true },
+      }),
+      db.todo.groupBy({
+        by: ["parentId", "status"],
+        where: { parentId: { in: ids }, userId: owner() },
+        _count: { _all: true },
+      }),
+      db.todoDependency.groupBy({
+        by: ["prerequisiteId"],
+        where: { prerequisiteId: { in: ids }, dependent: { userId: owner() } },
+        _count: { _all: true },
+      }),
+      db.todoRelation.groupBy({
+        by: ["firstId"],
+        where: { firstId: { in: ids }, second: { userId: owner() } },
+        _count: { _all: true },
+      }),
+      db.todoRelation.groupBy({
+        by: ["secondId"],
+        where: { secondId: { in: ids }, first: { userId: owner() } },
+        _count: { _all: true },
+      }),
+    ]);
   for (const row of dependencies) {
     const item = result.get(row.dependentId)!;
     item.dependencyCount += row._count._all;
     item.dependencyReviewRequired ||= row.legacyReviewReason !== null;
   }
-  for (const row of blocked) result.get(row.dependentId)!.blockingCount = row._count._all;
+  for (const row of blocked)
+    result.get(row.dependentId)!.blockingCount = row._count._all;
   for (const row of children) {
     const item = result.get(row.parentId!)!;
     item.childCount += row._count._all;
     if (row.status === "DONE") item.completedChildCount += row._count._all;
   }
-  for (const row of incoming) result.get(row.prerequisiteId)!.dependentCount = row._count._all;
-  for (const row of first) result.get(row.firstId)!.relatedCount += row._count._all;
-  for (const row of second) result.get(row.secondId)!.relatedCount += row._count._all;
+  for (const row of incoming)
+    result.get(row.prerequisiteId)!.dependentCount = row._count._all;
+  for (const row of first)
+    result.get(row.firstId)!.relatedCount += row._count._all;
+  for (const row of second)
+    result.get(row.secondId)!.relatedCount += row._count._all;
   return result;
 }
 export async function transitionSnapshot(db: DB, id: number, status: string) {
@@ -402,7 +496,7 @@ export async function transitionSnapshot(db: DB, id: number, status: string) {
     throw new WorkValidationError("Choose a valid start or closure action.");
   const task = await ownedGraphTask(db, id);
   const [tasks, dependencies, detail, futureSessions] = await Promise.all([
-    db.todo.findMany({ where: { userId: owner }, select: taskStubSelect }),
+    db.todo.findMany({ where: { userId: owner() }, select: taskStubSelect }),
     db.todoDependency.findMany({
       where: { dependentId: id },
       orderBy: { prerequisiteId: "asc" },
@@ -411,12 +505,18 @@ export async function transitionSnapshot(db: DB, id: number, status: string) {
     db.todo.findUniqueOrThrow({ where: { id }, select: { workaround: true } }),
     db.event.findMany({
       where: {
-        userId: owner,
+        userId: owner(),
         kind: "WORK_SESSION",
         date: { gte: new Date() },
         taskLinks: { some: { todoId: id } },
       },
-      select: { id: true, title: true, date: true, endDate: true, revision: true },
+      select: {
+        id: true,
+        title: true,
+        date: true,
+        endDate: true,
+        revision: true,
+      },
       orderBy: { id: "asc" },
     }),
   ]);
@@ -424,11 +524,13 @@ export async function transitionSnapshot(db: DB, id: number, status: string) {
   const blocking = dependencies.filter(
     (edge) =>
       edge.legacyReviewReason ||
-      edge.prerequisite.userId !== owner ||
+      edge.prerequisite.userId !== owner() ||
       edge.prerequisite.status !== "DONE",
   );
   const unfinished =
-    status === "IN_PROGRESS" ? [] : children.filter((child) => child.status !== "DONE");
+    status === "IN_PROGRESS"
+      ? []
+      : children.filter((child) => child.status !== "DONE");
   const fingerprint = {
     futureSessions: futureSessions.map((event) => [
       event.id,
@@ -463,11 +565,14 @@ export async function transitionSnapshot(db: DB, id: number, status: string) {
     archived: !!task.archivedAt,
     requestedStatus: status,
     workaround: detail.workaround,
-    token: createHash("sha256").update(JSON.stringify(fingerprint)).digest("hex"),
+    token: createHash("sha256")
+      .update(JSON.stringify(fingerprint))
+      .digest("hex"),
     blockingCount: blocking.length,
-    blockers: blocking
-      .slice(0, 20)
-      .map((edge) => ({ ...graphStub(edge.prerequisite), reviewReason: edge.legacyReviewReason })),
+    blockers: blocking.slice(0, 20).map((edge) => ({
+      ...graphStub(edge.prerequisite),
+      reviewReason: edge.legacyReviewReason,
+    })),
     unfinishedChildCount: unfinished.length,
     unfinishedChildren: unfinished.slice(0, 20).map(graphStub),
     descendantCount: children.length,
@@ -476,7 +581,10 @@ export async function transitionSnapshot(db: DB, id: number, status: string) {
         id: edge.prerequisiteId,
         reference: taskReference(edge.prerequisiteId),
         revision: edge.prerequisite.revision,
-        status: edge.prerequisite.userId === owner ? edge.prerequisite.status : "UNAVAILABLE",
+        status:
+          edge.prerequisite.userId === owner()
+            ? edge.prerequisite.status
+            : "UNAVAILABLE",
         reviewReason: edge.legacyReviewReason,
       })),
       unfinishedChildren: unfinished.map((child) => ({
@@ -496,7 +604,10 @@ export async function validateTransition(
   body: Record<string, unknown>,
 ) {
   const snapshot = await transitionSnapshot(db, id, status);
-  if (body.transitionToken !== undefined && body.transitionToken !== snapshot.token)
+  if (
+    body.transitionToken !== undefined &&
+    body.transitionToken !== snapshot.token
+  )
     throw new WorkValidationError(
       "The task, prerequisites or child tasks changed. Review this action again before confirming.",
       409,
@@ -513,7 +624,8 @@ export async function validateTransition(
     );
   if (
     snapshot.unfinishedChildCount &&
-    (body.allowUnfinishedChildren !== true || body.transitionToken !== snapshot.token)
+    (body.allowUnfinishedChildren !== true ||
+      body.transitionToken !== snapshot.token)
   )
     throw new WorkValidationError(
       "This task has unfinished child tasks. Review and explicitly confirm closing the parent without completing its children.",

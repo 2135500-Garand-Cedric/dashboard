@@ -1,8 +1,29 @@
+import { jobActor, actorCan } from "../accounts/module-access.mjs";
 import { GRACE_MS } from "./rules.mjs";
-import { latestWeeklyReportSource, weeklyReportSource } from "./weekly-report.mjs";
+import {
+  latestWeeklyReportSource,
+  weeklyReportSource,
+} from "./weekly-report.mjs";
 
 /** @param {import('../../generated/prisma/index.js').PrismaClient} db */
-export async function reminderSources(db, userId, now = new Date(), pastMs = GRACE_MS) {
+export async function reminderSources(
+  db,
+  userId,
+  now = new Date(),
+  pastMs = GRACE_MS,
+) {
+  const actor = await jobActor(db, userId);
+  const allowed = (source) =>
+    actorCan(
+      source.kind === "WEEKLY_REPORT"
+        ? "reports.read"
+        : source.kind === "EVENT"
+          ? "calendar.read"
+          : source.kind === "MILESTONE"
+            ? "projects.read"
+            : "work.read",
+      actor,
+    );
   const start = new Date(now.getTime() - pastMs);
   const end = new Date(now.getTime() + 9 * 86400000);
   // Extra calendar days cover the extreme UTC offsets and DST transitions.
@@ -10,7 +31,11 @@ export async function reminderSources(db, userId, now = new Date(), pastMs = GRA
     gte: new Date(start.getTime() - 2 * 86400000).toISOString().slice(0, 10),
     lte: end.toISOString().slice(0, 10),
   };
-  const activeTask = { userId, archivedAt: null, status: { notIn: ["DONE", "CANCELLED"] } };
+  const activeTask = {
+    userId,
+    archivedAt: null,
+    status: { notIn: ["DONE", "CANCELLED"] },
+  };
   const [events, tasks, followUps, milestones, user] = await Promise.all([
     db.event.findMany({
       where: {
@@ -21,7 +46,9 @@ export async function reminderSources(db, userId, now = new Date(), pastMs = GRA
       },
       include: {
         taskLinks: {
-          include: { todo: { select: { status: true, archivedAt: true, userId: true } } },
+          include: {
+            todo: { select: { status: true, archivedAt: true, userId: true } },
+          },
         },
       },
     }),
@@ -53,11 +80,18 @@ export async function reminderSources(db, userId, now = new Date(), pastMs = GRA
     db.user.findUnique({ where: { id: userId }, select: { timeZone: true } }),
   ]);
   const report = user
-    ? latestWeeklyReportSource(user.timeZone || process.env.APP_TIME_ZONE || "America/Toronto", now)
+    ? latestWeeklyReportSource(
+        user.timeZone || process.env.APP_TIME_ZONE || "America/Toronto",
+        now,
+      )
     : null;
   return [
     ...(report ? [report] : []),
     ...events
+      .filter(
+        (event) =>
+          event.kind !== "WORK_SESSION" || actorCan("work.read", actor),
+      )
       .filter(
         (event) =>
           event.kind !== "WORK_SESSION" ||
@@ -110,7 +144,7 @@ export async function reminderSources(db, userId, now = new Date(), pastMs = GRA
       date: milestone.date,
       url: `/projects/${milestone.projectId}`,
     })),
-  ];
+  ].filter(allowed);
 }
 
 function taskReason(task) {
@@ -123,9 +157,24 @@ function taskReason(task) {
 // Lookup by identity deliberately has no date window. Older active reminders
 // must survive worker downtime and remain resolvable when snoozed.
 export async function resolveReminder(db, userId, kind, id, now = new Date()) {
+  const actor = await jobActor(db, userId);
+  const permission =
+    kind === "WEEKLY_REPORT"
+      ? "reports.read"
+      : kind === "EVENT"
+        ? "calendar.read"
+        : kind === "MILESTONE"
+          ? "projects.read"
+          : "work.read";
+  if (!actorCan("notifications.read", actor) || !actorCan(permission, actor))
+    return { reason: "SOURCE_REMOVED" };
+
   let source, reason;
   if (kind === "WEEKLY_REPORT") {
-    const user = await db.user.findUnique({ where: { id: userId }, select: { timeZone: true } });
+    const user = await db.user.findUnique({
+      where: { id: userId },
+      select: { timeZone: true },
+    });
     if (!user) return { reason: "SOURCE_REMOVED" };
     source = weeklyReportSource(
       id,
@@ -141,7 +190,11 @@ export async function resolveReminder(db, userId, kind, id, now = new Date()) {
         taskLinks: { include: { todo: true } },
       },
     });
-    if (!event) return { reason: "SOURCE_REMOVED" };
+    if (
+      !event ||
+      (event.kind === "WORK_SESSION" && !actorCan("work.read", actor))
+    )
+      return { reason: "SOURCE_REMOVED" };
     reason = event.completed
       ? "EVENT_COMPLETED"
       : event.conversions.length
@@ -152,12 +205,14 @@ export async function resolveReminder(db, userId, kind, id, now = new Date()) {
       event.kind === "WORK_SESSION" &&
       !event.taskLinks.some(
         (link) =>
-          link.role === "SESSION_TARGET" && link.todo.userId === userId && !taskReason(link.todo),
+          link.role === "SESSION_TARGET" &&
+          link.todo.userId === userId &&
+          !taskReason(link.todo),
       )
     )
       reason = "SESSION_TARGET_INACTIVE";
     const activity = event.type
-      ? await db.activityType.findFirst({ where: { name: event.type } })
+      ? await db.activityType.findFirst({ where: { name: event.type, userId } })
       : null;
     source = {
       kind,

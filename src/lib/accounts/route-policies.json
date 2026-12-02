@@ -1,0 +1,1457 @@
+{
+  "/api/account": {
+    "GET": {
+      "guard": "getActor",
+      "scope": "self"
+    },
+    "POST": {
+      "guard": "getActor",
+      "scope": "self"
+    }
+  },
+  "/api/activity-types/[id]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "activity.manage",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "activity.manage",
+      "scope": "own"
+    }
+  },
+  "/api/activity-types": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "activity.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "activity.manage",
+      "scope": "own"
+    }
+  },
+  "/api/admin/users": {
+    "GET": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    },
+    "POST": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    }
+  },
+  "/api/auth/[...nextauth]": {
+    "GET": {
+      "guard": "NextAuth",
+      "scope": "public-auth"
+    },
+    "POST": {
+      "guard": "NextAuth",
+      "scope": "public-auth"
+    }
+  },
+  "/api/calendar-dates/[kind]/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "calendar.read",
+      "scope": "own"
+    }
+  },
+  "/api/calendar-dates/[kind]/[id]/tasks": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    }
+  },
+  "/api/email/process": {
+    "POST": {
+      "guard": "authorizedEmailWorker",
+      "scope": "worker"
+    }
+  },
+  "/api/email": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "email.send",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "email.send",
+      "scope": "own"
+    }
+  },
+  "/api/events/[id]/activity": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "calendar.read",
+      "scope": "own"
+    }
+  },
+  "/api/events/[id]/conversion/preview": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "calendar.update",
+      "scope": "own"
+    }
+  },
+  "/api/events/[id]/conversion": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "calendar.update",
+      "scope": "own"
+    }
+  },
+  "/api/events/[id]/conversion/undo": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "calendar.update",
+      "scope": "own"
+    }
+  },
+  "/api/events/[id]/recurrence": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "calendar.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "calendar.update",
+      "scope": "own"
+    }
+  },
+  "/api/events/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "calendar.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "calendar.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "calendar.delete",
+      "scope": "own"
+    }
+  },
+  "/api/events": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "calendar.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "calendar.create",
+      "scope": "own"
+    }
+  },
+  "/api/finance/accounts/[id]/balance": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    }
+  },
+  "/api/finance/accounts/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    }
+  },
+  "/api/finance/accounts": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    }
+  },
+  "/api/finance/activities/[id]/reimbursements": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "PUT": {
+      "guard": "requirePermission",
+      "capability": "finance.update",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "finance.delete",
+      "scope": "own"
+    }
+  },
+  "/api/finance/activities/[id]": {
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "finance.delete",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "finance.update",
+      "scope": "own"
+    }
+  },
+  "/api/finance/balances": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    }
+  },
+  "/api/finance/categories/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    }
+  },
+  "/api/finance/categories": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    }
+  },
+  "/api/finance/deduction-types/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    }
+  },
+  "/api/finance/deduction-types": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    }
+  },
+  "/api/finance/expenses/[id]/document": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.documents",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "finance.update",
+      "scope": "own"
+    }
+  },
+  "/api/finance/expenses/[id]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "finance.update",
+      "scope": "own"
+    },
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    }
+  },
+  "/api/finance/expenses": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.create",
+      "scope": "own"
+    }
+  },
+  "/api/finance/exports/[kind]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.export",
+      "scope": "own"
+    }
+  },
+  "/api/finance/imports/[id]/commit": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.import",
+      "scope": "own"
+    }
+  },
+  "/api/finance/imports/[id]/document": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.documents",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "finance.update",
+      "scope": "own"
+    }
+  },
+  "/api/finance/imports/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "finance.import",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "finance.import",
+      "scope": "own"
+    }
+  },
+  "/api/finance/imports": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.import",
+      "scope": "own"
+    }
+  },
+  "/api/finance/income-source-types/[id]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    }
+  },
+  "/api/finance/income-source-types": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    }
+  },
+  "/api/finance/income-sources/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    }
+  },
+  "/api/finance/income-sources": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.settings",
+      "scope": "own"
+    }
+  },
+  "/api/finance/income/[id]/document": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.documents",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "finance.update",
+      "scope": "own"
+    }
+  },
+  "/api/finance/income/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "finance.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "finance.delete",
+      "scope": "own"
+    }
+  },
+  "/api/finance/income": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.create",
+      "scope": "own"
+    }
+  },
+  "/api/finance/reports": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    }
+  },
+  "/api/finance/transactions/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "finance.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "finance.delete",
+      "scope": "own"
+    }
+  },
+  "/api/finance/transactions": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.create",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/activities": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.read",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/activities/stats": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.statistics.read",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/categories/[id]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.manage",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.manage",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/categories": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.manage",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/practice-sessions/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.history.read",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/practice-sessions/preview": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "japanese.practice",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/practice-sessions": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "japanese.practice",
+      "scope": "own"
+    },
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.history.read",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/practices/kanji": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.practice",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/practices": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.statistics.read",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/statistics": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.statistics.read",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/vocabulary/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.manage",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.manage",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/vocabulary/add": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.manage",
+      "scope": "own"
+    },
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.read",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/vocabulary": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "japanese.practice",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "japanese.practice",
+      "scope": "own"
+    }
+  },
+  "/api/japanese-practice/vocabulary/starred": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "japanese.vocabulary.read",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/[id]/attachments/[attachmentId]/cleanup": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "knowledge.files.manage",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/[id]/attachments/[attachmentId]/file": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.files.read",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/[id]/attachments/[attachmentId]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "knowledge.files.manage",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "knowledge.files.manage",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/[id]/attachments": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.files.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "knowledge.files.manage",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/[id]/links": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "knowledge.update",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/[id]/publication": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "knowledge.publish",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/[id]/revisions": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.access",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.access",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "knowledge.update",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/drafts/[id]": {
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "knowledge.delete",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/drafts": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "knowledge.create",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/export": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.export",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/folders/[id]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "knowledge.update",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/folders": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "knowledge.update",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/images/[id]/file": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.files.read",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/images/[id]": {
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "knowledge.files.manage",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/images": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.files.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "knowledge.files.manage",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/publications/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.published.read",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/publications": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.published.read",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.access",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "knowledge.create",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/tags": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.access",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/templates/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "knowledge.update",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/templates": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "knowledge.update",
+      "scope": "own"
+    }
+  },
+  "/api/knowledge/work": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "knowledge.read",
+      "scope": "own"
+    }
+  },
+  "/api/logs/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "logs.read",
+      "scope": "own"
+    }
+  },
+  "/api/logs": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "logs.read",
+      "scope": "own"
+    }
+  },
+  "/api/my-work": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    }
+  },
+  "/api/notepad/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "notepad.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "notepad.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "notepad.delete",
+      "scope": "own"
+    }
+  },
+  "/api/notepad": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "notepad.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "notepad.create",
+      "scope": "own"
+    }
+  },
+  "/api/notifications/inbox/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "notifications.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "notifications.manage",
+      "scope": "own"
+    }
+  },
+  "/api/notifications/inbox/[id]/snooze": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "notifications.manage",
+      "scope": "own"
+    }
+  },
+  "/api/notifications/inbox/count": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "notifications.read",
+      "scope": "own"
+    }
+  },
+  "/api/notifications/inbox/read-all": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "notifications.manage",
+      "scope": "own"
+    }
+  },
+  "/api/notifications/inbox": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "notifications.read",
+      "scope": "own"
+    }
+  },
+  "/api/notifications": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "notifications.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "notifications.manage",
+      "scope": "own"
+    }
+  },
+  "/api/notifications/subscriptions": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "notifications.manage",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "notifications.manage",
+      "scope": "own"
+    }
+  },
+  "/api/notifications/test": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "notifications.manage",
+      "scope": "own"
+    }
+  },
+  "/api/onboarding": {
+    "POST": {
+      "guard": "getActor",
+      "scope": "self"
+    }
+  },
+  "/api/projects/[id]/attachments/[attachmentId]/cleanup": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.files.manage",
+      "scope": "own"
+    }
+  },
+  "/api/projects/[id]/attachments/[attachmentId]/file": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.files.read",
+      "scope": "own"
+    }
+  },
+  "/api/projects/[id]/attachments/[attachmentId]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "work.files.manage",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "work.files.manage",
+      "scope": "own"
+    }
+  },
+  "/api/projects/[id]/attachments": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.files.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.files.manage",
+      "scope": "own"
+    }
+  },
+  "/api/projects/[id]/milestones": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "projects.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "projects.update",
+      "scope": "own"
+    }
+  },
+  "/api/projects/[id]/notes/[noteId]/revisions": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "projects.read",
+      "scope": "own"
+    }
+  },
+  "/api/projects/[id]/notes/[noteId]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "projects.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "projects.delete",
+      "scope": "own"
+    }
+  },
+  "/api/projects/[id]/notes": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "projects.update",
+      "scope": "own"
+    }
+  },
+  "/api/projects/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "projects.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "projects.update",
+      "scope": "own"
+    }
+  },
+  "/api/projects/[id]/stages": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "projects.update",
+      "scope": "own"
+    }
+  },
+  "/api/projects/[id]/timeline": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "projects.read",
+      "scope": "own"
+    }
+  },
+  "/api/projects/[id]/transition": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "projects.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "projects.update",
+      "scope": "own"
+    }
+  },
+  "/api/projects": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "projects.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "projects.create",
+      "scope": "own"
+    }
+  },
+  "/api/registration/invite": {
+    "POST": {
+      "guard": "single-use-invitation",
+      "scope": "public-auth"
+    }
+  },
+  "/api/search": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "search.read",
+      "scope": "own"
+    }
+  },
+  "/api/settings/birthdays/[id]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "calendar.settings",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "calendar.settings",
+      "scope": "own"
+    }
+  },
+  "/api/settings/birthdays": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "calendar.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "calendar.settings",
+      "scope": "own"
+    }
+  },
+  "/api/settings/email": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "email.manage",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "email.manage",
+      "scope": "own"
+    }
+  },
+  "/api/settings/holidays/[id]": {
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "calendar.settings",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "calendar.settings",
+      "scope": "own"
+    }
+  },
+  "/api/settings/holidays": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "calendar.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "calendar.settings",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/activity": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/attachments/[attachmentId]/cleanup": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.files.manage",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/attachments/[attachmentId]/file": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.files.read",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/attachments/[attachmentId]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "work.files.manage",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "work.files.manage",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/attachments": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.files.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.files.manage",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/calendar": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/dates": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/details": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/focus": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/notes/[noteId]/revisions": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/notes/[noteId]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "work.delete",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/notes": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/project": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/recurrence": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/relationships": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "work.delete",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "work.delete",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/subtasks": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/timeline": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    }
+  },
+  "/api/todos/[id]/transition": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    }
+  },
+  "/api/todos": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "work.create",
+      "scope": "own"
+    }
+  },
+  "/api/todos/subtasks/[subtaskId]": {
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "work.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "work.delete",
+      "scope": "own"
+    }
+  },
+  "/api/users/quests": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "dashboard.read",
+      "scope": "own"
+    },
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "dashboard.read",
+      "scope": "own"
+    }
+  },
+  "/api/users": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "dashboard.read",
+      "scope": "own"
+    }
+  },
+  "/api/weekly-report/items": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "reports.read",
+      "scope": "own"
+    }
+  },
+  "/api/weekly-report/pdf": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "reports.export",
+      "scope": "own"
+    }
+  },
+  "/api/weekly-report": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "reports.read",
+      "scope": "own"
+    }
+  },
+  "/api/work-calendar": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "calendar.read",
+      "scope": "own"
+    }
+  },
+  "/api/work-contacts/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "people.read",
+      "scope": "own"
+    },
+    "PATCH": {
+      "guard": "requirePermission",
+      "capability": "people.manage",
+      "scope": "own"
+    }
+  },
+  "/api/work-contacts": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "people.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "people.manage",
+      "scope": "own"
+    }
+  },
+  "/api/work-items": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "work.read",
+      "scope": "own"
+    }
+  },
+  "/api/youtube/random": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "music.read",
+      "scope": "own"
+    }
+  },
+  "/api/youtube": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "music.read",
+      "scope": "own"
+    }
+  }
+}

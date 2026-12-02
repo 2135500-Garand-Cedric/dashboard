@@ -1,6 +1,6 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import TransactionHistory from "@/components/finance/TransactionHistory";
 export default async function ActivityPage() {
-  await requireOwnerPage();
+  await requirePagePermission("finance.read");
   return <TransactionHistory view="income" />;
 }

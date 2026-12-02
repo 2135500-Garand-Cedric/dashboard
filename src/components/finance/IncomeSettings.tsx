@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 
 import Link from "next/link";
 import TaskModal from "@/components/shared/TaskModal";
@@ -35,7 +36,11 @@ export default function IncomeSettings({
       : sourceType
         ? "income-source-types"
         : "deduction-types",
-    label = source ? "income source" : sourceType ? "income source type" : "deduction type";
+    label = source
+      ? "income source"
+      : sourceType
+        ? "income source type"
+        : "deduction type";
   const result = useFinanceData<{
     sources?: IncomeSource[];
     types?: DeductionType[];
@@ -64,18 +69,25 @@ export default function IncomeSettings({
     setBusy(true);
     setError("");
     try {
-      await financeRequest(`/api/finance/${endpoint}${editing === null ? "" : `/${editing}`}`, {
-        method: editing === null ? "POST" : "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, ...(source ? { typeId: Number(typeId) } : {}) }),
-      });
+      await financeRequest(
+        `/api/finance/${endpoint}${editing === null ? "" : `/${editing}`}`,
+        {
+          method: editing === null ? "POST" : "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            ...(source ? { typeId: Number(typeId) } : {}),
+          }),
+        },
+      );
       showMessage(
         `${source ? "Income source" : sourceType ? "Income source type" : "Deduction type"} saved.`,
       );
       reset();
       result.retry();
     } catch (error) {
-      const message = error instanceof Error ? error.message : `Could not save ${label}.`;
+      const message =
+        error instanceof Error ? error.message : `Could not save ${label}.`;
       setError(message);
       showMessage(message);
     } finally {
@@ -99,7 +111,8 @@ export default function IncomeSettings({
       );
       result.retry();
     } catch (error) {
-      const message = error instanceof Error ? error.message : `Could not update ${label}.`;
+      const message =
+        error instanceof Error ? error.message : `Could not update ${label}.`;
       setError(message);
       showMessage(message);
     } finally {
@@ -111,28 +124,41 @@ export default function IncomeSettings({
     <section className="min-w-0 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-semibold">
-          {source ? "Income sources" : sourceType ? "Income source types" : "Deduction types"}
+          {source
+            ? "Income sources"
+            : sourceType
+              ? "Income source types"
+              : "Deduction types"}
         </h2>
         <div className="flex flex-wrap gap-2">
-          <Link href="/finance/settings" className={`${settingsButton} border-card-border`}>
-            <ArrowLeftIcon className="h-4 w-4" aria-hidden="true" />
-            Finance settings
-          </Link>
-          <button
-            type="button"
-            disabled={busy || result.loading}
-            className={`${settingsButton} border-blue-500/40`}
-            onClick={() => {
-              reset();
-              setModalOpen(true);
-            }}
-          >
-            <PlusIcon className="h-4 w-4" aria-hidden="true" />
-            New {label}
-          </button>
+          <Can capability="finance.settings">
+            <Link
+              href="/finance/settings"
+              className={`${settingsButton} border-card-border`}
+            >
+              <ArrowLeftIcon className="h-4 w-4" aria-hidden="true" />
+              Finance settings
+            </Link>
+          </Can>
+          <Can capability="finance.settings">
+            <button
+              type="button"
+              disabled={busy || result.loading}
+              className={`${settingsButton} border-blue-500/40`}
+              onClick={() => {
+                reset();
+                setModalOpen(true);
+              }}
+            >
+              <PlusIcon className="h-4 w-4" aria-hidden="true" />
+              New {label}
+            </button>
+          </Can>
         </div>
       </div>
-      {result.error && <FinanceLoadError error={result.error} retry={result.retry} />}
+      {result.error && (
+        <FinanceLoadError error={result.error} retry={result.retry} />
+      )}
       {error && !modalOpen && (
         <p role="alert" className="text-rose-500">
           {error}
@@ -155,10 +181,18 @@ export default function IncomeSettings({
           )}
           <fieldset disabled={busy || result.loading} className="space-y-3">
             <label className="block space-y-1">
-              {source ? "Employer / source name" : sourceType ? "Type name" : "Deduction name"}
+              {source
+                ? "Employer / source name"
+                : sourceType
+                  ? "Type name"
+                  : "Deduction name"}
               <input
                 aria-label={
-                  source ? "Employer / source name" : sourceType ? "Type name" : "Deduction name"
+                  source
+                    ? "Employer / source name"
+                    : sourceType
+                      ? "Type name"
+                      : "Deduction name"
                 }
                 className={fieldClass}
                 required
@@ -189,9 +223,14 @@ export default function IncomeSettings({
               </label>
             )}
             <div className="mt-auto flex flex-wrap gap-2">
-              <button type="submit" className={`${settingsButton} border-blue-500/40`}>
+              <button
+                type="submit"
+                className={`${settingsButton} border-blue-500/40`}
+              >
                 <CheckIcon className="h-4 w-4" aria-hidden="true" />
-                {busy ? "Saving…" : `${editing === null ? "Add" : "Save"} ${label}`}
+                {busy
+                  ? "Saving…"
+                  : `${editing === null ? "Add" : "Save"} ${label}`}
               </button>
               <button
                 type="button"
@@ -207,12 +246,23 @@ export default function IncomeSettings({
       </TaskModal>
       {result.loading ? (
         <p role="status">
-          Loading {source ? "sources" : sourceType ? "income source types" : "deduction types"}…
+          Loading{" "}
+          {source
+            ? "sources"
+            : sourceType
+              ? "income source types"
+              : "deduction types"}
+          …
         </p>
       ) : (
         !items.length && (
           <p className="text-sm text-gray-400">
-            No {source ? "income sources" : sourceType ? "income source types" : "deduction types"}{" "}
+            No{" "}
+            {source
+              ? "income sources"
+              : sourceType
+                ? "income source types"
+                : "deduction types"}{" "}
             yet.
           </p>
         )
@@ -225,38 +275,42 @@ export default function IncomeSettings({
                 <p className="break-words font-medium">{item.name}</p>
                 {source && (
                   <p className="text-sm text-gray-400">
-                    {(item as IncomeSource).type?.name ?? (item as IncomeSource).kind}
+                    {(item as IncomeSource).type?.name ??
+                      (item as IncomeSource).kind}
                   </p>
                 )}
               </div>
               <FinanceStatus active={item.active} />
             </div>
             <div className="mt-auto flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                className={`${settingsButton} border-sky-500/40`}
-                aria-label={`Edit ${label} ${item.name}`}
-                onClick={() => {
-                  setEditing(item.id);
-                  setName(item.name);
-                  if (source)
-                    setTypeId(
-                      String(
-                        (item as IncomeSource).type?.id ??
-                          result.data?.sourceTypes?.find(
-                            (type) => type.legacyKind === (item as IncomeSource).kind,
-                          )?.id ??
-                          "",
-                      ),
-                    );
-                  setError("");
-                  setModalOpen(true);
-                }}
-              >
-                <PencilSquareIcon className="h-4 w-4" aria-hidden="true" />
-                Edit
-              </button>
+              <Can capability="finance.settings">
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={`${settingsButton} border-sky-500/40`}
+                  aria-label={`Edit ${label} ${item.name}`}
+                  onClick={() => {
+                    setEditing(item.id);
+                    setName(item.name);
+                    if (source)
+                      setTypeId(
+                        String(
+                          (item as IncomeSource).type?.id ??
+                            result.data?.sourceTypes?.find(
+                              (type) =>
+                                type.legacyKind === (item as IncomeSource).kind,
+                            )?.id ??
+                            "",
+                        ),
+                      );
+                    setError("");
+                    setModalOpen(true);
+                  }}
+                >
+                  <PencilSquareIcon className="h-4 w-4" aria-hidden="true" />
+                  Edit
+                </button>
+              </Can>
               <button
                 type="button"
                 disabled={busy}

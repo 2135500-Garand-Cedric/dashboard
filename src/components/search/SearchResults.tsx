@@ -1,4 +1,6 @@
 "use client";
+import { usePermissions } from "@/context/AccessContext";
+import { memberCanVisit } from "@/lib/accounts/capabilities";
 import Link from "next/link";
 import {
   BanknotesIcon,
@@ -10,7 +12,11 @@ import {
   UsersIcon,
   ArrowRightIcon,
 } from "@heroicons/react/24/outline";
-import { SEARCH_LABELS, SEARCH_SHORTCUTS, type SearchResponse } from "@/lib/search/types";
+import {
+  SEARCH_LABELS,
+  SEARCH_SHORTCUTS,
+  type SearchResponse,
+} from "@/lib/search/types";
 import { useSearch } from "./SearchProvider";
 
 const icons = {
@@ -45,10 +51,15 @@ function Highlight({ text, query }: { text: string; query: string }) {
 }
 export function SearchShortcuts() {
   const { close } = useSearch();
+  const permissions = usePermissions();
   return (
     <section aria-label="Go to page" className="space-y-2">
-      <h3 className="px-3 text-xs font-semibold uppercase tracking-wide text-muted">Go to page</h3>
-      {SEARCH_SHORTCUTS.map((item) => (
+      <h3 className="px-3 text-xs font-semibold uppercase tracking-wide text-muted">
+        Go to page
+      </h3>
+      {SEARCH_SHORTCUTS.filter((item) =>
+        memberCanVisit(item.href, permissions),
+      ).map((item) => (
         <Link
           key={item.href}
           href={item.href}
@@ -90,7 +101,9 @@ export default function SearchResults({
         role="alert"
         className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 p-4"
       >
-        <p className="text-sm text-amber-400">Search is temporarily unavailable.</p>
+        <p className="text-sm text-amber-400">
+          Search is temporarily unavailable.
+        </p>
         <button
           className="min-h-11 rounded-lg border border-card-border px-3 text-sm"
           onClick={retry}
@@ -139,7 +152,8 @@ export default function SearchResults({
                     samePage(event);
                   }}
                 >
-                  See all <span className="sr-only">{SEARCH_LABELS[group.kind]}</span>
+                  See all{" "}
+                  <span className="sr-only">{SEARCH_LABELS[group.kind]}</span>
                 </Link>
               )}
             </header>
@@ -170,7 +184,9 @@ export default function SearchResults({
                       <Icon
                         aria-hidden="true"
                         className="mt-1 h-5 w-5 shrink-0 text-sky-400"
-                        style={result.color ? { color: result.color } : undefined}
+                        style={
+                          result.color ? { color: result.color } : undefined
+                        }
                       />
                       <div className="min-w-0 flex-1 space-y-1">
                         <p className="break-words font-medium [overflow-wrap:anywhere]">

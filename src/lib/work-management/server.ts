@@ -1,3 +1,5 @@
+import { actorCan, assertCapability } from "@/lib/accounts/module-access.mjs";
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { saveRecurrenceInTransaction } from "./recurrence-server";
 import { recordSaveFailure } from "@/lib/audit/failure";
 import { prepareWorkAudit, finishWorkAudit } from "@/lib/audit/work";
@@ -12,10 +14,21 @@ import { readSnapshot, memoTaskRead } from "./read-snapshot";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
-import { OWNER_DATABASE_USER_ID } from "@/lib/owner-policy";
-import { WorkValidationError, workBody, workId, workText, type WorkCommand } from "./validation";
 
-import { parseWorkQuery, workQueryWhere, workQueryOrder, WORK_PAGE_SIZE } from "./query";
+import {
+  WorkValidationError,
+  workBody,
+  workId,
+  workText,
+  type WorkCommand,
+} from "./validation";
+
+import {
+  parseWorkQuery,
+  workQueryWhere,
+  workQueryOrder,
+  WORK_PAGE_SIZE,
+} from "./query";
 import { taskReference, isClosed } from "./types";
 import {
   TASK_FIELDS,
@@ -43,7 +56,9 @@ import { retireFollowUps } from "./date-lifecycle";
 
 import { validateNewMembership, appendProjectActivity } from "./project-core";
 
-export const WORK_USER_ID = OWNER_DATABASE_USER_ID;
+export function workUserId() {
+  return currentUserId();
+}
 type DB = Prisma.TransactionClient;
 export const todoInclude = {
   followUps: { where: { status: "ACTIVE" }, take: 1 },
@@ -54,7 +69,10 @@ export const todoInclude = {
   },
   parent: { select: taskStubSelect },
   requester: true,
-  affectedPeople: { include: { contact: true }, orderBy: { contactId: "asc" as const } },
+  affectedPeople: {
+    include: { contact: true },
+    orderBy: { contactId: "asc" as const },
+  },
   activityType: true,
   project: true,
   stage: true,
@@ -77,17 +95,27 @@ import {
 type TodoRow = Prisma.TodoGetPayload<{ include: typeof todoInclude }>;
 const todoDTO = (row: TodoRow, now = new Date()) => {
   const { prerequisites, parent, followUps, ...fields } = row;
-  const single = prerequisites.length === 1 ? prerequisites[0].prerequisite : null;
+  const single =
+    prerequisites.length === 1 ? prerequisites[0].prerequisite : null;
   return {
     ...fields,
-    project: row.project?.userId === WORK_USER_ID ? row.project : null,
+    project:
+      actorCan("projects.read") && row.project?.userId === workUserId()
+        ? row.project
+        : null,
     stage:
-      row.project?.userId === WORK_USER_ID && row.stage?.projectId === row.projectId
+      actorCan("projects.read") &&
+      row.project?.userId === workUserId() &&
+      row.stage?.projectId === row.projectId
         ? row.stage
         : null,
     timeZone: getAppTimeZone(),
     deadlineState: workDateState(
-      { date: row.deadlineDate, at: row.deadlineAt, timeZone: row.deadlineTimeZone },
+      {
+        date: row.deadlineDate,
+        at: row.deadlineAt,
+        timeZone: row.deadlineTimeZone,
+      },
       "deadline",
       now,
       getAppTimeZone(),
@@ -117,36 +145,55 @@ const todoDTO = (row: TodoRow, now = new Date()) => {
             : row.priorityLevel === "URGENT"
               ? null
               : row.priority,
-    requester: row.requester?.userId === WORK_USER_ID ? row.requester : null,
+    requester:
+      actorCan("people.read") && row.requester?.userId === workUserId()
+        ? row.requester
+        : null,
     affectedPeople: row.affectedPeople
-      .filter((link) => link.contact.userId === WORK_USER_ID)
+      .filter(
+        (link) =>
+          actorCan("people.read") && link.contact.userId === workUserId(),
+      )
       .map((link) => link.contact),
-    parent: parent?.userId === WORK_USER_ID ? graphStub(parent) : null,
+    parent: parent?.userId === workUserId() ? graphStub(parent) : null,
     dependsOnId: single?.id ?? null,
-    dependsOn: single?.userId === WORK_USER_ID ? graphStub(single) : null,
+    dependsOn: single?.userId === workUserId() ? graphStub(single) : null,
     legacyDependencyWritable: prerequisites.length < 2,
   };
 };
-export async function serializeTodos(db: DB, rows: TodoRow[], now = new Date()) {
+export async function serializeTodos(
+  db: DB,
+  rows: TodoRow[],
+  now = new Date(),
+) {
   const stats = await graphStats(
     db,
     rows.map((row) => row.id),
   );
   return rows.map((row) => {
     const detail = stats.get(row.id)!;
-    return { ...todoDTO(row, now), ...detail, isBlocked: detail.blockingCount > 0 };
+    return {
+      ...todoDTO(row, now),
+      ...detail,
+      isBlocked: detail.blockingCount > 0,
+    };
   });
 }
 // Every task/event/checklist writer takes the same transaction-scoped owner lock.
 // Read committed ensures a waiter validates the graph AFTER the prior commit.
-export async function workTransaction<T>(action: (db: DB) => Promise<T>): Promise<T> {
+export async function workTransaction<T>(
+  action: (db: DB) => Promise<T>,
+): Promise<T> {
   return prisma.$transaction(
     async (db) => {
-      await db.$executeRaw`SELECT pg_advisory_xact_lock(62019, ${WORK_USER_ID}::integer)`;
-      const owner = await db.user.findUnique({ where: { id: WORK_USER_ID }, select: { id: true } });
+      await db.$executeRaw`SELECT pg_advisory_xact_lock(62019, ${workUserId()}::integer)`;
+      const owner = await db.user.findUnique({
+        where: { id: workUserId() },
+        select: { id: true },
+      });
       if (!owner)
         throw new WorkValidationError(
-          "The configured application owner is missing. Restore or review the owner mapping.",
+          "Your account is unavailable. Sign in again.",
           409,
         );
       return action(db);
@@ -173,14 +220,21 @@ export async function mutation(
         operation,
         command.revision ?? null,
         input && typeof input === "object" && !Array.isArray(input)
-          ? Object.fromEntries(Object.entries(input).sort(([a], [b]) => a.localeCompare(b)))
+          ? Object.fromEntries(
+              Object.entries(input).sort(([a], [b]) => a.localeCompare(b)),
+            )
           : input,
       ]),
     )
     .digest("hex");
   return workTransaction(async (db) => {
     const previous = await db.workMutationReceipt.findUnique({
-      where: { userId_requestKey: { userId: WORK_USER_ID, requestKey: command.requestKey } },
+      where: {
+        userId_requestKey: {
+          userId: workUserId(),
+          requestKey: command.requestKey,
+        },
+      },
     });
     if (previous) {
       if (previous.fingerprint !== fingerprint)
@@ -191,11 +245,13 @@ export async function mutation(
       return previous.result;
     }
     const audit = await prepareWorkAudit(db, operation, input);
-    const result = JSON.parse(JSON.stringify(await action(db))) as Prisma.InputJsonValue;
+    const result = JSON.parse(
+      JSON.stringify(await action(db)),
+    ) as Prisma.InputJsonValue;
     await finishWorkAudit(db, operation, result, command.requestKey, audit);
     await db.workMutationReceipt.create({
       data: {
-        userId: WORK_USER_ID,
+        userId: workUserId(),
         requestKey: command.requestKey,
         fingerprint,
         operation,
@@ -223,7 +279,7 @@ export async function mutation(
 export async function todoRow(db: DB, id: number) {
   return memoTaskRead(db, "todoRow:" + id, async () => {
     const row = await db.todo.findFirst({
-      where: { id, userId: WORK_USER_ID },
+      where: { id, userId: workUserId() },
       include: todoInclude,
     });
     if (!row) throw new WorkValidationError("Task not found.", 404);
@@ -231,14 +287,14 @@ export async function todoRow(db: DB, id: number) {
   });
 }
 export async function listTodos(includeArchived = false) {
-  await ensureOccurrences(prisma, WORK_USER_ID);
+  await ensureOccurrences(prisma, workUserId());
   return prisma.$transaction(
     async (db) =>
       serializeTodos(
         db,
         await db.todo.findMany({
           where: {
-            userId: WORK_USER_ID,
+            userId: workUserId(),
             ...(includeArchived ? {} : { archivedAt: null }),
             ...(await recurrenceVisibility(db)).task,
           },
@@ -254,14 +310,16 @@ export async function getTodoInDb(db: DB, id: number) {
     const row = await todoRow(db, id);
     const [edges, supportingRecordCount] = await Promise.all([
       db.todoDependency.findMany({
-        where: { prerequisiteId: id, dependent: { userId: WORK_USER_ID } },
+        where: { prerequisiteId: id, dependent: { userId: workUserId() } },
         include: { dependent: { select: taskStubSelect } },
         orderBy: { dependentId: "asc" },
         take: 30,
       }),
       Promise.all([
-        db.workNote.count({ where: { todoId: id, userId: WORK_USER_ID } }),
-        db.workAttachment.count({ where: { todoId: id, userId: WORK_USER_ID } }),
+        db.workNote.count({ where: { todoId: id, userId: workUserId() } }),
+        db.workAttachment.count({
+          where: { todoId: id, userId: workUserId() },
+        }),
         db.workFollowUp.count({ where: { todoId: id } }),
         db.workKeyDate.count({ where: { todoId: id } }),
       ]).then((counts) => counts.reduce((sum, count) => sum + count, 0)),
@@ -274,17 +332,22 @@ export async function getTodoInDb(db: DB, id: number) {
   });
 }
 export async function getTodo(id: number) {
-  return prisma.$transaction((db) => getTodoInDb(db, id), { isolationLevel: "RepeatableRead" });
+  return prisma.$transaction((db) => getTodoInDb(db, id), {
+    isolationLevel: "RepeatableRead",
+  });
 }
 export async function searchWork(params: URLSearchParams) {
   const query = parseWorkQuery(params),
-    baseWhere = workQueryWhere(query, WORK_USER_ID);
-  await ensureOccurrences(prisma, WORK_USER_ID);
+    baseWhere = workQueryWhere(query, workUserId());
+  await ensureOccurrences(prisma, workUserId());
   return prisma.$transaction(
     async (db) => {
       const where = { AND: [baseWhere, (await recurrenceVisibility(db)).task] };
       const total = await db.todo.count({ where }),
-        page = Math.min(query.page, Math.max(1, Math.ceil(total / WORK_PAGE_SIZE)));
+        page = Math.min(
+          query.page,
+          Math.max(1, Math.ceil(total / WORK_PAGE_SIZE)),
+        );
       let orderIds: number[] | null = null;
       if (["deadline", "followup"].includes(query.sort)) {
         // Fetch only ordering scalars, then load the one paginated set of full records.
@@ -306,13 +369,21 @@ export async function searchWork(params: URLSearchParams) {
         const key = (row: (typeof candidates)[number]) => {
           const value =
             query.sort === "deadline"
-              ? { date: row.deadlineDate, at: row.deadlineAt, timeZone: row.deadlineTimeZone }
+              ? {
+                  date: row.deadlineDate,
+                  at: row.deadlineAt,
+                  timeZone: row.deadlineTimeZone,
+                }
               : (row.followUps[0] ?? { date: null, at: null, timeZone: null });
           const identity = JSON.stringify(value);
           if (!cache.has(identity))
             cache.set(
               identity,
-              dateSortInstant(value, query.sort as "deadline" | "followup", getAppTimeZone()),
+              dateSortInstant(
+                value,
+                query.sort as "deadline" | "followup",
+                getAppTimeZone(),
+              ),
             );
           return cache.get(identity)!;
         };
@@ -329,24 +400,35 @@ export async function searchWork(params: URLSearchParams) {
         where: orderIds ? { AND: [where, { id: { in: orderIds } }] } : where,
         include: todoInclude,
         orderBy: workQueryOrder(query.sort),
-        ...(orderIds ? {} : { skip: (page - 1) * WORK_PAGE_SIZE, take: WORK_PAGE_SIZE }),
+        ...(orderIds
+          ? {}
+          : { skip: (page - 1) * WORK_PAGE_SIZE, take: WORK_PAGE_SIZE }),
       });
       if (orderIds) {
         const rank = new Map(orderIds.map((id, index) => [id, index]));
         rows.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
       }
-      return { items: await serializeTodos(db, rows), total, page, pageSize: WORK_PAGE_SIZE };
+      return {
+        items: await serializeTodos(db, rows),
+        total,
+        page,
+        pageSize: WORK_PAGE_SIZE,
+      };
     },
     { isolationLevel: "RepeatableRead" },
   );
 }
 export async function listEvents() {
-  await ensureOccurrences(prisma, WORK_USER_ID);
+  await ensureOccurrences(prisma, workUserId());
   return prisma.$transaction(
     async (db) =>
       (
         await db.event.findMany({
-          where: { userId: WORK_USER_ID, ...(await recurrenceVisibility(db)).event },
+          where: {
+            userId: workUserId(),
+            ...(actorCan("work.read") ? {} : { kind: { not: "WORK_SESSION" } }),
+            ...(await recurrenceVisibility(db)).event,
+          },
           include: eventInclude,
           orderBy: { date: "asc" },
         })
@@ -358,7 +440,11 @@ export async function getEvent(id: number) {
   return eventDTO(await eventRow(prisma, id));
 }
 
-async function recordTaskActivity(db: DB, before: TodoRow | null, after: TodoRow) {
+async function recordTaskActivity(
+  db: DB,
+  before: TodoRow | null,
+  after: TodoRow,
+) {
   const changes = taskChanges(
     before as unknown as Record<string, unknown> | null,
     after as unknown as Record<string, unknown>,
@@ -389,7 +475,9 @@ export async function createTodo(value: unknown, command: WorkCommand) {
     body.acceptWorkaround !== undefined ||
     data.completionSummary
   )
-    throw new WorkValidationError("Create the task first, then close or archive it explicitly.");
+    throw new WorkValidationError(
+      "Create the task first, then close or archive it explicitly.",
+    );
   if (
     body.transitionToken !== undefined ||
     body.allowBlocked !== undefined ||
@@ -407,14 +495,24 @@ export async function createTodo(value: unknown, command: WorkCommand) {
   if (data.parentId == null && body.parentRevision !== undefined)
     throw new WorkValidationError("A parent revision requires a parent task.");
   if (isClosed(data.status ?? "NEW"))
-    throw new WorkValidationError("Create the task first, then close it explicitly.");
+    throw new WorkValidationError(
+      "Create the task first, then close it explicitly.",
+    );
   if (!data.title) throw new WorkValidationError("Enter a task title.");
   return mutation("todo:create", body, command, async (db) => {
     const firstDeadline =
-      body.firstDeadline === undefined ? null : parseWorkDate(body.firstDeadline, getAppTimeZone());
-    const project = await validateNewMembership(db, data.projectId, data.stageId);
+      body.firstDeadline === undefined
+        ? null
+        : parseWorkDate(body.firstDeadline, getAppTimeZone());
+    const project = await validateNewMembership(
+      db,
+      data.projectId,
+      data.stageId,
+    );
     const activityTypeId =
-      data.activityTypeId === undefined ? (project?.activityTypeId ?? null) : data.activityTypeId;
+      data.activityTypeId === undefined
+        ? (project?.activityTypeId ?? null)
+        : data.activityTypeId;
     await validateActivityType(db, activityTypeId);
     await validatePeople(db, body);
     const { dependsOnId, parentId, ...columns } = data;
@@ -429,7 +527,7 @@ export async function createTodo(value: unknown, command: WorkCommand) {
             }
           : {}),
         title: data.title!,
-        userId: WORK_USER_ID,
+        userId: workUserId(),
         activityTypeId,
         status: data.status ?? "NEW",
         priorityLevel: data.priorityLevel ?? "NORMAL",
@@ -450,19 +548,27 @@ export async function createTodo(value: unknown, command: WorkCommand) {
       });
     await replaceAffected(db, row.id, body);
     if (body.knowledgeArticleId != null) {
-      const article = await knowledgeArticleRow(db, workId(body.knowledgeArticleId));
+      const article = await knowledgeArticleRow(
+        db,
+        workId(body.knowledgeArticleId),
+      );
       await db.knowledgeTaskLink.create({
         data: {
           articleId: article.id,
           todoId: row.id,
-          userId: WORK_USER_ID,
-          actorGithubId: knowledgeActor,
+          userId: workUserId(),
+          actorGithubId:
+            workUserId() === 1 ? knowledgeActor : `user:${workUserId()}`,
         },
       });
-      await appendTaskActivity(db, row.id, "DOCUMENTATION_LINKED", { articleId: article.id });
+      await appendTaskActivity(db, row.id, "DOCUMENTATION_LINKED", {
+        articleId: article.id,
+      });
     }
-    if (body.occasion !== undefined) await linkOccasionTask(db, body.occasion, row.id);
-    if (body.recurrence != null) await attachRecurrence(db, "TASK", row.id, body.recurrence);
+    if (body.occasion !== undefined)
+      await linkOccasionTask(db, body.occasion, row.id);
+    if (body.recurrence != null)
+      await attachRecurrence(db, "TASK", row.id, body.recurrence);
     const created = await todoRow(db, row.id);
     await recordTaskActivity(db, null, created);
     if (created.projectId !== null) {
@@ -470,12 +576,18 @@ export async function createTodo(value: unknown, command: WorkCommand) {
         where: { id: created.projectId },
         data: { revision: { increment: 1 } },
       });
-      await appendProjectActivity(db, created.projectId, "TASK_ADDED", { taskId: created.id });
+      await appendProjectActivity(db, created.projectId, "TASK_ADDED", {
+        taskId: created.id,
+      });
     }
     return (await serializeTodos(db, [created]))[0];
   });
 }
-export async function patchTodo(id: number, value: unknown, command: WorkCommand) {
+export async function patchTodo(
+  id: number,
+  value: unknown,
+  command: WorkCommand,
+) {
   const body = workBody(value, TASK_FIELDS);
   return mutation(`todo:${id}:patch`, body, command, (db) =>
     patchTodoInTransaction(db, id, body, command),
@@ -495,15 +607,22 @@ export async function patchTodoInTransaction(
     body.occasion !== undefined ||
     body.knowledgeArticleId !== undefined
   )
-    throw new WorkValidationError("Use the repeating schedule controls to change recurrence.");
+    throw new WorkValidationError(
+      "Use the repeating schedule controls to change recurrence.",
+    );
   if (body.projectId !== undefined || body.stageId !== undefined)
-    throw new WorkValidationError("Use the project selector to move this task.");
+    throw new WorkValidationError(
+      "Use the project selector to move this task.",
+    );
   if (body.parentId !== undefined || body.parentRevision !== undefined)
     throw new WorkValidationError("Use Relationships to change a task parent.");
   if (
-    ["transitionToken", "allowBlocked", "overrideReason", "allowUnfinishedChildren"].some(
-      (key) => body[key] !== undefined,
-    ) &&
+    [
+      "transitionToken",
+      "allowBlocked",
+      "overrideReason",
+      "allowUnfinishedChildren",
+    ].some((key) => body[key] !== undefined) &&
     !["IN_PROGRESS", "DONE", "CANCELLED"].includes(String(body.status))
   )
     throw new WorkValidationError(
@@ -512,7 +631,10 @@ export async function patchTodoInTransaction(
   const row = await todoRow(db, id);
   version(row, command);
   if (body.priority === null && row.priorityLevel === "URGENT")
-    throw new WorkValidationError("Use the named priority when editing an Urgent task.", 409);
+    throw new WorkValidationError(
+      "Use the named priority when editing an Urgent task.",
+      409,
+    );
   const data = lifecycleData(row, parsed, body, new Date());
   await validateActivityType(db, data.activityTypeId, row.activityTypeId);
   await validatePeople(db, body, row);
@@ -522,13 +644,14 @@ export async function patchTodoInTransaction(
     delete data.dependsOnId;
   }
   const review =
-    body.status !== undefined && ["IN_PROGRESS", "DONE", "CANCELLED"].includes(status)
+    body.status !== undefined &&
+    ["IN_PROGRESS", "DONE", "CANCELLED"].includes(status)
       ? await validateTransition(db, id, status, body)
       : null;
   if (!isClosed(row.status) && isClosed(status)) await retireFollowUps(db, id);
   await replaceAffected(db, id, body);
   const updated = await db.todo.update({
-    where: { id, userId: WORK_USER_ID },
+    where: { id, userId: workUserId() },
     data: { ...data, revision: { increment: 1 } },
     include: todoInclude,
   });
@@ -548,7 +671,11 @@ export async function patchTodoInTransaction(
     await appendTaskActivity(db, id, "UNFINISHED_CHILDREN_ACKNOWLEDGED", {
       decision: {
         before: review.decision.unfinishedChildren,
-        after: { action: status, explicitlyAcknowledged: true, reviewedToken: review.token },
+        after: {
+          action: status,
+          explicitlyAcknowledged: true,
+          reviewedToken: review.token,
+        },
       },
     });
   return (await serializeTodos(db, [updated]))[0];
@@ -566,7 +693,9 @@ export async function deleteTodo(id: number, command: WorkCommand) {
         409,
       );
     if (
-      (await db.knowledgeTaskLink.count({ where: { todoId: id, userId: WORK_USER_ID } })) ||
+      (await db.knowledgeTaskLink.count({
+        where: { todoId: id, userId: workUserId() },
+      })) ||
       (await db.workNote.count({ where: { todoId: id } })) ||
       (await db.workAttachment.count({ where: { todoId: id } }))
     )
@@ -574,7 +703,10 @@ export async function deleteTodo(id: number, command: WorkCommand) {
         "Archive this task to preserve its documentation, notes, revisions and attachment history. Tasks with supporting records cannot be permanently deleted.",
         409,
       );
-    if (row.parentId !== null || (await db.todo.count({ where: { parentId: id } })))
+    if (
+      row.parentId !== null ||
+      (await db.todo.count({ where: { parentId: id } }))
+    )
       throw new WorkValidationError(
         "Unlink the parent and child tasks first, or archive this task. No tasks will be automatically reparented or deleted.",
         409,
@@ -583,19 +715,28 @@ export async function deleteTodo(id: number, command: WorkCommand) {
       (await db.todoDependency.count({
         where: { OR: [{ dependentId: id }, { prerequisiteId: id }] },
       })) ||
-      (await db.todoRelation.count({ where: { OR: [{ firstId: id }, { secondId: id }] } }))
+      (await db.todoRelation.count({
+        where: { OR: [{ firstId: id }, { secondId: id }] },
+      }))
     )
       throw new WorkValidationError(
         "Unlink the task relationships first, or archive it. Related tasks and dependency history will be preserved.",
         409,
       );
-    if (await db.event.count({ where: { linkedTodoId: id, userId: { not: WORK_USER_ID } } }))
+    if (
+      await db.event.count({
+        where: { linkedTodoId: id, userId: { not: workUserId() } },
+      })
+    )
       throw new WorkValidationError(
         "This task has an unexpected owner association. Review the inventory before deleting it.",
         409,
       );
     if (await db.workFocus.count({ where: { todoId: id } }))
-      throw new WorkValidationError("Archive this task to preserve its focus history.", 409);
+      throw new WorkValidationError(
+        "Archive this task to preserve its focus history.",
+        409,
+      );
     await detachTaskEvents(db, id);
     if (row.projectId !== null) {
       await db.workProject.update({
@@ -604,41 +745,62 @@ export async function deleteTodo(id: number, command: WorkCommand) {
       });
       await appendProjectActivity(db, row.projectId, "TASK_DELETED", {
         task: {
-          before: { id, reference: taskReference(id), title: row.title, stageId: row.stageId },
+          before: {
+            id,
+            reference: taskReference(id),
+            title: row.title,
+            stageId: row.stageId,
+          },
           after: null,
         },
       });
     }
     await appendTaskActivity(db, id, "DELETED", {
       task: {
-        before: { title: row.title, status: row.status, reference: taskReference(id) },
+        before: {
+          title: row.title,
+          status: row.status,
+          reference: taskReference(id),
+        },
         after: null,
       },
     });
     await db.todoAffectedContact.deleteMany({ where: { todoId: id } });
     await db.subtask.deleteMany({ where: { todoId: id } });
     await skipOccurrence(db, row);
-    await db.todo.delete({ where: { id, userId: WORK_USER_ID } });
+    await db.todo.delete({ where: { id, userId: workUserId() } });
     return { ok: true };
   });
 }
 
-export async function createSubtask(todoId: number, value: unknown, command: WorkCommand) {
+export async function createSubtask(
+  todoId: number,
+  value: unknown,
+  command: WorkCommand,
+) {
   const body = workBody(value, ["title"]),
     title = workText(body.title, "subtask title", 500)!;
-  return mutation(`todo:${todoId}:subtask:create`, body, command, async (db) => {
-    const parent = await todoRow(db, todoId);
-    version(parent, command);
-    const result = await db.subtask.create({ data: { title, todoId } });
-    await db.todo.update({
-      where: { id: todoId, userId: WORK_USER_ID },
-      data: { revision: { increment: 1 } },
-    });
-    await appendTaskActivity(db, todoId, "CHECKLIST_ADDED", {
-      checklist: { before: null, after: { id: result.id, title: result.title, done: result.done } },
-    });
-    return result;
-  });
+  return mutation(
+    `todo:${todoId}:subtask:create`,
+    body,
+    command,
+    async (db) => {
+      const parent = await todoRow(db, todoId);
+      version(parent, command);
+      const result = await db.subtask.create({ data: { title, todoId } });
+      await db.todo.update({
+        where: { id: todoId, userId: workUserId() },
+        data: { revision: { increment: 1 } },
+      });
+      await appendTaskActivity(db, todoId, "CHECKLIST_ADDED", {
+        checklist: {
+          before: null,
+          after: { id: result.id, title: result.title, done: result.done },
+        },
+      });
+      return result;
+    },
+  );
 }
 export async function changeSubtask(
   id: number,
@@ -648,39 +810,61 @@ export async function changeSubtask(
 ) {
   const body = workBody(value, ["title", "done"]);
   const data: { title?: string; done?: boolean } = {};
-  if (body.title !== undefined) data.title = workText(body.title, "subtask title", 500)!;
+  if (body.title !== undefined)
+    data.title = workText(body.title, "subtask title", 500)!;
   if (body.done !== undefined) {
     if (typeof body.done !== "boolean")
       throw new WorkValidationError("Completion must be true or false.");
     data.done = body.done;
   }
-  return mutation(`subtask:${id}:${remove ? "delete" : "patch"}`, body, command, async (db) => {
-    const row = await db.subtask.findFirst({ where: { id, todo: { userId: WORK_USER_ID } } });
-    if (!row) throw new WorkValidationError("Subtask not found.", 404);
-    version(row, command);
-    const result = remove
-      ? (await db.subtask.delete({ where: { id } }), { success: true })
-      : await db.subtask.update({ where: { id }, data: { ...data, revision: { increment: 1 } } });
-    await db.todo.update({
-      where: { id: row.todoId, userId: WORK_USER_ID },
-      data: { revision: { increment: 1 } },
-    });
-    await appendTaskActivity(db, row.todoId, remove ? "CHECKLIST_REMOVED" : "CHECKLIST_UPDATED", {
-      checklist: {
-        before: { id: row.id, title: row.title, done: row.done },
-        after: remove
-          ? null
-          : { id: row.id, title: data.title ?? row.title, done: data.done ?? row.done },
-      },
-    });
-    return result;
-  });
+  return mutation(
+    `subtask:${id}:${remove ? "delete" : "patch"}`,
+    body,
+    command,
+    async (db) => {
+      const row = await db.subtask.findFirst({
+        where: { id, todo: { userId: workUserId() } },
+      });
+      if (!row) throw new WorkValidationError("Subtask not found.", 404);
+      version(row, command);
+      const result = remove
+        ? (await db.subtask.delete({ where: { id } }), { success: true })
+        : await db.subtask.update({
+            where: { id },
+            data: { ...data, revision: { increment: 1 } },
+          });
+      await db.todo.update({
+        where: { id: row.todoId, userId: workUserId() },
+        data: { revision: { increment: 1 } },
+      });
+      await appendTaskActivity(
+        db,
+        row.todoId,
+        remove ? "CHECKLIST_REMOVED" : "CHECKLIST_UPDATED",
+        {
+          checklist: {
+            before: { id: row.id, title: row.title, done: row.done },
+            after: remove
+              ? null
+              : {
+                  id: row.id,
+                  title: data.title ?? row.title,
+                  done: data.done ?? row.done,
+                },
+          },
+        },
+      );
+      return result;
+    },
+  );
 }
 export async function createEvent(value: unknown, command: WorkCommand) {
   const body = workBody(value, EVENT_FIELDS),
     data = parseEventFields(body);
   if (body.completed !== undefined || body.linkedTodoId !== undefined)
-    throw new WorkValidationError("Create the event first, then complete or link it explicitly.");
+    throw new WorkValidationError(
+      "Create the event first, then complete or link it explicitly.",
+    );
   if (!data.title) throw new WorkValidationError("Enter an event title.");
   return mutation("event:create", body, command, async (db) => {
     checkEventTimes({
@@ -692,7 +876,7 @@ export async function createEvent(value: unknown, command: WorkCommand) {
       allDayEnd: data.allDayEnd ?? null,
     });
     const row = await db.event.create({
-      data: { ...data, title: String(data.title), userId: WORK_USER_ID },
+      data: { ...data, title: String(data.title), userId: workUserId() },
       include: eventInclude,
     });
     checkEventTimes(row);
@@ -705,11 +889,16 @@ export async function createEvent(value: unknown, command: WorkCommand) {
     await appendEventActivity(db, row.id, "CREATED", {
       event: { before: null, after: eventDTO(row) },
     });
-    if (body.recurrence != null) await attachRecurrence(db, "EVENT", row.id, body.recurrence);
+    if (body.recurrence != null)
+      await attachRecurrence(db, "EVENT", row.id, body.recurrence);
     return eventDTO(await eventRow(db, row.id));
   });
 }
-export async function patchEvent(id: number, value: unknown, command: WorkCommand) {
+export async function patchEvent(
+  id: number,
+  value: unknown,
+  command: WorkCommand,
+) {
   const body = workBody(value, [...EVENT_FIELDS, "scope", "seriesRevision"]),
     data = parseEventFields(body);
   const scope = body.scope ?? "CURRENT";
@@ -724,22 +913,36 @@ export async function patchEvent(id: number, value: unknown, command: WorkComman
     version(row, command);
     if (scope === "SERIES" && !row.recurrence)
       throw new WorkValidationError("This event does not belong to a series.");
-    if (row.recurrence && (body.seriesRevision !== undefined || scope === "SERIES"))
-      version(row.recurrence, { ...command, revision: workId(body.seriesRevision) });
+    if (
+      row.recurrence &&
+      (body.seriesRevision !== undefined || scope === "SERIES")
+    )
+      version(row.recurrence, {
+        ...command,
+        revision: workId(body.seriesRevision),
+      });
     if (row.recurrence && body.recurrence !== undefined && scope !== "SERIES")
-      throw new WorkValidationError("Choose the entire series to change the repeating schedule.");
-    if (row.conversions.some((item) => item.mode === "PLACEHOLDER") && body.kind === "WORK_SESSION")
+      throw new WorkValidationError(
+        "Choose the entire series to change the repeating schedule.",
+      );
+    if (
+      row.conversions.some((item) => item.mode === "PLACEHOLDER") &&
+      body.kind === "WORK_SESSION"
+    )
       throw new WorkValidationError(
         "Undo the placeholder conversion before turning this event into a session.",
         409,
       );
     checkEventTimes({ ...row, ...data });
     const updated = await db.event.update({
-      where: { id, userId: WORK_USER_ID },
+      where: { id, userId: workUserId() },
       data: {
         ...data,
         ...(row.recurrenceId
-          ? { recurrenceException: scope === "CURRENT" || row.recurrenceException }
+          ? {
+              recurrenceException:
+                scope === "CURRENT" || row.recurrenceException,
+            }
           : {}),
         revision: { increment: 1 },
       },
@@ -749,7 +952,8 @@ export async function patchEvent(id: number, value: unknown, command: WorkComman
     if (body.links !== undefined)
       await writeEventLinks(db, id, parseEventLinks(body.links), updated.kind);
     else if (body.linkedTodoId !== undefined) {
-      if (body.linkedTodoId !== null) await todoRow(db, workId(body.linkedTodoId));
+      if (body.linkedTodoId !== null)
+        await todoRow(db, workId(body.linkedTodoId));
       await legacyEventLink(
         db,
         updated,
@@ -767,8 +971,10 @@ export async function patchEvent(id: number, value: unknown, command: WorkComman
     });
     for (const link of row.taskLinks)
       if (
-        link.todo.userId === WORK_USER_ID &&
-        (body.date !== undefined || body.endDate !== undefined || body.timing !== undefined)
+        link.todo.userId === workUserId() &&
+        (body.date !== undefined ||
+          body.endDate !== undefined ||
+          body.timing !== undefined)
       )
         await appendTaskActivity(db, link.todoId, "EVENT_RESCHEDULED", {
           event: {
@@ -792,7 +998,7 @@ export async function patchEvent(id: number, value: unknown, command: WorkComman
       await attachRecurrence(db, "EVENT", id, body.recurrence);
     } else if (row.recurrence && scope === "SERIES") {
       const series = await db.recurrenceSeries.findFirstOrThrow({
-        where: { id: row.recurrence.id, userId: WORK_USER_ID },
+        where: { id: row.recurrence.id, userId: workUserId() },
       });
       const scheduleChanged =
         body.timing !== undefined ||
@@ -800,12 +1006,22 @@ export async function patchEvent(id: number, value: unknown, command: WorkComman
         body.endDate !== undefined ||
         body.recurrence !== undefined;
       const shared: Record<string, unknown> = {};
-      for (const key of ["title", "description", "type", "kind", "reminderMinutes"] as const)
+      for (const key of [
+        "title",
+        "description",
+        "type",
+        "kind",
+        "reminderMinutes",
+      ] as const)
         if (data[key] !== undefined) shared[key] = data[key];
       if (scheduleChanged) {
         const rule =
           body.recurrence === undefined
-            ? { frequency: series.frequency, until: series.until, active: series.active }
+            ? {
+                frequency: series.frequency,
+                until: series.until,
+                active: series.active,
+              }
             : workBody(body.recurrence, ["frequency", "until"]);
         await saveRecurrenceInTransaction(
           db,
@@ -830,10 +1046,12 @@ export async function patchEvent(id: number, value: unknown, command: WorkComman
               data: { ...templateData, ...shared },
               ...(body.links !== undefined
                 ? {
-                    links: parseEventLinks(body.links).map(({ todoId, role }) => ({
-                      todoId,
-                      role,
-                    })),
+                    links: parseEventLinks(body.links).map(
+                      ({ todoId, role }) => ({
+                        todoId,
+                        role,
+                      }),
+                    ),
                   }
                 : {}),
             } as Prisma.InputJsonObject,
@@ -841,19 +1059,27 @@ export async function patchEvent(id: number, value: unknown, command: WorkComman
         });
       }
       const copies = await db.event.findMany({
-        where: { userId: WORK_USER_ID, recurrenceId: series.id, id: { not: id } },
+        where: {
+          userId: workUserId(),
+          recurrenceId: series.id,
+          id: { not: id },
+        },
         include: eventInclude,
       });
       for (const copy of copies) {
         const changes = Object.fromEntries(
           Object.entries(shared).filter(
-            ([key, value]) => (copy as unknown as Record<string, unknown>)[key] !== value,
+            ([key, value]) =>
+              (copy as unknown as Record<string, unknown>)[key] !== value,
           ),
         );
         const links =
           body.links === undefined
             ? null
-            : parseEventLinks(body.links).map(({ todoId, role }) => ({ todoId, role }));
+            : parseEventLinks(body.links).map(({ todoId, role }) => ({
+                todoId,
+                role,
+              }));
         const changedLinks =
           links !== null &&
           JSON.stringify(links.slice().sort((a, b) => a.todoId - b.todoId)) !==
@@ -869,7 +1095,12 @@ export async function patchEvent(id: number, value: unknown, command: WorkComman
           data: { ...changes, revision: { increment: 1 } },
         });
         if (changedLinks)
-          await writeEventLinks(db, copy.id, links!, String(shared.kind ?? copy.kind));
+          await writeEventLinks(
+            db,
+            copy.id,
+            links!,
+            String(shared.kind ?? copy.kind),
+          );
         else if (changes.kind !== undefined)
           await writeEventLinks(
             db,
@@ -878,7 +1109,10 @@ export async function patchEvent(id: number, value: unknown, command: WorkComman
             String(changes.kind),
           );
         await appendEventActivity(db, copy.id, "SERIES_UPDATED", {
-          event: { before: eventDTO(copy), after: eventDTO(await eventRow(db, copy.id)) },
+          event: {
+            before: eventDTO(copy),
+            after: eventDTO(await eventRow(db, copy.id)),
+          },
         });
       }
     }
@@ -889,48 +1123,68 @@ export async function deleteEvent(id: number, command: WorkCommand) {
   return mutation(`event:${id}:delete`, null, command, async (db) => {
     const row = await eventRow(db, id);
     version(row, command);
-    await appendEventActivity(db, id, "DELETED", { event: { before: eventDTO(row), after: null } });
+    await appendEventActivity(db, id, "DELETED", {
+      event: { before: eventDTO(row), after: null },
+    });
     await removeEventLinks(db, row);
     await skipOccurrence(db, row);
-    await db.event.delete({ where: { id, userId: WORK_USER_ID } });
+    await db.event.delete({ where: { id, userId: workUserId() } });
     return { success: true };
   });
 }
 export async function taskActivity(id: number) {
   await todoRow(prisma, id);
   return prisma.workActivity.findMany({
-    where: { userId: WORK_USER_ID, todoId: id },
+    where: { userId: workUserId(), todoId: id },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 100,
   });
 }
 function affectedIds(body: Record<string, unknown>): number[] | undefined {
   if (body.affectedContactIds === undefined) return undefined;
-  if (!Array.isArray(body.affectedContactIds) || body.affectedContactIds.length > 30)
+  if (
+    !Array.isArray(body.affectedContactIds) ||
+    body.affectedContactIds.length > 30
+  )
     throw new WorkValidationError("Choose at most 30 affected people.");
   const ids = body.affectedContactIds.map(workId);
   if (new Set(ids).size !== ids.length)
     throw new WorkValidationError("Choose each affected person only once.");
   return ids;
 }
-async function validatePeople(db: DB, body: Record<string, unknown>, previous?: TodoRow) {
+async function validatePeople(
+  db: DB,
+  body: Record<string, unknown>,
+  previous?: TodoRow,
+) {
   const links = affectedIds(body),
-    prior = new Set(previous?.affectedPeople.map((link) => link.contactId) ?? []);
+    prior = new Set(
+      previous?.affectedPeople.map((link) => link.contactId) ?? [],
+    );
   const assignments = [
     ...(["requesterId"] as const)
       .filter((key) => body[key] != null)
-      .map((key) => ({ id: workId(body[key]), existing: previous?.[key] === body[key] })),
+      .map((key) => ({
+        id: workId(body[key]),
+        existing: previous?.[key] === body[key],
+      })),
     ...(links ?? []).map((id) => ({ id, existing: prior.has(id) })),
   ];
   for (const assignment of assignments) {
     const contact = await db.workContact.findFirst({
-      where: { id: assignment.id, userId: WORK_USER_ID },
+      where: { id: assignment.id, userId: workUserId() },
     });
     if (!contact || (!contact.active && !assignment.existing))
-      throw new WorkValidationError("Choose an active contact belonging to the application owner.");
+      throw new WorkValidationError(
+        "Choose an active contact belonging to the application owner.",
+      );
   }
 }
-async function replaceAffected(db: DB, todoId: number, body: Record<string, unknown>) {
+async function replaceAffected(
+  db: DB,
+  todoId: number,
+  body: Record<string, unknown>,
+) {
   const ids = affectedIds(body);
   if (ids === undefined) return;
   await db.todoAffectedContact.deleteMany({ where: { todoId } });
@@ -940,7 +1194,14 @@ async function replaceAffected(db: DB, todoId: number, body: Record<string, unkn
     });
 }
 function contactData(value: unknown) {
-  const body = workBody(value, ["name", "company", "email", "phone", "notes", "active"]);
+  const body = workBody(value, [
+    "name",
+    "company",
+    "email",
+    "phone",
+    "notes",
+    "active",
+  ]);
   const data: {
     name?: string;
     company?: string | null;
@@ -952,16 +1213,22 @@ function contactData(value: unknown) {
   if (body.name !== undefined)
     data.name = workText(body.name, "contact name", 120)!.normalize("NFC");
   if (body.company !== undefined)
-    data.company = workText(body.company, "contact company", 120, true)?.trim() || null;
+    data.company =
+      workText(body.company, "contact company", 120, true)?.trim() || null;
   if (body.email !== undefined) {
-    data.email = workText(body.email, "email address", 254, true)?.trim() || null;
-    if (data.email && !/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(data.email))
+    data.email =
+      workText(body.email, "email address", 254, true)?.trim() || null;
+    if (
+      data.email &&
+      !/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(data.email)
+    )
       throw new WorkValidationError("Enter a valid email address.");
   }
   if (body.phone !== undefined)
     data.phone = workText(body.phone, "phone number", 40, true)?.trim() || null;
   if (body.notes !== undefined)
-    data.notes = workText(body.notes, "person notes", 2000, true)?.trim() || null;
+    data.notes =
+      workText(body.notes, "person notes", 2000, true)?.trim() || null;
   if (body.active !== undefined) {
     if (typeof body.active !== "boolean")
       throw new WorkValidationError("Active must be true or false.");
@@ -971,10 +1238,11 @@ function contactData(value: unknown) {
 }
 export async function listWorkContacts(params: URLSearchParams) {
   const q = (params.get("q") || "").trim();
-  if (q.length > 120) throw new WorkValidationError("Contact search is too long.");
+  if (q.length > 120)
+    throw new WorkValidationError("Contact search is too long.");
   const page = params.has("page") ? workId(params.get("page")) : 1;
   const where = {
-    userId: WORK_USER_ID,
+    userId: workUserId(),
     ...(q
       ? {
           OR: [
@@ -998,7 +1266,9 @@ export async function listWorkContacts(params: URLSearchParams) {
   });
 }
 export async function getWorkContact(id: number) {
-  const row = await prisma.workContact.findFirst({ where: { id, userId: WORK_USER_ID } });
+  const row = await prisma.workContact.findFirst({
+    where: { id, userId: workUserId() },
+  });
   if (!row) throw new WorkValidationError("Contact not found.", 404);
   return row;
 }
@@ -1006,17 +1276,25 @@ export async function createWorkContact(value: unknown, command: WorkCommand) {
   const { body, data } = contactData(value);
   if (!data.name) throw new WorkValidationError("Enter a contact name.");
   return mutation("contact:create", body, command, (db) =>
-    db.workContact.create({ data: { ...data, name: data.name!, userId: WORK_USER_ID } }),
+    db.workContact.create({
+      data: { ...data, name: data.name!, userId: workUserId() },
+    }),
   );
 }
-export async function patchWorkContact(id: number, value: unknown, command: WorkCommand) {
+export async function patchWorkContact(
+  id: number,
+  value: unknown,
+  command: WorkCommand,
+) {
   const { body, data } = contactData(value);
   return mutation(`contact:${id}:patch`, body, command, async (db) => {
-    const row = await db.workContact.findFirst({ where: { id, userId: WORK_USER_ID } });
+    const row = await db.workContact.findFirst({
+      where: { id, userId: workUserId() },
+    });
     if (!row) throw new WorkValidationError("Contact not found.", 404);
     version(row, command);
     return db.workContact.update({
-      where: { id, userId: WORK_USER_ID },
+      where: { id, userId: workUserId() },
       data: { ...data, revision: { increment: 1 } },
     });
   });

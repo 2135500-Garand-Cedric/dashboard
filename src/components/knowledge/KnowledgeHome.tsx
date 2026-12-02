@@ -1,4 +1,6 @@
 "use client";
+import Can from "@/components/accounts/Can";
+import { useCapability } from "@/context/AccessContext";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import TaskModal from "@/components/shared/TaskModal";
@@ -28,6 +30,7 @@ import {
 } from "./shared";
 import { savePrivateFile } from "./files";
 export default function KnowledgeHome() {
+  const published = useCapability("knowledge.published.read");
   const incoming = useSearchParams().get("folder");
   const defaults = {
     q: "",
@@ -71,14 +74,21 @@ export default function KnowledgeHome() {
     );
   }, [incoming, setFilters]);
   useEffect(() => {
-    if (!incoming || !folders.data || resolvedIncoming.current === incoming) return;
+    if (!incoming || !folders.data || resolvedIncoming.current === incoming)
+      return;
     resolvedIncoming.current = incoming;
     const folder = folders.data.find((row) => String(row.id) === incoming);
     if (folder?.effectiveArchived)
-      setFilters((old) => (old.folder === incoming ? { ...old, archived: true } : old));
+      setFilters((old) =>
+        old.folder === incoming ? { ...old, archived: true } : old,
+      );
   }, [incoming, folders.data, setFilters]);
-  const selected = folders.data?.find((row) => String(row.id) === filters.folder);
-  const path = folders.data ? folderPath(folders.data, selected?.id ?? null) : [];
+  const selected = folders.data?.find(
+    (row) => String(row.id) === filters.folder,
+  );
+  const path = folders.data
+    ? folderPath(folders.data, selected?.id ?? null)
+    : [];
   function chooseFolder(folder: string) {
     const row = folders.data?.find((item) => String(item.id) === folder);
     setFilters((old) => ({
@@ -123,7 +133,8 @@ export default function KnowledgeHome() {
   const children =
     folders.data?.filter(
       (row) =>
-        row.parentId === (selected?.id ?? null) && (filters.archived || !row.effectiveArchived),
+        row.parentId === (selected?.id ?? null) &&
+        (filters.archived || !row.effectiveArchived),
     ) || [];
   const [downloadError, setDownloadError] = useState(""),
     [downloading, setDownloading] = useState(false);
@@ -140,39 +151,53 @@ export default function KnowledgeHome() {
   const { data, error, reload } = useKnowledgeRead<Page<ArticleSummary>>(
     `/api/knowledge?${params}`,
   );
-  const tags = useKnowledgeRead<{ id: number; name: string }[]>("/api/knowledge/tags");
+  const tags = useKnowledgeRead<{ id: number; name: string }[]>(
+    "/api/knowledge/tags",
+  );
   function filter(change: Partial<typeof filters>) {
     setFilters((old) => ({ ...old, ...change, page: 1 }));
   }
   return (
     <div className="space-y-5 pt-10 md:pt-0">
       <header className="flex flex-wrap items-center justify-between gap-3">
+        {published && (
+          <Link href="/knowledge/published" className={button}>
+            Published articles
+          </Link>
+        )}
         <h1 className="flex items-center gap-3 text-3xl font-bold">
           <BookOpenIcon className="h-8 w-8 text-blue-400" />
           Knowledge
         </h1>
         <div className="flex flex-wrap gap-2">
-          <button className={`${button} lg:hidden`} onClick={() => setNavigationOpen(true)}>
+          <button
+            className={`${button} lg:hidden`}
+            onClick={() => setNavigationOpen(true)}
+          >
             <FolderIcon className="h-5 w-5" />
             Folders
           </button>
           <Link href="/knowledge/templates" className={button}>
             Templates
           </Link>
-          <button className={button} onClick={createFolder}>
-            New folder
-          </button>
-          <Link
-            href={
-              selected && !selected.effectiveArchived
-                ? `/knowledge/new?folder=${selected.id}`
-                : "/knowledge/new"
-            }
-            className={primary}
-          >
-            <PlusIcon className="h-5 w-5" />
-            New article
-          </Link>
+          <Can capability="knowledge.update">
+            <button className={button} onClick={createFolder}>
+              New folder
+            </button>
+          </Can>
+          <Can capability="knowledge.create">
+            <Link
+              href={
+                selected && !selected.effectiveArchived
+                  ? `/knowledge/new?folder=${selected.id}`
+                  : "/knowledge/new"
+              }
+              className={primary}
+            >
+              <PlusIcon className="h-5 w-5" />
+              New article
+            </Link>
+          </Can>
         </div>
       </header>
       <div className="grid items-start gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
@@ -183,7 +208,10 @@ export default function KnowledgeHome() {
               aria-label="Folder breadcrumbs"
               className="flex flex-wrap items-center gap-2 text-sm"
             >
-              <button className="text-blue-300" onClick={() => chooseCollection("all")}>
+              <button
+                className="text-blue-300"
+                onClick={() => chooseCollection("all")}
+              >
                 Knowledge
               </button>
               {filters.folder === "unfiled" ? (
@@ -227,7 +255,8 @@ export default function KnowledgeHome() {
           </div>
           {selected?.effectiveArchived && (
             <p className="rounded-lg border border-amber-500/30 p-3 text-sm text-amber-300">
-              This folder is archived. Its articles and subfolders are preserved.
+              This folder is archived. Its articles and subfolders are
+              preserved.
             </p>
           )}
           {!filters.q &&
@@ -241,7 +270,10 @@ export default function KnowledgeHome() {
                     key={folder.id}
                     onClick={() => chooseFolder(String(folder.id))}
                   >
-                    <FolderSymbol folder={folder} className="h-7 w-7 shrink-0" />
+                    <FolderSymbol
+                      folder={folder}
+                      className="h-7 w-7 shrink-0"
+                    />
                     <span className="min-w-0 break-words font-medium">
                       {folder.name}
                       {folder.effectiveArchived ? " · Archived" : ""}
@@ -268,7 +300,8 @@ export default function KnowledgeHome() {
               onClick={() => setFilters((old) => ({ ...old, open: !old.open }))}
             >
               <AdjustmentsHorizontalIcon className="h-5 w-5" />
-              Search & filters{filters.type || filters.tag || filters.archived ? " •" : ""}
+              Search & filters
+              {filters.type || filters.tag || filters.archived ? " •" : ""}
             </button>
           </div>
           {filters.folder && filters.q && (
@@ -276,7 +309,9 @@ export default function KnowledgeHome() {
               <input
                 type="checkbox"
                 checked={filters.withinFolder}
-                onChange={(event) => filter({ withinFolder: event.target.checked })}
+                onChange={(event) =>
+                  filter({ withinFolder: event.target.checked })
+                }
               />
               Search only this folder and its subfolders
             </label>
@@ -318,7 +353,9 @@ export default function KnowledgeHome() {
                 <select
                   className={input}
                   value={filters.archived ? "archived" : "active"}
-                  onChange={(event) => filter({ archived: event.target.value === "archived" })}
+                  onChange={(event) =>
+                    filter({ archived: event.target.value === "archived" })
+                  }
                 >
                   <option value="active">Active</option>
                   <option value="archived">Archived</option>
@@ -341,24 +378,31 @@ export default function KnowledgeHome() {
                 >
                   Clear filters
                 </button>
-                <button
-                  className={button}
-                  disabled={downloading}
-                  onClick={async () => {
-                    setDownloading(true);
-                    setDownloadError("");
-                    try {
-                      await savePrivateFile("/api/knowledge/export", "knowledge.zip");
-                    } catch (err) {
-                      setDownloadError(err instanceof Error ? err.message : "Export failed.");
-                    } finally {
-                      setDownloading(false);
-                    }
-                  }}
-                >
-                  <ArrowDownTrayIcon className="h-4 w-4" />
-                  Export all
-                </button>
+                <Can capability="knowledge.export">
+                  <button
+                    className={button}
+                    disabled={downloading}
+                    onClick={async () => {
+                      setDownloading(true);
+                      setDownloadError("");
+                      try {
+                        await savePrivateFile(
+                          "/api/knowledge/export",
+                          "knowledge.zip",
+                        );
+                      } catch (err) {
+                        setDownloadError(
+                          err instanceof Error ? err.message : "Export failed.",
+                        );
+                      } finally {
+                        setDownloading(false);
+                      }
+                    }}
+                  >
+                    <ArrowDownTrayIcon className="h-4 w-4" />
+                    Export all
+                  </button>
+                </Can>
               </div>
             </div>
           )}
@@ -414,12 +458,19 @@ export default function KnowledgeHome() {
                   </Link>
                 ))}
               </div>
-              <Paging {...data} onPage={(page) => setFilters((old) => ({ ...old, page }))} />
+              <Paging
+                {...data}
+                onPage={(page) => setFilters((old) => ({ ...old, page }))}
+              />
             </>
           )}
         </div>
       </div>
-      <TaskModal open={navigationOpen} title="Folders" onClose={() => setNavigationOpen(false)}>
+      <TaskModal
+        open={navigationOpen}
+        title="Folders"
+        onClose={() => setNavigationOpen(false)}
+      >
         {navigation}
       </TaskModal>
       <FolderManager
@@ -438,7 +489,8 @@ export default function KnowledgeHome() {
             collection: "all",
             archived:
               !!folder.archivedAt ||
-              !!folders.data?.find((row) => row.id === folder.parentId)?.effectiveArchived,
+              !!folders.data?.find((row) => row.id === folder.parentId)
+                ?.effectiveArchived,
             page: 1,
           }));
         }}

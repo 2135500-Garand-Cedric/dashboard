@@ -1,7 +1,11 @@
 "use client";
+import Can from "@/components/accounts/Can";
 
 import { useState, type FormEvent } from "react";
-import { type CategoryType, type FinanceCategory } from "@/lib/finance/validation";
+import {
+  type CategoryType,
+  type FinanceCategory,
+} from "@/lib/finance/validation";
 import Link from "next/link";
 import TaskModal from "@/components/shared/TaskModal";
 import {
@@ -24,7 +28,11 @@ import {
   useFinanceData,
 } from "./shared";
 
-const emptyCategory = () => ({ name: "", type: "EXPENSE" as CategoryType, active: true });
+const emptyCategory = () => ({
+  name: "",
+  type: "EXPENSE" as CategoryType,
+  active: true,
+});
 
 export default function CategoriesManager() {
   const { data, setData, loading, error, retry } = useFinanceData<{
@@ -50,7 +58,9 @@ export default function CategoriesManager() {
     setActionError("");
     try {
       const { category } = await financeRequest<{ category: FinanceCategory }>(
-        editingId === null ? "/api/finance/categories" : `/api/finance/categories/${editingId}`,
+        editingId === null
+          ? "/api/finance/categories"
+          : `/api/finance/categories/${editingId}`,
         {
           method: editingId === null ? "POST" : "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -59,16 +69,21 @@ export default function CategoriesManager() {
       );
       setData((current) => ({
         categories: [
-          ...(current?.categories ?? []).filter((item) => item.id !== category.id),
+          ...(current?.categories ?? []).filter(
+            (item) => item.id !== category.id,
+          ),
           category,
         ].sort((a, b) => a.name.localeCompare(b.name)),
       }));
       showMessage(
-        editingId === null ? "Category created successfully." : "Category updated successfully.",
+        editingId === null
+          ? "Category created successfully."
+          : "Category updated successfully.",
       );
       reset();
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to save the category.";
+      const message =
+        error instanceof Error ? error.message : "Unable to save the category.";
       setActionError(message);
       showMessage(message);
     } finally {
@@ -77,26 +92,33 @@ export default function CategoriesManager() {
   }
 
   async function change(category: FinanceCategory, remove = false) {
-    if (busy || (remove && !window.confirm(`Delete the category “${category.name}”?`))) return;
+    if (
+      busy ||
+      (remove && !window.confirm(`Delete the category “${category.name}”?`))
+    )
+      return;
     setBusy(true);
     setActionError("");
     try {
       if (remove) {
-        await financeRequest(`/api/finance/categories/${category.id}`, { method: "DELETE" });
+        await financeRequest(`/api/finance/categories/${category.id}`, {
+          method: "DELETE",
+        });
         setData((current) => ({
-          categories: (current?.categories ?? []).filter((item) => item.id !== category.id),
+          categories: (current?.categories ?? []).filter(
+            (item) => item.id !== category.id,
+          ),
         }));
         if (editingId === category.id) reset();
         showMessage("Category deleted.");
       } else {
-        const { category: updated } = await financeRequest<{ category: FinanceCategory }>(
-          `/api/finance/categories/${category.id}`,
-          {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ active: !category.active }),
-          },
-        );
+        const { category: updated } = await financeRequest<{
+          category: FinanceCategory;
+        }>(`/api/finance/categories/${category.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ active: !category.active }),
+        });
         setData((current) => ({
           categories: (current?.categories ?? []).map((item) =>
             item.id === updated.id ? updated : item,
@@ -104,10 +126,15 @@ export default function CategoriesManager() {
         }));
         if (editingId === updated.id)
           setDraft((current) => ({ ...current, active: updated.active }));
-        showMessage(updated.active ? "Category reactivated." : "Category deactivated.");
+        showMessage(
+          updated.active ? "Category reactivated." : "Category deactivated.",
+        );
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to update the category.";
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Unable to update the category.";
       setActionError(message);
       showMessage(message);
     } finally {
@@ -115,29 +142,38 @@ export default function CategoriesManager() {
     }
   }
 
-  const categories = (data?.categories ?? []).filter((category) => category.type === "EXPENSE");
+  const categories = (data?.categories ?? []).filter(
+    (category) => category.type === "EXPENSE",
+  );
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-semibold">Expense categories</h2>
         <div className="flex flex-wrap gap-2">
-          <Link href="/finance/settings" className={`${settingsButton} border-card-border`}>
-            <ArrowLeftIcon className="h-4 w-4" aria-hidden="true" />
-            Finance settings
-          </Link>
-          <button
-            type="button"
-            className={`${settingsButton} border-blue-500/40`}
-            disabled={busy || loading}
-            onClick={() => {
-              reset();
-              setModalOpen(true);
-            }}
-          >
-            <PlusIcon className="h-4 w-4" aria-hidden="true" />
-            New category
-          </button>
+          <Can capability="finance.settings">
+            <Link
+              href="/finance/settings"
+              className={`${settingsButton} border-card-border`}
+            >
+              <ArrowLeftIcon className="h-4 w-4" aria-hidden="true" />
+              Finance settings
+            </Link>
+          </Can>
+          <Can capability="finance.settings">
+            <button
+              type="button"
+              className={`${settingsButton} border-blue-500/40`}
+              disabled={busy || loading}
+              onClick={() => {
+                reset();
+                setModalOpen(true);
+              }}
+            >
+              <PlusIcon className="h-4 w-4" aria-hidden="true" />
+              New category
+            </button>
+          </Can>
         </div>
       </div>
       {error && <FinanceLoadError error={error} retry={retry} />}
@@ -174,21 +210,32 @@ export default function CategoriesManager() {
                   maxLength={100}
                   required
                   autoComplete="off"
-                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, name: event.target.value })
+                  }
                 />
               </label>
               <label className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
                   checked={draft.active}
-                  onChange={(event) => setDraft({ ...draft, active: event.target.checked })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, active: event.target.checked })
+                  }
                 />
                 Active
               </label>
               <div className="flex flex-wrap gap-2">
-                <button type="submit" className={`${settingsButton} border-blue-500/40`}>
+                <button
+                  type="submit"
+                  className={`${settingsButton} border-blue-500/40`}
+                >
                   <CheckIcon className="h-4 w-4" aria-hidden="true" />
-                  {busy ? "Saving…" : editingId === null ? "Create category" : "Save category"}
+                  {busy
+                    ? "Saving…"
+                    : editingId === null
+                      ? "Create category"
+                      : "Save category"}
                 </button>
                 <button
                   type="button"
@@ -218,29 +265,36 @@ export default function CategoriesManager() {
                 className="card flex min-w-0 flex-col gap-4 border-t-2 border-t-rose-500/60"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <span className="min-w-0 break-words font-medium">{category.name}</span>
+                  <span className="min-w-0 break-words font-medium">
+                    {category.name}
+                  </span>
                   <FinanceStatus active={category.active} />
                 </div>
                 <div className="mt-auto flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className={`${settingsButton} border-sky-500/40`}
-                    aria-label={`Edit expense category ${category.name}`}
-                    onClick={() => {
-                      setEditingId(category.id);
-                      setDraft({
-                        name: category.name,
-                        type: category.type,
-                        active: category.active,
-                      });
-                      setActionError("");
-                      setModalOpen(true);
-                    }}
-                  >
-                    <PencilSquareIcon className="h-4 w-4" aria-hidden="true" />
-                    Edit
-                  </button>
+                  <Can capability="finance.settings">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className={`${settingsButton} border-sky-500/40`}
+                      aria-label={`Edit expense category ${category.name}`}
+                      onClick={() => {
+                        setEditingId(category.id);
+                        setDraft({
+                          name: category.name,
+                          type: category.type,
+                          active: category.active,
+                        });
+                        setActionError("");
+                        setModalOpen(true);
+                      }}
+                    >
+                      <PencilSquareIcon
+                        className="h-4 w-4"
+                        aria-hidden="true"
+                      />
+                      Edit
+                    </button>
+                  </Can>
                   <button
                     type="button"
                     disabled={busy}
@@ -255,16 +309,18 @@ export default function CategoriesManager() {
                     )}
                     {category.active ? "Deactivate" : "Reactivate"}
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className={`${settingsButton} border-rose-500/40`}
-                    aria-label={`Delete expense category ${category.name}`}
-                    onClick={() => void change(category, true)}
-                  >
-                    <TrashIcon className="h-4 w-4" aria-hidden="true" />
-                    Delete
-                  </button>
+                  <Can capability="finance.settings">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className={`${settingsButton} border-rose-500/40`}
+                      aria-label={`Delete expense category ${category.name}`}
+                      onClick={() => void change(category, true)}
+                    >
+                      <TrashIcon className="h-4 w-4" aria-hidden="true" />
+                      Delete
+                    </button>
+                  </Can>
                 </div>
               </li>
             ))}

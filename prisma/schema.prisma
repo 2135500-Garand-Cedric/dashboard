@@ -37,6 +37,9 @@ model User {
   authAccounts AuthAccount[]
   authSessions AuthSession[]
   permissions UserPermission[]
+  accessRoleId Int? @default(dbgenerated("default_access_role()"))
+  accessRole AccessRole? @relation(fields: [accessRoleId], references: [id], onDelete: Restrict)
+  accessVersion Int @default(1)
   initialization JapaneseInitialization?
   japaneseCategories Category[]
   practices Practice[]
@@ -47,6 +50,8 @@ model User {
   knowledgeDrafts KnowledgeDraft[]
   knowledgeFolders KnowledgeFolder[]
   knowledgeArticles KnowledgeArticle[]
+  notepadNotes NotepadNote[]
+  activityTypes ActivityType[]
   knowledgeTags KnowledgeTag[]
   calendarHolidays CalendarHoliday[]
   calendarBirthdays CalendarBirthday[]
@@ -142,7 +147,7 @@ model Todo {
   project WorkProject? @relation(fields: [projectId, userId], references: [id, userId], onDelete: Restrict, onUpdate: NoAction)
   stage WorkProjectStage? @relation(fields: [stageId, projectId], references: [id, projectId], onDelete: Restrict, onUpdate: NoAction)
   activityTypeId Int?
-  activityType ActivityType? @relation(fields: [activityTypeId], references: [id], onDelete: Restrict)
+  activityType ActivityType? @relation(fields: [activityTypeId, userId], references: [id, userId], onDelete: Restrict, onUpdate: NoAction)
   system String?
   deadlineDate String? @db.VarChar(10)
   deadlineAt DateTime? @db.Timestamptz(3)
@@ -311,14 +316,18 @@ model WorkMutationReceipt {
 }
 
 model ActivityType {
+  userId Int
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
   projects WorkProject[]
   tasks Todo[]
   id        Int      @id @default(autoincrement())
-  name      String   @unique
+  name      String
   color     String
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@unique([userId, name])
+  @@unique([id, userId])
 }
 
 model Activity {
@@ -801,7 +810,7 @@ model FinancialImportEntry {
 }
 
 
-// Source details and deduction labels are owner-managed; values remain on each pay record.
+// Source details and deduction labels belong to each user; values remain on each pay record.
 enum FinancialIncomeKind {
   EMPLOYMENT
   FREELANCE
@@ -1160,7 +1169,7 @@ model WorkProject {
   objective String?
   summary String?
   activityTypeId Int?
-  activityType ActivityType? @relation(fields: [activityTypeId], references: [id], onDelete: Restrict)
+  activityType ActivityType? @relation(fields: [activityTypeId, userId], references: [id, userId], onDelete: Restrict, onUpdate: NoAction)
   status String @default("ACTIVE") @db.VarChar(20)
   startDate String? @db.VarChar(10)
   targetDate String? @db.VarChar(10)
@@ -1362,6 +1371,21 @@ model CalendarOccasionTaskLink {
   @@unique([holidayId, date, todoId])
   @@unique([birthdayId, date, todoId])
   @@index([todoId, date])
+}
+
+model NotepadNote {
+  id Int @id @default(autoincrement())
+  userId Int
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  body String
+  creationKey String @db.Uuid
+  version Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  // Retain only a blank tombstone so delayed create retries cannot resurrect a deleted note.
+  deletedAt DateTime? @db.Timestamptz(3)
+  @@unique([userId, creationKey])
+  @@index([userId, deletedAt, updatedAt, id])
 }
 
 model KnowledgeArticle {
@@ -1636,6 +1660,29 @@ model UserInvitation {
   usedAt DateTime? @db.Timestamptz(3)
   revokedAt DateTime? @db.Timestamptz(3)
   usedById Int? @unique
+  accessRoleId Int
+  accessRole AccessRole @relation(fields: [accessRoleId], references: [id], onDelete: Restrict)
+}
+model AccessRole {
+  id Int @id @default(autoincrement())
+  name String @db.VarChar(80)
+  normalizedName String @unique @db.VarChar(80)
+  description String @default("") @db.VarChar(500)
+  revision Int @default(1)
+  active Boolean @default(true)
+  builtIn Boolean @default(false)
+  creationKey String? @unique @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  capabilities AccessRoleCapability[]
+  users User[]
+  invitations UserInvitation[]
+}
+model AccessRoleCapability {
+  roleId Int
+  capability String @db.VarChar(60)
+  role AccessRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  @@id([roleId, capability])
 }
 model AuthLinkIntent {
   tokenHash String @id @db.VarChar(64)
@@ -1661,4 +1708,20 @@ model AuthRequestBudget {
   key String @id @db.VarChar(100)
   count Int @default(1)
   expires DateTime @db.Timestamptz(3)
+}
+
+// Deliberately shared snapshots; private articles, revisions and attachments stay user-scoped.
+model KnowledgePublication {
+  id Int @id @default(autoincrement())
+  articleId Int @unique
+  publisherId Int
+  title String @db.VarChar(300)
+  summary String @db.VarChar(1000)
+  body String
+  type String @db.VarChar(30)
+  sourceRevision Int
+  active Boolean @default(true)
+  publishedAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  @@index([active, publishedAt])
 }

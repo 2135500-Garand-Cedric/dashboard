@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { workShowcase, assertShowcaseEnvironment } from "../scripts/work-showcase.mjs";
+import {
+  workShowcase,
+  assertShowcaseEnvironment,
+} from "../scripts/work-showcase.mjs";
 import { loadWorkServices } from "../scripts/helpers/work-services.mjs";
 import { supportModules } from "./helpers/work-support.mjs";
 import { captureInventory } from "../scripts/work-management-inventory.mjs";
@@ -16,7 +19,12 @@ test(
     assertShowcaseEnvironment();
     const { PrismaClient } = await import("../src/generated/prisma/index.js");
     const db = new PrismaClient({ log: [] });
-    const api = loadWorkServices(db);
+    const api = loadWorkServices(db, {
+      id: 1,
+      role: "OWNER",
+      permissions: [],
+      initialized: true,
+    });
     const files = supportModules(db).primitives;
     const commands = [];
     const command = (row) => {
@@ -47,8 +55,14 @@ test(
         );
         assert.equal(parsed.contentHash, row.contentHash);
       }
-      assert.equal(await db.workEventConversion.count({ where: { undoneAt: null } }), 1);
-      assert.equal(await db.workFollowUp.count({ where: { status: "SNOOZED" } }), 1);
+      assert.equal(
+        await db.workEventConversion.count({ where: { undoneAt: null } }),
+        1,
+      );
+      assert.equal(
+        await db.workFollowUp.count({ where: { status: "SNOOZED" } }),
+        1,
+      );
       assert.equal(await db.workNoteRevision.count(), 5); // One v7 note plus two edited showcase notes.
       const planning = await api.myWork.myWork(new URLSearchParams());
       assert.equal(planning.sections.focus.total, 1);
@@ -62,16 +76,26 @@ test(
       const user = await db.user.findUniqueOrThrow({ where: { id: 1 } });
       await workShowcase(db, "archive");
       assert.deepEqual(await api.server.getTodo(sentinel.id), originalSentinel);
-      assert.deepEqual(await db.user.findUniqueOrThrow({ where: { id: 1 } }), user);
+      assert.deepEqual(
+        await db.user.findUniqueOrThrow({ where: { id: 1 } }),
+        user,
+      );
       assert.equal(
-        await db.todo.count({ where: { id: { in: result.taskIds }, archivedAt: null } }),
+        await db.todo.count({
+          where: { id: { in: result.taskIds }, archivedAt: null },
+        }),
         0,
       );
       assert.equal(
-        await db.workProject.count({ where: { id: { in: result.projectIds }, archivedAt: null } }),
+        await db.workProject.count({
+          where: { id: { in: result.projectIds }, archivedAt: null },
+        }),
         0,
       );
-      assert.equal((await api.myWork.myWork(new URLSearchParams())).sections.focus.total, 0);
+      assert.equal(
+        (await api.myWork.myWork(new URLSearchParams())).sections.focus.total,
+        0,
+      );
       const archived = await captureInventory(db);
       await workShowcase(db, "archive");
       assertOriginalRows(archived, await captureInventory(db));
@@ -83,7 +107,9 @@ test(
         await db.$transaction(async (tx) => {
           await tx.workActivity.deleteMany({ where: { todoId: sentinel.id } });
           await tx.todo.delete({ where: { id: sentinel.id } });
-          await tx.workMutationReceipt.deleteMany({ where: { requestKey: { in: commands } } });
+          await tx.workMutationReceipt.deleteMany({
+            where: { requestKey: { in: commands } },
+          });
         });
       await db.$disconnect();
     }

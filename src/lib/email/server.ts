@@ -1,6 +1,9 @@
+import { runAsActor } from "@/lib/accounts/context.mjs";
+import { jobActor, actorCan } from "@/lib/accounts/module-access.mjs";
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { OWNER_DATABASE_USER_ID as userId } from "@/lib/owner-policy";
+
 import { readUserSettings } from "@/lib/user-settings";
 import { runInTimeZone } from "@/lib/time-zone-context";
 import { weeklyPeriod, WeeklyInputError } from "@/lib/weekly-report/period";
@@ -28,12 +31,22 @@ const templates = {
       )
         throw new EmailError("EMAIL_JOB_INVALID");
       const { week } = data as { week?: unknown };
-      if (week !== undefined && typeof week !== "string") throw new EmailError("EMAIL_JOB_INVALID");
+      if (week !== undefined && typeof week !== "string")
+        throw new EmailError("EMAIL_JOB_INVALID");
       const { timeZone } = await readUserSettings();
-      const p = weeklyPeriod(new URLSearchParams(week ? { week } : {}), timeZone);
-      return { key: `weekly-report:${p.week}`, payload: { week: p.week, timeZone } };
+      const p = weeklyPeriod(
+        new URLSearchParams(week ? { week } : {}),
+        timeZone,
+      );
+      return {
+        key: `weekly-report:${p.week}`,
+        payload: { week: p.week, timeZone },
+      };
     },
-    async prepare(payload: Payload, config: NonNullable<ReturnType<typeof emailConfiguration>>) {
+    async prepare(
+      payload: Payload,
+      config: NonNullable<ReturnType<typeof emailConfiguration>>,
+    ) {
       if (process.env.WEEKLY_REPORT_EMAIL_ENABLED !== "true")
         throw new EmailError("EMAIL_TEMPLATE_DISABLED");
       const report = await runInTimeZone(payload.timeZone, () =>
@@ -47,8 +60,10 @@ const templates = {
       );
       const pdf = await renderWeeklyReportPdf(report);
       const range = `${report.period.week} to ${report.period.lastDay}`;
-      const url = new URL(`/weekly-report?week=${report.period.week}`, process.env.NEXTAUTH_URL)
-        .href;
+      const url = new URL(
+        `/weekly-report?week=${report.period.week}`,
+        process.env.NEXTAUTH_URL,
+      ).href;
       return {
         from: config.from,
         to: config.to,
@@ -82,7 +97,12 @@ export function emailResponseError(error: unknown) {
 }
 
 export async function queueRequestedEmail(value: unknown) {
-  if (!emailConfiguration(process.env, await readEmailPreferences(prisma, userId)))
+  if (
+    !emailConfiguration(
+      process.env,
+      await readEmailPreferences(prisma, currentUserId()),
+    )
+  )
     throw new EmailError("EMAIL_DISABLED");
   if (
     !value ||
@@ -92,18 +112,25 @@ export async function queueRequestedEmail(value: unknown) {
   )
     throw new EmailError("EMAIL_JOB_INVALID");
   const { kind, data } = value as { kind?: string; data?: unknown };
-  if (!kind || !Object.hasOwn(templates, kind)) throw new EmailError("EMAIL_JOB_INVALID");
+  if (!kind || !Object.hasOwn(templates, kind))
+    throw new EmailError("EMAIL_JOB_INVALID");
   const template = templates[kind as keyof typeof templates];
-  if (kind === "weekly-report" && process.env.WEEKLY_REPORT_EMAIL_ENABLED !== "true")
+  if (
+    kind === "weekly-report" &&
+    process.env.WEEKLY_REPORT_EMAIL_ENABLED !== "true"
+  )
     throw new EmailError("EMAIL_TEMPLATE_DISABLED");
   const request = await template.request(data ?? {});
-  const job = await enqueueEmail(prisma, userId, { kind, ...request });
-  return NextResponse.json({ id: job.id, status: job.status }, { status: 202, headers });
+  const job = await enqueueEmail(prisma, currentUserId(), { kind, ...request });
+  return NextResponse.json(
+    { id: job.id, status: job.status },
+    { status: 202, headers },
+  );
 }
 
 export async function emailDeliveryStatus() {
   const items = await prisma.emailDelivery.findMany({
-    where: { userId },
+    where: { userId: currentUserId() },
     select: {
       id: true,
       kind: true,
@@ -120,36 +147,69 @@ export async function emailDeliveryStatus() {
 }
 
 export async function processEmailQueue(now = new Date()) {
-  const config = emailConfiguration(process.env, await readEmailPreferences(prisma, userId));
-  if (!config) return NextResponse.json({ sent: 0, disabled: true }, { headers });
+  let sent = 0;
+  const users = await prisma.user.findMany({
+    where: { active: true },
+    select: { id: true },
+  });
+  for (const user of users) {
+    const actor = await jobActor(prisma, user.id);
+    if (!actor || !actorCan("email.send", actor)) continue;
+    const result = await runAsActor(actor, () => processUserEmailQueue(now));
+    const body = await result.json();
+    sent += body.sent || 0;
+  }
+  return NextResponse.json({ sent }, { headers });
+}
+async function processUserEmailQueue(now: Date) {
+  const config = emailConfiguration(
+    process.env,
+    await readEmailPreferences(prisma, currentUserId()),
+  );
+  if (!config)
+    return NextResponse.json({ sent: 0, disabled: true }, { headers });
   if (process.env.WEEKLY_REPORT_EMAIL_ENABLED === "true") {
     const { timeZone } = await readUserSettings();
     const settings = await prisma.notificationSettings.findUnique({
-      where: { userId },
+      where: { userId: currentUserId() },
       select: { dateOnlyTime: true },
     });
     const source = latestWeeklyReportSource(timeZone, now);
-    const due = source && dateOnlyInstant(source.date, settings?.dateOnlyTime || "09:00", timeZone);
+    const due =
+      source &&
+      dateOnlyInstant(source.date, settings?.dateOnlyTime || "09:00", timeZone);
     if (source && due && due <= now) {
       const week = source.url.split("week=")[1];
       await enqueueEmail(
         prisma,
-        userId,
-        { kind: "weekly-report", key: `weekly-report:${week}`, payload: { week, timeZone } },
+        currentUserId(),
+        {
+          kind: "weekly-report",
+          key: `weekly-report:${week}`,
+          payload: { week, timeZone },
+        },
         now,
       );
     }
   }
   const result = await deliverEmails(prisma, {
-    userId,
+    userId: currentUserId(),
     config,
     now,
-    prepare: async (job: { kind: string; payload: Payload }, savedConfig: typeof config) => {
-      if (!Object.hasOwn(templates, job.kind)) throw new EmailError("EMAIL_TEMPLATE_UNKNOWN");
-      return templates[job.kind as keyof typeof templates].prepare(job.payload, savedConfig);
+    prepare: async (
+      job: { kind: string; payload: Payload },
+      savedConfig: typeof config,
+    ) => {
+      if (!Object.hasOwn(templates, job.kind))
+        throw new EmailError("EMAIL_TEMPLATE_UNKNOWN");
+      return templates[job.kind as keyof typeof templates].prepare(
+        job.payload,
+        savedConfig,
+      );
     },
     allowed: (job: { kind: string }) =>
-      job.kind !== "weekly-report" || process.env.WEEKLY_REPORT_EMAIL_ENABLED === "true",
+      job.kind !== "weekly-report" ||
+      process.env.WEEKLY_REPORT_EMAIL_ENABLED === "true",
   });
   return NextResponse.json(result, { headers });
 }

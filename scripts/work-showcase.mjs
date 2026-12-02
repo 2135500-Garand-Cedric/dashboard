@@ -18,7 +18,11 @@ export function assertShowcaseEnvironment() {
   assert.equal(process.env.ALLOW_WORK_EXAMPLES, "1");
   const url = new URL(process.env.DATABASE_URL || "file:missing");
   assert.equal(url.hostname, "work-db");
-  assert.equal(url.pathname, "/work_examples", "Use only the dedicated empty examples database.");
+  assert.equal(
+    url.pathname,
+    "/work_examples",
+    "Use only the dedicated empty examples database.",
+  );
 }
 function syntheticPdf() {
   const drawing = "0.1 0.4 0.8 rg 20 20 160 80 re f\n";
@@ -36,13 +40,21 @@ function syntheticPdf() {
   }
   const start = Buffer.byteLength(text);
   text += "xref\n0 5\n0000000000 65535 f \n";
-  for (const offset of offsets) text += `${String(offset).padStart(10, "0")} 00000 n \n`;
-  return Buffer.from(`${text}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`);
+  for (const offset of offsets)
+    text += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  return Buffer.from(
+    `${text}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`,
+  );
 }
 export async function workShowcase(db, action = "seed") {
   assertShowcaseEnvironment();
   assert.ok(["seed", "archive"].includes(action));
-  const api = loadWorkServices(db);
+  const api = loadWorkServices(db, {
+    id: 1,
+    role: "OWNER",
+    permissions: [],
+    initialized: true,
+  });
   const receipt = (name) =>
     db.workMutationReceipt.findUnique({
       where: { userId_requestKey: { userId: 1, requestKey: key(name) } },
@@ -53,12 +65,19 @@ export async function workShowcase(db, action = "seed") {
   };
   const complete = await receipt("complete");
   if (action === "archive") {
-    assert.ok(complete, "Finish or resume seeding before archiving this dataset.");
+    assert.ok(
+      complete,
+      "Finish or resume seeding before archiving this dataset.",
+    );
     const manifest = complete.result;
     for (const id of manifest.taskIds) {
       const row = await api.server.getTodo(id);
       const created = await db.workMutationReceipt.findFirst({
-        where: { userId: 1, operation: "todo:create", result: { path: ["id"], equals: id } },
+        where: {
+          userId: 1,
+          operation: "todo:create",
+          result: { path: ["id"], equals: id },
+        },
       });
       assert.ok(
         created && /^\[(Example|Showcase)\]/.test(created.result.title),
@@ -66,7 +85,11 @@ export async function workShowcase(db, action = "seed") {
       );
       if (!row.archivedAt)
         await step(`archive:task:${id}`, (command) =>
-          api.server.patchTodo(id, { archived: true }, { ...command, revision: row.revision }),
+          api.server.patchTodo(
+            id,
+            { archived: true },
+            { ...command, revision: row.revision },
+          ),
         );
     }
     for (const id of manifest.projectIds) {
@@ -84,7 +107,11 @@ export async function workShowcase(db, action = "seed") {
       const row = await api.server.getEvent(id);
       if (!row.superseded && !row.completed)
         await step(`archive:event:${id}`, (command) =>
-          api.server.patchEvent(id, { completed: true }, { ...command, revision: row.revision }),
+          api.server.patchEvent(
+            id,
+            { completed: true },
+            { ...command, revision: row.revision },
+          ),
         );
     }
     return { ...manifest, archived: true };
@@ -129,15 +156,17 @@ export async function workShowcase(db, action = "seed") {
   );
   for (const name of ["Work", "School", "Personal"]) {
     await db.activityType.upsert({
-      where: { name },
+      where: { userId_name: { userId: 1, name } },
       update: {},
-      create: { name, color: "#3b82f6" },
+      create: { userId: 1, name, color: "#3b82f6" },
     });
   }
   const examples = await seedWorkExamples(db, new Date(start.startedAt));
   const taskIds = [...examples.taskIds],
     eventIds = [...examples.eventIds];
-  const activityTypes = await db.activityType.findMany();
+  const activityTypes = await db.activityType.findMany({
+    where: { userId: 1 },
+  });
   const projectIds = [];
   for (const [name, activityTypeName] of [
     ["Laptop rollout", "Work"],
@@ -147,8 +176,11 @@ export async function workShowcase(db, action = "seed") {
       api.projects.createProject(
         {
           name: `[Showcase] ${name}`,
-          objective: "Synthetic project; stages are separate from task statuses.",
-          activityTypeId: activityTypes.find((row) => row.name === activityTypeName).id,
+          objective:
+            "Synthetic project; stages are separate from task statuses.",
+          activityTypeId: activityTypes.find(
+            (row) => row.name === activityTypeName,
+          ).id,
         },
         command,
       ),
@@ -156,8 +188,12 @@ export async function workShowcase(db, action = "seed") {
     projectIds.push(project.id);
   }
   const all = await Promise.all(taskIds.map((id) => api.server.getTodo(id)));
-  const laptop = all.find((row) => row.title === "[Example] Prepare an employee laptop");
-  const study = all.find((row) => row.title === "[Example] Prepare for midterm");
+  const laptop = all.find(
+    (row) => row.title === "[Example] Prepare an employee laptop",
+  );
+  const study = all.find(
+    (row) => row.title === "[Example] Prepare for midterm",
+  );
   const patch = async (name, id, body) =>
     step(name, async (command) =>
       api.server.patchTodo(id, body, {
@@ -189,11 +225,16 @@ export async function workShowcase(db, action = "seed") {
   await step("overdue-deadline", async (command) =>
     api.dates.taskDateCommand(
       laptop.id,
-      { action: "deadline", date: { kind: "DATE", date: yesterday.toISOString().slice(0, 10) } },
+      {
+        action: "deadline",
+        date: { kind: "DATE", date: yesterday.toISOString().slice(0, 10) },
+      },
       { ...command, revision: (await api.server.getTodo(laptop.id)).revision },
     ),
   );
-  const waiting = all.find((row) => row.title === "[Example] Follow replacement printer delivery");
+  const waiting = all.find(
+    (row) => row.title === "[Example] Follow replacement printer delivery",
+  );
   await step("due-followup", async (command) => {
     const current = await db.workFollowUp.findFirstOrThrow({
       where: { todoId: waiting.id, status: "ACTIVE" },
@@ -243,7 +284,12 @@ export async function workShowcase(db, action = "seed") {
     const buffer = pdf
       ? syntheticPdf()
       : await sharp({
-          create: { width: 240, height: 120, channels: 3, background: "#2563eb" },
+          create: {
+            width: 240,
+            height: 120,
+            channels: 3,
+            background: "#2563eb",
+          },
         })
           .png()
           .toBuffer();
@@ -264,8 +310,15 @@ export async function workShowcase(db, action = "seed") {
   await step("project-milestone", async (command) =>
     api.projects.projectMilestoneCommand(
       projectIds[0],
-      { action: "create", label: "Synthetic pilot review", date: { kind: "DATE", date: today } },
-      { ...command, revision: (await api.projects.getProject(projectIds[0])).revision },
+      {
+        action: "create",
+        label: "Synthetic pilot review",
+        date: { kind: "DATE", date: today },
+      },
+      {
+        ...command,
+        revision: (await api.projects.getProject(projectIds[0])).revision,
+      },
     ),
   );
   const converted = await step("conversion-task", (command) =>
@@ -310,8 +363,16 @@ export async function workShowcase(db, action = "seed") {
         kind: "WORK_SESSION",
         timing: {
           kind: "TIMED",
-          start: { kind: "TIME", local: `${today}T15:00`, timeZone: planning.timeZone },
-          end: { kind: "TIME", local: `${today}T16:00`, timeZone: planning.timeZone },
+          start: {
+            kind: "TIME",
+            local: `${today}T15:00`,
+            timeZone: planning.timeZone,
+          },
+          end: {
+            kind: "TIME",
+            local: `${today}T16:00`,
+            timeZone: planning.timeZone,
+          },
         },
         links: [{ todoId: laptop.id, role: "SESSION_TARGET" }],
       },
@@ -329,18 +390,26 @@ export async function workShowcase(db, action = "seed") {
   taskIds.push(archived.id);
   await patch("archive-example", archived.id, { archived: true });
   return step("complete", (command) =>
-    api.server.mutation("showcase:complete", { dataset }, command, async () => ({
-      dataset,
-      startedAt: start.startedAt,
-      taskIds,
-      eventIds,
-      projectIds,
-      reused: false,
-    })),
+    api.server.mutation(
+      "showcase:complete",
+      { dataset },
+      command,
+      async () => ({
+        dataset,
+        startedAt: start.startedAt,
+        taskIds,
+        eventIds,
+        projectIds,
+        reused: false,
+      }),
+    ),
   );
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   const { PrismaClient } = await import("../src/generated/prisma/index.js");
   const db = new PrismaClient({ log: [] });
   try {

@@ -24,16 +24,17 @@ test(
           create: { id, activity: `Scale activity ${id}` },
           update: {},
         });
+      const role = await db.accessRole.findUniqueOrThrow({
+        where: { normalizedName: "japanese learner" },
+      });
       user = await db.user.create({
         data: {
           name: `Japanese scale ${randomUUID()}`,
+          accessRoleId: role.id,
           timeZone: "UTC",
           initialization: { create: { choice: "EMPTY" } },
         },
       });
-      await db.userPermission.createMany({ data: [
-        "japanese.vocabulary.read", "japanese.vocabulary.manage", "japanese.practice", "japanese.statistics.read", "japanese.history.read",
-      ].map((capability) => ({ userId: user.id, capability })) });
       const category = await db.category.create({
         data: {
           userId: user.id,

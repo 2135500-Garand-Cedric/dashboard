@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 
 import Link from "next/link";
 import { useRef, useState } from "react";
@@ -15,9 +16,13 @@ import {
 } from "./shared";
 
 export default function StatementDetail({ id }: { id: string }) {
-  const result = useFinanceData<{ batch: ImportBatch }>(`/api/finance/imports/${id}`);
-  if (result.error) return <FinanceLoadError error={result.error} retry={result.retry} />;
-  if (result.loading || !result.data) return <p role="status">Loading statement…</p>;
+  const result = useFinanceData<{ batch: ImportBatch }>(
+    `/api/finance/imports/${id}`,
+  );
+  if (result.error)
+    return <FinanceLoadError error={result.error} retry={result.retry} />;
+  if (result.loading || !result.data)
+    return <p role="status">Loading statement…</p>;
   return (
     <Workspace
       batch={result.data.batch}
@@ -42,7 +47,9 @@ function Workspace({
     [error, setError] = useState("");
   const [page, setPage] = useState(1),
     [filter, setFilter] = useState("ALL"),
-    [confirmation, setConfirmation] = useState<"draft" | "document" | null>(null);
+    [confirmation, setConfirmation] = useState<"draft" | "document" | null>(
+      null,
+    );
   const guard = useRef(false),
     { showMessage } = useSnackbar();
   const saved = batch.status === "COMPLETED",
@@ -51,7 +58,8 @@ function Workspace({
   const matchedCount = rows.filter((row) => row.transactionId).length;
   const filtered = rows.filter(
     (row) =>
-      filter === "ALL" || (filter === "MATCHED" ? !!row.review?.matchId : !row.review?.matchId),
+      filter === "ALL" ||
+      (filter === "MATCHED" ? !!row.review?.matchId : !row.review?.matchId),
   );
   const pageCount = Math.max(1, Math.ceil(filtered.length / 25)),
     currentPage = Math.min(page, pageCount);
@@ -71,7 +79,11 @@ function Workspace({
             expectedRevision: batch.revision,
             rows: rows
               .filter((row) => row.review)
-              .map((row) => ({ id: row.id, action: "MATCH", review: row.review })),
+              .map((row) => ({
+                id: row.id,
+                action: "MATCH",
+                review: row.review,
+              })),
           }),
         },
       );
@@ -80,7 +92,10 @@ function Workspace({
       setDirty(false);
       showMessage("Statement matches saved.");
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not save statement matches.";
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Could not save statement matches.";
       setError(message);
       showMessage(message);
     } finally {
@@ -102,7 +117,8 @@ function Workspace({
       if (confirmation === "draft") window.location.assign("/finance/imports");
       else reload();
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not delete this item.";
+      const message =
+        error instanceof Error ? error.message : "Could not delete this item.";
       setError(message);
       showMessage(message);
     } finally {
@@ -144,26 +160,33 @@ function Workspace({
         <div className="flex flex-wrap gap-2">
           {batch.documentAvailable && (
             <>
-              <a href={`/api/finance/imports/${batch.id}/document`} className={secondaryButton}>
+              <a
+                href={`/api/finance/imports/${batch.id}/document`}
+                className={secondaryButton}
+              >
                 Download original CSV
               </a>
-              <button
-                disabled={busy || dirty}
-                className={secondaryButton}
-                onClick={() => setConfirmation("document")}
-              >
-                Delete source CSV
-              </button>
+              <Can capability="finance.import">
+                <button
+                  disabled={busy || dirty}
+                  className={secondaryButton}
+                  onClick={() => setConfirmation("document")}
+                >
+                  Delete source CSV
+                </button>
+              </Can>
             </>
           )}
           {!saved && (
-            <button
-              disabled={busy}
-              className={`${secondaryButton} text-rose-500`}
-              onClick={() => setConfirmation("draft")}
-            >
-              Delete draft
-            </button>
+            <Can capability="finance.import">
+              <button
+                disabled={busy}
+                className={`${secondaryButton} text-rose-500`}
+                onClick={() => setConfirmation("draft")}
+              >
+                Delete draft
+              </button>
+            </Can>
           )}
         </div>
       </section>
@@ -215,7 +238,11 @@ function Workspace({
         </label>
         {editable && (
           <div className="flex flex-wrap gap-2">
-            <button disabled={busy || dirty} className={secondaryButton} onClick={reload}>
+            <button
+              disabled={busy || dirty}
+              className={secondaryButton}
+              onClick={reload}
+            >
               Refresh suggestions
             </button>
             <button disabled={busy} className={primaryButton} onClick={save}>
@@ -231,16 +258,22 @@ function Workspace({
             row={row}
             batch={batch}
             disabled={busy}
-            usedIds={rows.flatMap((item) => (item.review?.matchId ? [item.review.matchId] : []))}
+            usedIds={rows.flatMap((item) =>
+              item.review?.matchId ? [item.review.matchId] : [],
+            )}
             onChange={(updated) => {
               setRows((current) =>
-                current.map((item) => (item.id === updated.id ? updated : item)),
+                current.map((item) =>
+                  item.id === updated.id ? updated : item,
+                ),
               );
               setDirty(true);
             }}
           />
         ))}
-        {!filtered.length && <div className="card py-8 text-center">No rows in this view.</div>}
+        {!filtered.length && (
+          <div className="card py-8 text-center">No rows in this view.</div>
+        )}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm">

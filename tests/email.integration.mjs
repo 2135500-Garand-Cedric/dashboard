@@ -1,3 +1,4 @@
+import { grantFixtureModules } from "./helpers/module-grants.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -20,9 +21,16 @@ test(
         prisma.$transaction(
           async (tx) => {
             const db = { ...tx, $transaction: (fn) => fn(tx) };
-            const user = await db.user.create({ data: { email: `${randomUUID()}@invalid.test` } });
+            const user = await db.user.create({
+              data: { email: `${randomUUID()}@invalid.test` },
+            });
+            await grantFixtureModules(db, user.id);
             await db.emailSettings.create({
-              data: { userId: user.id, enabled: true, recipient: "owner@example.com" },
+              data: {
+                userId: user.id,
+                enabled: true,
+                recipient: "owner@example.com",
+              },
             });
             const userId = user.id,
               now = new Date();
@@ -41,7 +49,9 @@ test(
               to: "owner@example.com",
               subject: "Report",
               text: "Summary",
-              attachments: [{ filename: "report.pdf", content: "fixed-base64" }],
+              attachments: [
+                { filename: "report.pdf", content: "fixed-base64" },
+              ],
             };
             const prepare = async () => {
               prepared++;
@@ -61,10 +71,21 @@ test(
               EMAIL_FROM: "reports@example.com",
             };
             assert.equal(
-              (await deliverEmails(db, { userId, config, env, prepare, send, now })).sent,
+              (
+                await deliverEmails(db, {
+                  userId,
+                  config,
+                  env,
+                  prepare,
+                  send,
+                  now,
+                })
+              ).sent,
               0,
             );
-            let job = await db.emailDelivery.findUniqueOrThrow({ where: { id: a.id } });
+            let job = await db.emailDelivery.findUniqueOrThrow({
+              where: { id: a.id },
+            });
             assert.equal(job.status, "PENDING");
             assert.deepEqual(job.message, message);
             assert.equal(
@@ -81,24 +102,44 @@ test(
               1,
             );
             assert.equal(prepared, 1, "retry never regenerates the PDF/body");
-            await deliverEmails(db, { userId, config, env, prepare, send, now: job.nextAttemptAt });
+            await deliverEmails(db, {
+              userId,
+              config,
+              env,
+              prepare,
+              send,
+              now: job.nextAttemptAt,
+            });
             assert.equal(calls, 2);
-            const other = await db.user.create({ data: { email: `${randomUUID()}@invalid.test` } });
+            const other = await db.user.create({
+              data: { email: `${randomUUID()}@invalid.test` },
+            });
             await enqueueEmail(db, other.id, input, now);
             assert.equal(
-              (await db.emailDelivery.findUniqueOrThrow({ where: { id: a.id } })).providerId,
+              (
+                await db.emailDelivery.findUniqueOrThrow({
+                  where: { id: a.id },
+                })
+              ).providerId,
               "provider-1",
             );
             // Shared infrastructure also supports another feature, independent of the report.
             const alert = await enqueueEmail(
               db,
               userId,
-              { kind: "example-alert", key: "alert:1", payload: { note: "example" } },
+              {
+                kind: "example-alert",
+                key: "alert:1",
+                payload: { note: "example" },
+              },
               now,
             );
             await db.emailDelivery.update({
               where: { id: alert.id },
-              data: { firstAttemptAt: new Date(now.getTime() - 21 * 3600000), message },
+              data: {
+                firstAttemptAt: new Date(now.getTime() - 21 * 3600000),
+                message,
+              },
             });
             await deliverEmails(db, {
               userId,
@@ -109,7 +150,11 @@ test(
               now,
             });
             assert.equal(
-              (await db.emailDelivery.findUniqueOrThrow({ where: { id: alert.id } })).status,
+              (
+                await db.emailDelivery.findUniqueOrThrow({
+                  where: { id: alert.id },
+                })
+              ).status,
               "UNKNOWN",
             );
             const rejected = await enqueueEmail(
@@ -129,13 +174,21 @@ test(
               now,
             });
             assert.equal(
-              (await db.emailDelivery.findUniqueOrThrow({ where: { id: rejected.id } })).status,
+              (
+                await db.emailDelivery.findUniqueOrThrow({
+                  where: { id: rejected.id },
+                })
+              ).status,
               "FAILED",
             );
             const off = await enqueueEmail(
               db,
               userId,
-              { kind: "weekly-report", key: "weekly-report:disabled", payload: {} },
+              {
+                kind: "weekly-report",
+                key: "weekly-report:disabled",
+                payload: {},
+              },
               now,
             );
             await deliverEmails(db, {
@@ -148,16 +201,31 @@ test(
               now,
             });
             assert.equal(
-              (await db.emailDelivery.findUniqueOrThrow({ where: { id: off.id } })).errorCode,
+              (
+                await db.emailDelivery.findUniqueOrThrow({
+                  where: { id: off.id },
+                })
+              ).errorCode,
               "EMAIL_TEMPLATE_DISABLED",
             );
             await db.emailDelivery.update({
               where: { id: a.id },
               data: { updatedAt: new Date(now.getTime() - 31 * 86400000) },
             });
-            await deliverEmails(db, { userId, config, env, prepare, send, now });
+            await deliverEmails(db, {
+              userId,
+              config,
+              env,
+              prepare,
+              send,
+              now,
+            });
             assert.equal(
-              (await db.emailDelivery.findUniqueOrThrow({ where: { id: a.id } })).message,
+              (
+                await db.emailDelivery.findUniqueOrThrow({
+                  where: { id: a.id },
+                })
+              ).message,
               null,
             );
             assert.equal(

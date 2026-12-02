@@ -17,8 +17,12 @@ test(
     const ids = [];
     let ownerProject, foreignProject, foreignUser, event;
     try {
-      foreignUser = await db.user.create({ data: { email: `${prefix}@example.invalid` } });
-      ownerProject = await db.workProject.create({ data: { userId: 1, name: prefix } });
+      foreignUser = await db.user.create({
+        data: { email: `${prefix}@example.invalid` },
+      });
+      ownerProject = await db.workProject.create({
+        data: { userId: 1, name: prefix },
+      });
       foreignProject = await db.workProject.create({
         data: { userId: foreignUser.id, name: `${prefix} private` },
       });
@@ -45,7 +49,9 @@ test(
         });
         ids.push(child.id);
         if (index < 24)
-          await db.todoRelation.create({ data: { firstId: task.id, secondId: child.id } });
+          await db.todoRelation.create({
+            data: { firstId: task.id, secondId: child.id },
+          });
       }
       const foreign = await db.todo.create({
         data: { userId: foreignUser.id, title: `${prefix} private` },
@@ -58,7 +64,12 @@ test(
         ],
       });
       const note = await db.workNote.create({
-        data: { userId: 1, todoId: task.id, actorGithubId: "89470930", body: "Initial note" },
+        data: {
+          userId: 1,
+          todoId: task.id,
+          actorGithubId: "89470930",
+          body: "Initial note",
+        },
       });
       await db.workAttachment.create({
         data: {
@@ -107,8 +118,15 @@ test(
           },
         },
       });
-      const services = loadWorkServices(counted);
-      const before = await db.todo.findUniqueOrThrow({ where: { id: task.id } });
+      const services = loadWorkServices(counted, {
+        id: 1,
+        role: "OWNER",
+        permissions: [],
+        initialized: true,
+      });
+      const before = await db.todo.findUniqueOrThrow({
+        where: { id: task.id },
+      });
       const first = await services.taskDetails.readTaskDetails(task.id);
       assert.equal(
         rootLookups,
@@ -118,41 +136,66 @@ test(
       assert.equal(first.task.id, task.id);
       const seed = (path) => first.initial[path].data;
       assert.equal(
-        seed(`/api/todos/${task.id}/relationships?section=related&page=1`).items.length,
+        seed(`/api/todos/${task.id}/relationships?section=related&page=1`).items
+          .length,
         20,
       );
       assert.equal(
-        seed(`/api/todos/${task.id}/relationships?section=related&page=2`).items.length,
+        seed(`/api/todos/${task.id}/relationships?section=related&page=2`).items
+          .length,
         4,
       );
       for (const section of ["children", "blocked-by", "blocks"])
         assert.equal(
-          seed(`/api/todos/${task.id}/relationships?section=${section}&page=1`).items.length,
+          seed(`/api/todos/${task.id}/relationships?section=${section}&page=1`)
+            .items.length,
           1,
         );
-      const timeline = seed(`/api/todos/${task.id}/timeline?filter=notes&page=1`);
+      const timeline = seed(
+        `/api/todos/${task.id}/timeline?filter=notes&page=1`,
+      );
       assert.equal(timeline.notes[0].id, note.id);
       assert.equal(timeline.followUps.length, 1);
       assert.equal(timeline.total, 2);
-      assert.equal(seed(`/api/todos/${task.id}/attachments?page=1`).items.length, 1);
-      assert.equal(seed(`/api/todos/${task.id}/dates`).activeFollowUp.reason, "Active");
-      assert.equal(seed(`/api/todos/${task.id}/calendar?page=1`).items[0].id, event.id);
-      assert.ok(
-        seed("/api/projects?view=active&page=1").items.some((row) => row.id === ownerProject.id),
+      assert.equal(
+        seed(`/api/todos/${task.id}/attachments?page=1`).items.length,
+        1,
+      );
+      assert.equal(
+        seed(`/api/todos/${task.id}/dates`).activeFollowUp.reason,
+        "Active",
+      );
+      assert.equal(
+        seed(`/api/todos/${task.id}/calendar?page=1`).items[0].id,
+        event.id,
       );
       assert.ok(
-        !seed("/api/projects?view=active&page=1").items.some((row) => row.id === foreignProject.id),
+        seed("/api/projects?view=active&page=1").items.some(
+          (row) => row.id === ownerProject.id,
+        ),
       );
-      assert.equal(seed(`/api/projects/${ownerProject.id}`).stages[0].id, stage.id);
+      assert.ok(
+        !seed("/api/projects?view=active&page=1").items.some(
+          (row) => row.id === foreignProject.id,
+        ),
+      );
+      assert.equal(
+        seed(`/api/projects/${ownerProject.id}`).stages[0].id,
+        stage.id,
+      );
       assert.deepEqual(
         await db.todo.findUniqueOrThrow({ where: { id: task.id } }),
         before,
         "Opening details is read-only",
       );
-      await db.workNote.update({ where: { id: note.id }, data: { body: "Fresh note" } });
+      await db.workNote.update({
+        where: { id: note.id },
+        data: { body: "Fresh note" },
+      });
       const second = await services.taskDetails.readTaskDetails(task.id);
       assert.equal(
-        second.initial[`/api/todos/${task.id}/timeline?filter=notes&page=1`].data.notes[0].body,
+        second.initial[`/api/todos/${task.id}/timeline?filter=notes&page=1`]
+          .data.notes[0].body,
         "Fresh note",
       );
       await assert.rejects(
@@ -175,7 +218,9 @@ test(
         where: { OR: [{ firstId: { in: ids } }, { secondId: { in: ids } }] },
       });
       await db.todoDependency.deleteMany({
-        where: { OR: [{ dependentId: { in: ids } }, { prerequisiteId: { in: ids } }] },
+        where: {
+          OR: [{ dependentId: { in: ids } }, { prerequisiteId: { in: ids } }],
+        },
       });
       await db.todo.updateMany({
         where: { id: { in: ids } },
@@ -183,10 +228,13 @@ test(
       });
       await db.todo.deleteMany({ where: { id: { in: ids } } });
       if (ownerProject) {
-        await db.workProjectStage.deleteMany({ where: { projectId: ownerProject.id } });
+        await db.workProjectStage.deleteMany({
+          where: { projectId: ownerProject.id },
+        });
         await db.workProject.delete({ where: { id: ownerProject.id } });
       }
-      if (foreignProject) await db.workProject.delete({ where: { id: foreignProject.id } });
+      if (foreignProject)
+        await db.workProject.delete({ where: { id: foreignProject.id } });
       if (foreignUser) await db.user.delete({ where: { id: foreignUser.id } });
       await db.$disconnect();
     }

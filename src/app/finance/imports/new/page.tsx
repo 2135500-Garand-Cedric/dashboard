@@ -1,6 +1,6 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import StatementUpload from "@/components/finance/StatementUpload";
 export default async function NewImportPage() {
-  await requireOwnerPage();
+  await requirePagePermission("finance.import");
   return <StatementUpload />;
 }

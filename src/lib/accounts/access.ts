@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { sameOrigin } from "./security";
 import type { Actor } from "./context.mjs";
 import type { Capability } from "./capabilities";
+import { CAPABILITIES, effectivePermissions } from "./capabilities";
+import { OWNER_DATABASE_USER_ID } from "@/lib/owner-policy";
 export async function getActor(): Promise<Actor | null> {
   const session = await getServerSession(authOptions);
   if (!session?.authUserId || !session.sessionId) return null;
@@ -14,7 +16,14 @@ export async function getActor(): Promise<Actor | null> {
       expires: { gt: new Date() },
       user: { active: true },
     },
-    include: { user: { include: { permissions: true, initialization: true } } },
+    include: {
+      user: {
+        include: {
+          accessRole: { include: { capabilities: true } },
+          initialization: true,
+        },
+      },
+    },
   });
   return row
     ? {
@@ -23,20 +32,47 @@ export async function getActor(): Promise<Actor | null> {
         role: row.user.role,
         name: row.user.name,
         timeZone: row.user.timeZone,
-        permissions: row.user.permissions.map((p) => p.capability),
+        permissions: effectivePermissions(row.user.accessRole),
+        accessRoleId: row.user.accessRoleId,
+        accessRoleName: row.user.accessRole?.name ?? null,
+        accessVersion: row.user.accessVersion,
+        accessStamp: `${row.user.role}:${row.user.accessVersion}:${row.user.accessRoleId ?? 0}:${row.user.accessRole?.revision ?? 0}:${row.user.accessRole?.active ?? false}`,
         initialized: !!row.user.initialization,
       }
     : null;
 }
 export function hasPermission(actor: Actor, capability: Capability) {
-  return actor.role === "OWNER" || actor.permissions.includes(capability);
+  if (capability === "knowledge.publish")
+    return actor.id === OWNER_DATABASE_USER_ID && actor.role === "OWNER";
+  if (!CAPABILITIES.includes(capability)) return false;
+  return (
+    (actor.role === "OWNER" && actor.id === OWNER_DATABASE_USER_ID) ||
+    actor.permissions.includes(capability)
+  );
 }
-export async function requirePermission(capability: Capability, request?: Request) {
+export async function requirePermission(
+  capability: Capability,
+  request?: Request,
+) {
   const actor = await getActor();
-  if (!actor) return Response.json({ error: "Sign in to continue." }, { status: 401 });
-  if (!actor.initialized || !hasPermission(actor, capability))
-    return Response.json({ error: "You do not have access to this feature." }, { status: 403 });
-  if (request && !["GET", "HEAD", "OPTIONS"].includes(request.method) && !sameOrigin(request))
-    return Response.json({ error: "Cross-site requests are not allowed." }, { status: 403 });
+  if (!actor)
+    return Response.json({ error: "Sign in to continue." }, { status: 401 });
+  if (
+    (capability.startsWith("japanese.") && !actor.initialized) ||
+    !hasPermission(actor, capability)
+  )
+    return Response.json(
+      { error: "You do not have access to this feature." },
+      { status: 403 },
+    );
+  if (
+    request &&
+    !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
+    !sameOrigin(request)
+  )
+    return Response.json(
+      { error: "Cross-site requests are not allowed." },
+      { status: 403 },
+    );
   return null;
 }

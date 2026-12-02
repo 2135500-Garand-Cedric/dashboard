@@ -4,18 +4,20 @@ export default function AuthBoundary({
   children,
   userId,
   sessionId,
+  accessStamp,
 }: {
   children: React.ReactNode;
   userId: number;
   sessionId?: string;
+  accessStamp?: string;
 }) {
   const [visible, setVisible] = useState(true);
   useEffect(() => {
     const channel = new BroadcastChannel("dashboard-auth");
     let controller: AbortController | null = null;
-    const check = async () => {
+    const check = async (hide = false) => {
       if (document.visibilityState !== "visible") return;
-      setVisible(false);
+      if (hide) setVisible(false);
       controller?.abort();
       controller = new AbortController();
       try {
@@ -28,13 +30,19 @@ export default function AuthBoundary({
           return;
         }
         const data = await response.json();
-        if (data.actor.id !== userId || data.actor.sessionId !== sessionId) {
+        if (
+          data.actor.id !== userId ||
+          data.actor.sessionId !== sessionId ||
+          data.actor.accessStamp !== accessStamp
+        ) {
+          setVisible(false);
           window.location.replace("/");
           return;
         }
         setVisible(true);
       } catch (error) {
-        if (!(error instanceof DOMException && error.name === "AbortError")) setVisible(false);
+        if (!(error instanceof DOMException && error.name === "AbortError"))
+          setVisible(false);
       }
     };
     const changed = () => {
@@ -48,23 +56,30 @@ export default function AuthBoundary({
       }
     };
     channel.onmessage = changed;
-    document.addEventListener("visibilitychange", check);
+    const focused = () => void check(true);
+    const timer = window.setInterval(() => void check(), 30000);
+    document.addEventListener("visibilitychange", focused);
     window.addEventListener("pageshow", restore);
     return () => {
       controller?.abort();
       channel.close();
-      document.removeEventListener("visibilitychange", check);
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", focused);
       window.removeEventListener("pageshow", restore);
     };
-  }, [userId, sessionId]);
+  }, [userId, sessionId, accessStamp]);
   return (
     <>
-      <div style={{ visibility: visible ? "visible" : "hidden" }} aria-hidden={!visible}>
+      <div
+        style={{ visibility: visible ? "visible" : "hidden" }}
+        aria-hidden={!visible}
+      >
         {children}
       </div>
       {!visible && (
         <p role="status" className="fixed inset-x-0 top-8 z-50 bg-card-bg p-6">
-          Checking your session… <button onClick={() => window.location.reload()}>Reload</button>
+          Checking your session…{" "}
+          <button onClick={() => window.location.reload()}>Reload</button>
         </p>
       )}
     </>

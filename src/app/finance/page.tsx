@@ -1,9 +1,11 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import { withUserTimeZone } from "@/lib/user-settings";
 import FinanceOverview from "@/components/finance/FinanceOverview";
 import { reportingToday } from "@/lib/finance/reporting";
 
 export default async function FinancePage() {
-  await requireOwnerPage();
-  return withUserTimeZone(async () => <FinanceOverview today={reportingToday()} />);
+  await requirePagePermission("finance.read");
+  return withUserTimeZone(async () => (
+    <FinanceOverview today={reportingToday()} />
+  ));
 }

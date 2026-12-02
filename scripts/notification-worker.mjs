@@ -1,3 +1,4 @@
+import { jobActor, actorCan } from "../src/lib/accounts/module-access.mjs";
 import { pruneAudit } from "../src/lib/audit/writer.mjs";
 import { PrismaClient } from "../src/generated/prisma/index.js";
 import { pushConfiguration } from "../src/lib/notifications/rules.mjs";
@@ -28,17 +29,34 @@ console.log(
 try {
   while (!stopping) {
     try {
-      if (Date.now() - lastGeneration > 3600000) {
-        await ensureOccurrences(db);
-        lastGeneration = Date.now();
+      const users = await db.user.findMany({
+        where: { active: true },
+        select: { id: true },
+      });
+      const generate = Date.now() - lastGeneration > 3600000;
+      for (const user of users) {
+        const actor = await jobActor(db, user.id);
+        if (
+          generate &&
+          (actorCan("calendar.read", actor) || actorCan("work.read", actor))
+        )
+          await ensureOccurrences(db, user.id);
+        if (actorCan("notifications.read", actor)) {
+          const result = await runReminderPass(db, { userId: user.id, config });
+          if (result.sent)
+            console.log(
+              `[notifications] ${result.sent} reminders accepted by push services.`,
+            );
+        }
       }
-      const result = await runReminderPass(db, { config });
-      if (result.sent)
-        console.log(`[notifications] ${result.sent} reminders accepted by push services.`);
+      if (generate) lastGeneration = Date.now();
     } catch {
       // Never log endpoints, encryption keys, titles, payloads or raw DB errors.
       await db.notificationSettings
-        .updateMany({ where: { userId: 1 }, data: { workerError: "WORKER_ERROR" } })
+        .updateMany({
+          where: { user: { active: true } },
+          data: { workerError: "WORKER_ERROR" },
+        })
         .catch(() => {});
       console.error(
         "[notifications] Worker pass failed. Check database availability and migrations.",
@@ -47,7 +65,10 @@ try {
     if (!stopping && Date.now() - lastEmailPass >= 60000) {
       lastEmailPass = Date.now();
       const mail = await runEmailWorkerPass();
-      if (mail.sent) console.log(`[email] ${mail.sent} messages accepted by the email provider.`);
+      if (mail.sent)
+        console.log(
+          `[email] ${mail.sent} messages accepted by the email provider.`,
+        );
       if (mail.error)
         console.error(
           "[email] Delivery unavailable. Check email configuration and delivery status.",

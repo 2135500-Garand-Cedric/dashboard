@@ -1,6 +1,6 @@
 import { readSnapshot } from "./read-snapshot";
 import { prisma } from "@/lib/prisma";
-import { mutation, getTodoInDb, version, WORK_USER_ID } from "./server";
+import { mutation, getTodoInDb, version, workUserId } from "./server";
 import {
   addDependency,
   removeDependency,
@@ -10,7 +10,12 @@ import {
   graphStub,
   taskStubSelect,
 } from "./graph";
-import { workBody, workId, WorkValidationError, type WorkCommand } from "./validation";
+import {
+  workBody,
+  workId,
+  WorkValidationError,
+  type WorkCommand,
+} from "./validation";
 export async function relationshipCommand(
   id: number,
   value: unknown,
@@ -19,7 +24,11 @@ export async function relationshipCommand(
 ) {
   const body = workBody(value, ["kind", "targetId"]),
     targetId = workId(body.targetId);
-  if (!["parent", "child", "blocked-by", "blocks", "related"].includes(String(body.kind)))
+  if (
+    !["parent", "child", "blocked-by", "blocks", "related"].includes(
+      String(body.kind),
+    )
+  )
     throw new WorkValidationError("Choose a valid relationship type.");
   return mutation(
     `todo:${id}:relationship:${remove ? "remove" : "add"}`,
@@ -29,17 +38,27 @@ export async function relationshipCommand(
       const task = await getTodoInDb(db, id);
       version(task, command);
       if (task.archivedAt)
-        throw new WorkValidationError("Restore this task before changing its relationships.", 409);
+        throw new WorkValidationError(
+          "Restore this task before changing its relationships.",
+          409,
+        );
       if (body.kind === "child") {
         const child = await getTodoInDb(db, targetId);
         if (remove && child.parentId !== id)
-          throw new WorkValidationError("This child link no longer exists.", 409);
+          throw new WorkValidationError(
+            "This child link no longer exists.",
+            409,
+          );
         await setParent(db, targetId, remove ? null : id);
       } else if (body.kind === "parent") {
         if (remove && task.parentId !== targetId)
-          throw new WorkValidationError("This parent link no longer exists.", 409);
+          throw new WorkValidationError(
+            "This parent link no longer exists.",
+            409,
+          );
         await setParent(db, id, remove ? null : targetId);
-      } else if (body.kind === "related") await relatedLink(db, id, targetId, remove);
+      } else if (body.kind === "related")
+        await relatedLink(db, id, targetId, remove);
       else {
         const dependentId = body.kind === "blocked-by" ? id : targetId,
           prerequisiteId = body.kind === "blocked-by" ? targetId : id;
@@ -54,7 +73,11 @@ export async function readTransition(id: number, params: URLSearchParams) {
   return prisma.$transaction(
     async (db) => {
       await getTodoInDb(db, id);
-      const snapshot = await transitionSnapshot(db, id, params.get("status") || "DONE");
+      const snapshot = await transitionSnapshot(
+        db,
+        id,
+        params.get("status") || "DONE",
+      );
       return {
         taskTitle: snapshot.taskTitle,
         futureSessionCount: snapshot.futureSessionCount,
@@ -84,9 +107,12 @@ export async function readRelationships(id: number, params: URLSearchParams) {
   return readSnapshot(prisma, async (db) => {
     const task = await getTodoInDb(db, id);
     if (section === "children") {
-      const where = { parentId: id, userId: WORK_USER_ID },
+      const where = { parentId: id, userId: workUserId() },
         total = await db.todo.count({ where });
-      const page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
+      const page = Math.min(
+        requested,
+        Math.max(1, Math.ceil(total / pageSize)),
+      );
       const rows = await db.todo.findMany({
         where,
         select: taskStubSelect,
@@ -99,20 +125,30 @@ export async function readRelationships(id: number, params: URLSearchParams) {
         total,
         page,
         pageSize,
-        items: rows.map((row) => ({ task: graphStub(row), origin: "USER", reviewReason: null })),
+        items: rows.map((row) => ({
+          task: graphStub(row),
+          origin: "USER",
+          reviewReason: null,
+        })),
       };
     }
     if (section === "related") {
       const where = {
           OR: [{ firstId: id }, { secondId: id }],
-          first: { userId: WORK_USER_ID },
-          second: { userId: WORK_USER_ID },
+          first: { userId: workUserId() },
+          second: { userId: workUserId() },
         },
         total = await db.todoRelation.count({ where });
-      const page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
+      const page = Math.min(
+        requested,
+        Math.max(1, Math.ceil(total / pageSize)),
+      );
       const rows = await db.todoRelation.findMany({
         where,
-        include: { first: { select: taskStubSelect }, second: { select: taskStubSelect } },
+        include: {
+          first: { select: taskStubSelect },
+          second: { select: taskStubSelect },
+        },
         orderBy: [{ firstId: "asc" }, { secondId: "asc" }],
         take: pageSize,
         skip: (page - 1) * pageSize,
@@ -132,7 +168,7 @@ export async function readRelationships(id: number, params: URLSearchParams) {
     const where =
       section === "blocked-by"
         ? { dependentId: id }
-        : { prerequisiteId: id, dependent: { userId: WORK_USER_ID } };
+        : { prerequisiteId: id, dependent: { userId: workUserId() } };
     const total = await db.todoDependency.count({ where }),
       page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
     const rows = await db.todoDependency.findMany({
@@ -151,7 +187,9 @@ export async function readRelationships(id: number, params: URLSearchParams) {
       page,
       pageSize,
       items: rows.map((row) => ({
-        task: graphStub(section === "blocked-by" ? row.prerequisite : row.dependent),
+        task: graphStub(
+          section === "blocked-by" ? row.prerequisite : row.dependent,
+        ),
         origin: row.origin,
         reviewReason: row.legacyReviewReason,
       })),

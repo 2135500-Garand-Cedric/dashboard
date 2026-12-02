@@ -1,7 +1,12 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import { repeatLabels } from "@/components/recurrence/RepeatFields";
 import Link from "next/link";
-import { CalendarDaysIcon, ClockIcon, CheckIcon } from "@heroicons/react/24/outline";
+import {
+  CalendarDaysIcon,
+  ClockIcon,
+  CheckIcon,
+} from "@heroicons/react/24/outline";
 import { useSettings } from "@/context/SettingsContext";
 import { eventDateDisplay } from "@/lib/work-management/event-display";
 import { STATUS_LABELS } from "@/lib/work-management/types";
@@ -35,7 +40,9 @@ export default function EventOverview({
             {kind}
           </span>
           {event.type && (
-            <span className="rounded-full border border-card-border px-3 py-1">{event.type}</span>
+            <span className="rounded-full border border-card-border px-3 py-1">
+              {event.type}
+            </span>
           )}
           {event.recurrence && (
             <span className="rounded-full border border-sky-400/30 bg-sky-400/10 px-3 py-1 text-sky-600 dark:text-sky-300">
@@ -58,16 +65,18 @@ export default function EventOverview({
           >
             {event.title}
           </h1>
-          <button
-            type="button"
-            disabled={busy}
-            aria-pressed={event.completed}
-            onClick={onToggleCompleted}
-            className={`inline-flex shrink-0 items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium disabled:opacity-50 ${event.completed ? "border-card-border" : "border-emerald-400/30 bg-emerald-400/10 text-emerald-600 dark:text-emerald-400"}`}
-          >
-            <CheckIcon className="h-4 w-4" />
-            {event.completed ? "Mark incomplete" : "Mark completed"}
-          </button>
+          <Can capability="calendar.update">
+            <button
+              type="button"
+              disabled={busy}
+              aria-pressed={event.completed}
+              onClick={onToggleCompleted}
+              className={`inline-flex shrink-0 items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium disabled:opacity-50 ${event.completed ? "border-card-border" : "border-emerald-400/30 bg-emerald-400/10 text-emerald-600 dark:text-emerald-400"}`}
+            >
+              <CheckIcon className="h-4 w-4" />
+              {event.completed ? "Mark incomplete" : "Mark completed"}
+            </button>
+          </Can>
         </div>
         {event.reminderMinutes != null && (
           <p className="mt-3 text-sm">
@@ -97,19 +106,31 @@ export default function EventOverview({
           <div className={`grid gap-4 ${timing.end ? "sm:grid-cols-2" : ""}`}>
             <div>
               {timing.end && (
-                <p className="mb-1 text-xs text-gray-500 dark:text-gray-400">Starts</p>
+                <p className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                  Starts
+                </p>
               )}
-              <p className="break-words text-xl font-semibold sm:text-2xl">{timing.start}</p>
+              <p className="break-words text-xl font-semibold sm:text-2xl">
+                {timing.start}
+              </p>
               {timing.startDay && (
-                <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{timing.startDay}</p>
+                <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                  {timing.startDay}
+                </p>
               )}
             </div>
             {timing.end && (
               <div className="border-t border-card-border pt-4 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
-                <p className="mb-1 text-xs text-gray-500 dark:text-gray-400">Ends</p>
-                <p className="break-words text-xl font-semibold sm:text-2xl">{timing.end}</p>
+                <p className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                  Ends
+                </p>
+                <p className="break-words text-xl font-semibold sm:text-2xl">
+                  {timing.end}
+                </p>
                 {timing.endDay && (
-                  <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{timing.endDay}</p>
+                  <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                    {timing.endDay}
+                  </p>
                 )}
               </div>
             )}
@@ -136,9 +157,14 @@ export default function EventOverview({
               </h2>
               <ul className="space-y-2">
                 {event.taskLinks.map((link) => (
-                  <li key={link.todoId} className="rounded-xl border border-card-border p-4">
+                  <li
+                    key={link.todoId}
+                    className="rounded-xl border border-card-border p-4"
+                  >
                     <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">
-                      {link.role === "SESSION_TARGET" ? "Working on" : "Related task"}
+                      {link.role === "SESSION_TARGET"
+                        ? "Working on"
+                        : "Related task"}
                     </p>
                     {link.task.status ? (
                       <Link
@@ -155,7 +181,9 @@ export default function EventOverview({
                     )}
                     <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
                       {link.task.reference}
-                      {link.task.status ? ` · ${STATUS_LABELS[link.task.status]}` : ""}
+                      {link.task.status
+                        ? ` · ${STATUS_LABELS[link.task.status]}`
+                        : ""}
                       {link.task.archivedAt ? " · Archived" : ""}
                     </p>
                     {link.reviewReason && (
@@ -176,16 +204,24 @@ export default function EventOverview({
           <h2 className="font-semibold">Details</h2>
           <dl className="space-y-4 text-sm">
             <div>
-              <dt className="mb-1 text-xs text-gray-500 dark:text-gray-400">Status</dt>
-              <dd className={event.completed ? "text-emerald-600 dark:text-emerald-400" : ""}>
+              <dt className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Status
+              </dt>
+              <dd
+                className={
+                  event.completed
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : ""
+                }
+              >
                 {event.completed ? "Completed" : "Open"}
               </dd>
             </div>
           </dl>
           {event.kind === "WORK_SESSION" && (
             <p className="rounded-lg bg-blue-400/5 p-3 text-xs leading-5 text-gray-500 dark:text-gray-400">
-              Time reserved to work on a task. Completing this session leaves the task status
-              unchanged.
+              Time reserved to work on a task. Completing this session leaves
+              the task status unchanged.
             </p>
           )}
           {!event.taskLinks.length && (

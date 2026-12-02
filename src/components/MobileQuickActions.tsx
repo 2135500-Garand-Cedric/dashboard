@@ -1,5 +1,6 @@
 "use client";
 
+import { useCapability, usePermissions } from "@/context/AccessContext";
 import { useEffect, useId, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Squares2X2Icon, XMarkIcon } from "@heroicons/react/24/outline";
@@ -15,6 +16,16 @@ export default function MobileQuickActions({
   navigationOpen: boolean;
   closeNavigation: () => void;
 }) {
+  const notifications = useCapability("notifications.read"),
+    search = useCapability("search.read");
+  const permissions = usePermissions();
+  const quickAdd = [
+    "work.create",
+    "calendar.create",
+    "finance.create",
+    "knowledge.create",
+    "japanese.vocabulary.manage",
+  ].some((key) => permissions.includes(key));
   const [open, setOpen] = useState(false);
   const { unread } = useInbox();
   const root = useRef<HTMLDivElement>(null);
@@ -40,7 +51,10 @@ export default function MobileQuickActions({
     if (!open) return;
     function outside(event: PointerEvent) {
       const target = event.target as Element;
-      if (!root.current?.contains(target) && !target.closest('[data-notification-preview="true"]'))
+      if (
+        !root.current?.contains(target) &&
+        !target.closest('[data-notification-preview="true"]')
+      )
         setOpen(false);
     }
     function escape(event: KeyboardEvent) {
@@ -71,6 +85,7 @@ export default function MobileQuickActions({
     transitionDelay: open ? `${index * 40}ms` : "0ms",
   });
 
+  if (!notifications && !search && !quickAdd) return null;
   return (
     <div
       ref={root}
@@ -110,24 +125,32 @@ export default function MobileQuickActions({
         aria-label="Quick actions"
         aria-hidden={!open}
         inert={!open}
-        className={`absolute right-0 top-[calc(100%+.75rem)] grid w-64 max-w-[calc(100vw-2rem)] origin-top-right grid-cols-3 gap-2 rounded-2xl border border-card-border bg-card-bg p-4 shadow-2xl transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none ${open ? "translate-y-0 scale-100 opacity-100" : "pointer-events-none -translate-y-2 scale-95 opacity-0"}`}
+        className={`absolute right-0 top-[calc(100%+.75rem)] grid w-64 max-w-[calc(100vw-2rem)] origin-top-right grid-flow-col auto-cols-fr gap-2 rounded-2xl border border-card-border bg-card-bg p-4 shadow-2xl transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none ${open ? "translate-y-0 scale-100 opacity-100" : "pointer-events-none -translate-y-2 scale-95 opacity-0"}`}
       >
-        <div className={itemClass} style={itemStyle(0)}>
-          <NotificationBell compact active={open} />
-          <span className="text-[11px] text-muted">Notifications</span>
-        </div>
-        <div className={itemClass} style={itemStyle(1)}>
-          <DashboardQuickAdd
-            compact
-            onOpen={() => setOpen(false)}
-            onClosed={() => trigger.current?.focus()}
-          />
-          <span className="text-[11px] text-muted">Quick add</span>
-        </div>
-        <div className={itemClass} style={itemStyle(2)}>
-          <SearchTrigger compact onOpen={() => setOpen(false)} />
-          <span className="text-[11px] text-muted">Search</span>
-        </div>
+        {notifications && (
+          <div className={itemClass} style={itemStyle(0)}>
+            {notifications && <NotificationBell compact active={open} />}
+            {notifications && (
+              <span className="text-[11px] text-muted">Notifications</span>
+            )}
+          </div>
+        )}
+        {quickAdd && (
+          <div className={itemClass} style={itemStyle(1)}>
+            <DashboardQuickAdd
+              compact
+              onOpen={() => setOpen(false)}
+              onClosed={() => trigger.current?.focus()}
+            />
+            <span className="text-[11px] text-muted">Quick add</span>
+          </div>
+        )}
+        {search && (
+          <div className={itemClass} style={itemStyle(2)}>
+            {search && <SearchTrigger compact onOpen={() => setOpen(false)} />}
+            {search && <span className="text-[11px] text-muted">Search</span>}
+          </div>
+        )}
       </div>
     </div>
   );

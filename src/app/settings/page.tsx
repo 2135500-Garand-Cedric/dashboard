@@ -1,4 +1,4 @@
-import { getActor } from "@/lib/accounts/access";
+import { getActor, hasPermission } from "@/lib/accounts/access";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import {
@@ -12,6 +12,12 @@ import {
   UsersIcon,
 } from "@heroicons/react/24/outline";
 const sections = [
+  {
+    href: "/settings/activity-types",
+    title: "Activity types",
+    icon: CalendarDaysIcon,
+    tone: "text-indigo-400 bg-indigo-500/10",
+  },
   {
     href: "/admin/users",
     title: "User management",
@@ -71,7 +77,23 @@ export default async function SettingsPage() {
         {sections
           .filter(
             (section) =>
-              (actor.id === 1 && actor.role === "OWNER") || section.href === "/settings/account",
+              section.href === "/settings/account" ||
+              (section.href === "/admin/users"
+                ? actor.id === 1 && actor.role === "OWNER"
+                : hasPermission(
+                    actor,
+                    (
+                      {
+                        "/settings/activity-types": "activity.manage",
+                        "/settings/people": "people.read",
+                        "/settings/holidays": "calendar.settings",
+                        "/settings/birthdays": "calendar.settings",
+                        "/settings/notifications": "notifications.manage",
+                        "/settings/email": "email.manage",
+                        "/finance/settings": "finance.settings",
+                      } as const
+                    )[section.href as "/settings/people"],
+                  )),
           )
           .map(({ href, title, icon: Icon, tone }) => (
             <Link
@@ -83,7 +105,10 @@ export default async function SettingsPage() {
                 <Icon className="h-7 w-7" aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1 font-semibold">{title}</span>
-              <ArrowRightIcon className="h-5 w-5 shrink-0 text-gray-500" aria-hidden="true" />
+              <ArrowRightIcon
+                className="h-5 w-5 shrink-0 text-gray-500"
+                aria-hidden="true"
+              />
             </Link>
           ))}
       </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useCapability } from "@/context/AccessContext";
 import DashboardQuickAdd from "@/components/DashboardQuickAdd";
 import TodoTile from "@/components/TodoTile";
 import MusicTile from "@/components/MusicTile";
@@ -11,6 +12,12 @@ import JapaneseDashboardTile from "@/components/JapaneseStatsTile";
 import FinanceTile from "@/components/FinanceTile";
 
 export default function Home() {
+  const calendar = useCapability("calendar.read"),
+    work = useCapability("work.read"),
+    music = useCapability("music.read"),
+    japanese = useCapability("japanese.statistics.read"),
+    vocabulary = useCapability("japanese.vocabulary.read"),
+    finance = useCapability("finance.read");
   const [userXp, setUserXp] = useState(0);
   const [userCoins, setUserCoins] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -58,12 +65,12 @@ export default function Home() {
 
       {/* Main grid */}
       <div className="dashboard-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-        <EventTile refreshToken={calendarRevision} />
-        <TodoTile />
-        <MusicTile />
+        {calendar && <EventTile refreshToken={calendarRevision} />}
+        {work && <TodoTile />}
+        {music && <MusicTile />}
         <QuestTile setUserXp={setUserXp} setUserCoins={setUserCoins} />
-        <JapaneseDashboardTile />
-        <FinanceTile />
+        {japanese && vocabulary && <JapaneseDashboardTile />}
+        {finance && <FinanceTile />}
       </div>
     </div>
   );

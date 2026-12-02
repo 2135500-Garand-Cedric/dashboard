@@ -1,4 +1,6 @@
 "use client";
+import { useCapability } from "@/context/AccessContext";
+import Can from "@/components/accounts/Can";
 import RepeatFields from "@/components/recurrence/RepeatFields";
 import RepeatedTimeChoice from "@/components/shared/RepeatedTimeChoice";
 import { useEffect, useRef, useState } from "react";
@@ -12,7 +14,9 @@ const input =
   button =
     "scroll-mt-24 rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50";
 const shift = (date: string, days: number) =>
-  new Date(Date.parse(`${date}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+  new Date(Date.parse(`${date}T12:00:00Z`) + days * 86400000)
+    .toISOString()
+    .slice(0, 10);
 export default function EventForm({
   event,
   timeZone,
@@ -30,6 +34,7 @@ export default function EventForm({
   onBusyChange?: (busy: boolean) => void;
   embedded?: boolean;
 }) {
+  const workAllowed = useCapability("work.read");
   const [frequency, setFrequency] = useState(
     event?.recurrence?.active ? event.recurrence.frequency : "",
   );
@@ -42,7 +47,11 @@ export default function EventForm({
     [type, setType] = useState(event?.type ?? "");
   const kind = event?.kind ?? (initialTask ? "WORK_SESSION" : "ORDINARY");
   const [timing, setTiming] = useState(
-      event?.allDayStart ? "ALL_DAY" : event?.date || initialTask ? "TIMED" : "TBD",
+      event?.allDayStart
+        ? "ALL_DAY"
+        : event?.date || initialTask
+          ? "TIMED"
+          : "TBD",
     ),
     [zone] = useState(timeZone);
   const [start, setStart] = useState(
@@ -52,7 +61,9 @@ export default function EventForm({
       event?.endDate ? localParts(event.endDate, timeZone).slice(0, 16) : "",
     );
   const [first, setFirst] = useState(event?.allDayStart ?? ""),
-    [last, setLast] = useState(event?.allDayEnd ? shift(event.allDayEnd, -1) : "");
+    [last, setLast] = useState(
+      event?.allDayEnd ? shift(event.allDayEnd, -1) : "",
+    );
   const [startOccurrence, setStartOccurrence] = useState(""),
     [endOccurrence, setEndOccurrence] = useState("");
   const [links, setLinks] = useState<
@@ -77,7 +88,9 @@ export default function EventForm({
         : []),
   );
   const [choices, setChoices] = useState<WorkTodo[]>([]),
-    [catalog, setCatalog] = useState<{ id: number; name: string; active: boolean }[]>([]),
+    [catalog, setCatalog] = useState<
+      { id: number; name: string; active: boolean }[]
+    >([]),
     [error, setError] = useState(""),
     [saving, setSaving] = useState(false);
   const writer = useRef(createWorkWriter()),
@@ -114,7 +127,8 @@ export default function EventForm({
     endOccurrence,
   });
   const recurrenceChanged = event?.recurrence
-    ? frequency !== (event.recurrence.active ? event.recurrence.frequency : "") ||
+    ? frequency !==
+        (event.recurrence.active ? event.recurrence.frequency : "") ||
       until !== (event.recurrence.until ?? "")
     : Boolean(frequency);
   if (!baseline.current) baseline.current = fingerprint;
@@ -127,7 +141,11 @@ export default function EventForm({
   useEffect(() => {
     void workRead<typeof catalog>("/api/activity-types")
       .then(setCatalog)
-      .catch(() => setError("Unable to load activity labels. Retry by reopening the form."));
+      .catch(() =>
+        setError(
+          "Unable to load activity labels. Retry by reopening the form.",
+        ),
+      );
   }, []);
   useEffect(() => {
     let active = true;
@@ -135,16 +153,25 @@ export default function EventForm({
       try {
         const first = await workRead<WorkResults>("/api/work-items?view=all");
         const items = [...first.items];
-        for (let page = 2; active && (page - 1) * first.pageSize < first.total; page++) {
-          const next = await workRead<WorkResults>(`/api/work-items?view=all&page=${page}`);
+        for (
+          let page = 2;
+          active && (page - 1) * first.pageSize < first.total;
+          page++
+        ) {
+          const next = await workRead<WorkResults>(
+            `/api/work-items?view=all&page=${page}`,
+          );
           items.push(...next.items);
         }
         if (active) setChoices(items);
       } catch (error) {
-        if (active) setError(error instanceof Error ? error.message : "Unable to load tasks.");
+        if (active)
+          setError(
+            error instanceof Error ? error.message : "Unable to load tasks.",
+          );
       }
     }
-    void loadTasks();
+    if (workAllowed) void loadTasks();
     return () => {
       active = false;
     };
@@ -160,7 +187,8 @@ export default function EventForm({
         timing === "TBD" &&
         (!event?.recurrence ||
           (scope === "SERIES" &&
-            (recurrenceChanged || originalTiming.current !== timingFingerprint)))
+            (recurrenceChanged ||
+              originalTiming.current !== timingFingerprint)))
       )
         throw new Error("Choose a date before making this event recur.");
       if (
@@ -169,7 +197,9 @@ export default function EventForm({
           !end ||
           links.filter((link) => link.role === "SESSION_TARGET").length !== 1)
       )
-        throw new Error("Choose exact start/end times and one explicit session task.");
+        throw new Error(
+          "Choose exact start/end times and one explicit session task.",
+        );
       const instant = (value: string, occurrence: string) => ({
         kind: "TIME",
         local: value,
@@ -180,7 +210,11 @@ export default function EventForm({
         timing === "TBD"
           ? { kind: "TBD" }
           : timing === "ALL_DAY"
-            ? { kind: "ALL_DAY", startDate: first, endExclusive: shift(last || first, 1) }
+            ? {
+                kind: "ALL_DAY",
+                startDate: first,
+                endExclusive: shift(last || first, 1),
+              }
             : {
                 kind: "TIMED",
                 start: instant(start, startOccurrence),
@@ -189,7 +223,9 @@ export default function EventForm({
       const sameLinks =
         event &&
         JSON.stringify(
-          links.map(({ todoId, role }) => ({ todoId, role })).sort((a, b) => a.todoId - b.todoId),
+          links
+            .map(({ todoId, role }) => ({ todoId, role }))
+            .sort((a, b) => a.todoId - b.todoId),
         ) ===
           JSON.stringify(
             event.taskLinks
@@ -197,11 +233,15 @@ export default function EventForm({
               .sort((a, b) => a.todoId - b.todoId),
           );
       const fields = {
-        ...(!event && frequency ? { recurrence: { frequency, until: until || null } } : {}),
+        ...(!event && frequency
+          ? { recurrence: { frequency, until: until || null } }
+          : {}),
         ...(event
           ? {
               scope,
-              ...(event.recurrence ? { seriesRevision: event.recurrence.revision } : {}),
+              ...(event.recurrence
+                ? { seriesRevision: event.recurrence.revision }
+                : {}),
               ...((!event.recurrence && frequency) ||
               (event.recurrence && scope === "SERIES" && recurrenceChanged)
                 ? { recurrence: { frequency, until: until || null } }
@@ -213,7 +253,9 @@ export default function EventForm({
         ...(!event || description !== (event.description ?? "")
           ? { description: description || null }
           : {}),
-        ...(!event || type !== (event.type ?? "") ? { type: type || null } : {}),
+        ...(!event || type !== (event.type ?? "")
+          ? { type: type || null }
+          : {}),
         ...(!event || kind !== event.kind ? { kind } : {}),
         ...(event &&
         originalTiming.current === timingFingerprint &&
@@ -239,7 +281,9 @@ export default function EventForm({
       clean.current = true;
       onSaved(result);
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Unable to save the event.");
+      setError(
+        error instanceof Error ? error.message : "Unable to save the event.",
+      );
     } finally {
       lock.current = false;
       setSaving(false);
@@ -261,7 +305,11 @@ export default function EventForm({
           : "min-w-0 space-y-4 rounded-xl border border-card-border bg-card-bg p-4"
       }
     >
-      {!embedded && <h2 className="text-lg font-semibold">{event ? "Edit event" : "New event"}</h2>}
+      {!embedded && (
+        <h2 className="text-lg font-semibold">
+          {event ? "Edit event" : "New event"}
+        </h2>
+      )}
       {error && (
         <p role="alert" className="break-words text-sm text-rose-500">
           {error}
@@ -369,7 +417,9 @@ export default function EventForm({
               <div key={String(label)} className="min-w-0 space-y-2">
                 <label className="block text-sm">
                   {String(label)} date and time
-                  {label === "End" && kind !== "WORK_SESSION" ? " (optional)" : ""}
+                  {label === "End" && kind !== "WORK_SESSION"
+                    ? " (optional)"
+                    : ""}
                   <input
                     aria-label={`${label} date and time`}
                     type="datetime-local"
@@ -410,7 +460,9 @@ export default function EventForm({
             onChange={(e) => {
               setScope(e.target.value);
               if (e.target.value === "CURRENT") {
-                setFrequency(event.recurrence?.active ? event.recurrence.frequency : "");
+                setFrequency(
+                  event.recurrence?.active ? event.recurrence.frequency : "",
+                );
                 setUntil(event.recurrence?.until ?? "");
               }
             }}
@@ -435,52 +487,69 @@ export default function EventForm({
       )}
       {event?.recurrence && scope === "SERIES" && (
         <p className="text-xs text-gray-400">
-          Shared details apply throughout the series. Schedule changes replace untouched upcoming
-          copies; completed events and individual exceptions are preserved.
+          Shared details apply throughout the series. Schedule changes replace
+          untouched upcoming copies; completed events and individual exceptions
+          are preserved.
         </p>
       )}
-      <label className="block space-y-1 text-sm">
-        Linked task
-        <select
-          aria-label="Choose a task to link"
-          value={
-            links.find((link) => link.role === "SESSION_TARGET")?.todoId ?? links[0]?.todoId ?? ""
-          }
-          disabled={saving}
-          onChange={(e) => {
-            const selected = choices.find((item) => item.id === Number(e.target.value));
-            setLinks(
-              selected
-                ? [
-                    {
-                      todoId: selected.id,
-                      title: selected.title,
-                      role: kind === "WORK_SESSION" ? "SESSION_TARGET" : "RELATED",
-                      revision: selected.revision,
-                    },
-                  ]
-                : [],
-            );
-          }}
-          className={input}
-        >
-          <option value="">Choose a task to link</option>
-          {links
-            .filter((link) => !choices.some((item) => item.id === link.todoId))
-            .map((link) => (
-              <option key={link.todoId} value={link.todoId}>
-                TASK-{String(link.todoId).padStart(4, "0")} · {link.title}
+      <Can capability="work.read">
+        {" "}
+        <label className="block space-y-1 text-sm">
+          Linked task
+          <select
+            aria-label="Choose a task to link"
+            value={
+              links.find((link) => link.role === "SESSION_TARGET")?.todoId ??
+              links[0]?.todoId ??
+              ""
+            }
+            disabled={saving}
+            onChange={(e) => {
+              const selected = choices.find(
+                (item) => item.id === Number(e.target.value),
+              );
+              setLinks(
+                selected
+                  ? [
+                      {
+                        todoId: selected.id,
+                        title: selected.title,
+                        role:
+                          kind === "WORK_SESSION"
+                            ? "SESSION_TARGET"
+                            : "RELATED",
+                        revision: selected.revision,
+                      },
+                    ]
+                  : [],
+              );
+            }}
+            className={input}
+          >
+            <option value="">Choose a task to link</option>
+            {links
+              .filter(
+                (link) => !choices.some((item) => item.id === link.todoId),
+              )
+              .map((link) => (
+                <option key={link.todoId} value={link.todoId}>
+                  TASK-{String(link.todoId).padStart(4, "0")} · {link.title}
+                </option>
+              ))}
+            {choices.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.reference} · {item.title}
               </option>
             ))}
-          {choices.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.reference} · {item.title}
-            </option>
-          ))}
-        </select>
-      </label>
+          </select>
+        </label>
+      </Can>
       <div className="flex flex-wrap gap-2">
-        <button type="submit" disabled={saving} className={`${button} bg-blue-600 text-white`}>
+        <button
+          type="submit"
+          disabled={saving}
+          className={`${button} bg-blue-600 text-white`}
+        >
           {saving ? "Saving…" : "Save event"}
         </button>
         <button

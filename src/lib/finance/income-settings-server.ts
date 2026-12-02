@@ -1,12 +1,12 @@
 import { auditRecordChange } from "@/lib/audit/server";
 import { prisma } from "@/lib/prisma";
-import { FINANCE_USER_ID } from "./server";
+import { financeUserId } from "./server";
 import { FinanceValidationError } from "./validation";
 import { incomeSourceSelect, deductionTypeSelect } from "./income-server";
 import type { incomeConfigInput } from "./income";
 
 export async function listIncomeConfig(source: boolean) {
-  const where = { userId: FINANCE_USER_ID },
+  const where = { userId: financeUserId() },
     orderBy = [{ active: "desc" as const }, { name: "asc" as const }];
   return source
     ? {
@@ -30,10 +30,16 @@ export async function listIncomeConfig(source: boolean) {
       };
 }
 export async function getIncomeConfig(source: boolean, id: number) {
-  const where = { id, userId: FINANCE_USER_ID };
+  const where = { id, userId: financeUserId() };
   const item = source
-    ? await prisma.financialIncomeSource.findFirst({ where, select: incomeSourceSelect })
-    : await prisma.financialDeductionType.findFirst({ where, select: deductionTypeSelect });
+    ? await prisma.financialIncomeSource.findFirst({
+        where,
+        select: incomeSourceSelect,
+      })
+    : await prisma.financialDeductionType.findFirst({
+        where,
+        select: deductionTypeSelect,
+      });
   if (!item) throw new FinanceValidationError("Income setting not found.", 404);
   return source ? { source: item } : { type: item };
 }
@@ -48,38 +54,55 @@ export async function saveIncomeConfig(
         const current =
           id === undefined
             ? null
-            : await db.financialIncomeSource.findFirst({ where: { id, userId: FINANCE_USER_ID } });
+            : await db.financialIncomeSource.findFirst({
+                where: { id, userId: financeUserId() },
+              });
         if (id !== undefined && !current)
           throw new FinanceValidationError("Income source not found.", 404);
         const selectedType =
           data.typeId !== undefined || data.kind !== undefined
             ? await db.financialIncomeSourceType.findFirst({
                 where: {
-                  userId: FINANCE_USER_ID,
-                  ...(data.typeId !== undefined ? { id: data.typeId } : { legacyKind: data.kind }),
+                  userId: financeUserId(),
+                  ...(data.typeId !== undefined
+                    ? { id: data.typeId }
+                    : { legacyKind: data.kind }),
                 },
               })
             : null;
         if (
-          (data.typeId !== undefined || data.kind !== undefined || id === undefined) &&
+          (data.typeId !== undefined ||
+            data.kind !== undefined ||
+            id === undefined) &&
           !selectedType
         )
-          throw new FinanceValidationError("Choose an income source type belonging to you.");
-        if (selectedType && !selectedType.active && current?.typeId !== selectedType.id)
-          throw new FinanceValidationError("Choose an active income source type.");
+          throw new FinanceValidationError(
+            "Choose an income source type belonging to you.",
+          );
+        if (
+          selectedType &&
+          !selectedType.active &&
+          current?.typeId !== selectedType.id
+        )
+          throw new FinanceValidationError(
+            "Choose an active income source type.",
+          );
         const sourceData = {
           name: data.name,
           normalizedName: data.normalizedName,
           active: data.active,
           ...(selectedType
-            ? { typeId: selectedType.id, kind: selectedType.legacyKind ?? ("OTHER" as const) }
+            ? {
+                typeId: selectedType.id,
+                kind: selectedType.legacyKind ?? ("OTHER" as const),
+              }
             : {}),
         };
         const saved =
           id === undefined
             ? await db.financialIncomeSource.create({
                 data: {
-                  userId: FINANCE_USER_ID,
+                  userId: financeUserId(),
                   name: data.name!,
                   normalizedName: data.normalizedName!,
                   kind: selectedType?.legacyKind ?? "OTHER",
@@ -89,7 +112,7 @@ export async function saveIncomeConfig(
                 select: incomeSourceSelect,
               })
             : await db.financialIncomeSource.update({
-                where: { id, userId: FINANCE_USER_ID },
+                where: { id, userId: financeUserId() },
                 data: sourceData,
                 select: incomeSourceSelect,
               });
@@ -111,7 +134,9 @@ export async function saveIncomeConfig(
       const previous =
         id === undefined
           ? null
-          : await db.financialDeductionType.findFirst({ where: { id, userId: FINANCE_USER_ID } });
+          : await db.financialDeductionType.findFirst({
+              where: { id, userId: financeUserId() },
+            });
       const typeData = {
         name: data.name,
         normalizedName: data.normalizedName,
@@ -121,7 +146,7 @@ export async function saveIncomeConfig(
         id === undefined
           ? await db.financialDeductionType.create({
               data: {
-                userId: FINANCE_USER_ID,
+                userId: financeUserId(),
                 name: data.name!,
                 normalizedName: data.normalizedName!,
                 active: data.active,
@@ -129,7 +154,7 @@ export async function saveIncomeConfig(
               select: deductionTypeSelect,
             })
           : await db.financialDeductionType.update({
-              where: { id, userId: FINANCE_USER_ID },
+              where: { id, userId: financeUserId() },
               data: typeData,
               select: deductionTypeSelect,
             });

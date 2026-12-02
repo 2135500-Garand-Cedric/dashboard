@@ -1,9 +1,12 @@
+import { actorCan } from "@/lib/accounts/module-access.mjs";
+import type { Prisma } from "@/generated/prisma";
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { occasionSource } from "@/lib/calendar-occasion-core";
 import { occasionHref } from "@/lib/calendar-annual";
 import { logDateDefaults, logDateRange } from "./dates.mjs";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
-import { OWNER_DATABASE_USER_ID as owner } from "@/lib/owner-policy";
+
 import { getAppTimeZone } from "@/lib/time-zone-context";
 import { AUDIT_CATEGORIES, AUDIT_OUTCOMES } from "./writer.mjs";
 import { activityHref } from "@/lib/finance/activity-links";
@@ -14,7 +17,16 @@ export function logFilters(value: unknown) {
   const b = value as Record<string, unknown>;
   if (
     Object.keys(b).some(
-      (key) => !["from", "to", "category", "action", "outcome", "search", "cursor"].includes(key),
+      (key) =>
+        ![
+          "from",
+          "to",
+          "category",
+          "action",
+          "outcome",
+          "search",
+          "cursor",
+        ].includes(key),
     )
   )
     throw new AuditQueryError("Unsupported log filters.");
@@ -22,7 +34,9 @@ export function logFilters(value: unknown) {
   const from = String(b.from || defaults.from),
     to = String(b.to || defaults.to);
   if (!logDateRange(from, to, getAppTimeZone()))
-    throw new AuditQueryError("Choose an ordered date range of at most ten years.");
+    throw new AuditQueryError(
+      "Choose an ordered date range of at most ten years.",
+    );
   for (const key of ["category", "action", "outcome", "search", "cursor"])
     if (b[key] !== undefined && typeof b[key] !== "string")
       throw new AuditQueryError("Choose valid log filters.");
@@ -43,40 +57,85 @@ export function logFilters(value: unknown) {
     .digest("hex");
   let cursor: { at: string; id: string } | null = null;
   if (b.cursor) {
-    if (String(b.cursor).length > 400) throw new AuditQueryError("Invalid page cursor.");
+    if (String(b.cursor).length > 400)
+      throw new AuditQueryError("Invalid page cursor.");
     try {
-      const parsed = JSON.parse(Buffer.from(String(b.cursor), "base64url").toString());
+      const parsed = JSON.parse(
+        Buffer.from(String(b.cursor), "base64url").toString(),
+      );
       if (
         parsed.signature !== signature ||
         !/^\d{4}-\d{2}-\d{2}T/.test(parsed.at) ||
         !Number.isFinite(Date.parse(parsed.at)) ||
-        !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(parsed.id)
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+          parsed.id,
+        )
       )
         throw new Error();
       cursor = parsed;
     } catch {
-      throw new AuditQueryError("The filters changed. Start from the first page.");
+      throw new AuditQueryError(
+        "The filters changed. Start from the first page.",
+      );
     }
   }
   return { from, to, category, action, outcome, search, cursor, signature };
+}
+function visibleLogScope(): Prisma.AuditEventWhereInput {
+  const required: Record<string, string> = {
+    WORK: "work.read",
+    CALENDAR: "calendar.read",
+    FINANCE: "finance.read",
+    PEOPLE: "people.read",
+    KNOWLEDGE: "knowledge.read",
+    NOTEPAD: "notepad.read",
+    JAPANESE: "japanese.history.read",
+    NOTIFICATIONS: "notifications.read",
+    EMAIL: "email.manage",
+  };
+  const categories = [
+    "AUTH",
+    "SETTINGS",
+    "SYSTEM",
+    ...Object.entries(required)
+      .filter(([, permission]) => actorCan(permission))
+      .map(([category]) => category),
+  ];
+  return {
+    category: { in: categories },
+    ...(!actorCan("projects.read")
+      ? { NOT: { entityType: { in: ["project", "stage", "milestone"] } } }
+      : {}),
+  };
 }
 export async function listLogs(value: unknown) {
   const f = logFilters(value),
     zone = getAppTimeZone();
   const rows = await prisma.auditEvent.findMany({
     where: {
-      OR: [{ userId: owner }, { category: "AUTH" }],
+      userId: currentUserId(),
       occurredAt: logDateRange(f.from, f.to, zone)!,
       ...(f.category ? { category: f.category } : {}),
       ...(f.action ? { action: f.action } : {}),
       ...(f.outcome ? { outcome: f.outcome } : {}),
       AND: [
+        visibleLogScope(),
         ...(f.search
           ? [
               {
                 OR: [
-                  { summary: { contains: f.search, mode: "insensitive" as const } },
-                  { entityReference: { contains: f.search, mode: "insensitive" as const } },
+                  {
+                    summary: {
+                      contains: f.search,
+                      mode: "insensitive" as const,
+                    },
+                  },
+                  {
+                    entityReference: {
+                      contains: f.search,
+                      mode: "insensitive" as const,
+                    },
+                  },
                 ],
               },
             ]
@@ -86,7 +145,10 @@ export async function listLogs(value: unknown) {
               {
                 OR: [
                   { occurredAt: { lt: new Date(f.cursor.at) } },
-                  { occurredAt: new Date(f.cursor.at), id: { lt: f.cursor.id } },
+                  {
+                    occurredAt: new Date(f.cursor.at),
+                    id: { lt: f.cursor.id },
+                  },
                 ],
               },
             ]
@@ -110,7 +172,7 @@ export async function listLogs(value: unknown) {
   const items = rows.slice(0, 30),
     last = items.at(-1);
   const coverage = await prisma.user.findUnique({
-    where: { id: owner },
+    where: { id: currentUserId() },
     select: { auditStartedAt: true },
   });
   return {
@@ -129,20 +191,26 @@ export async function listLogs(value: unknown) {
   };
 }
 export async function logDetail(id: string) {
-  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id)) return null;
+  if (
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id)
+  )
+    return null;
   const event = await prisma.auditEvent.findFirst({
-    where: { id, OR: [{ userId: owner }, { category: "AUTH" }] },
+    where: { id, userId: currentUserId(), AND: [visibleLogScope()] },
   });
   if (!event) return null;
   const source =
-    event.category === "AUTH" && event.userId !== owner
+    event.category === "AUTH" && event.userId !== currentUserId()
       ? { href: "/admin/users", sourceState: "available" }
       : await resolveSource(event.entityType, event.entityId);
-  const related = (event.changes as { related?: { type: string; id: string }[] }).related ?? [];
+  const related =
+    (event.changes as { related?: { type: string; id: string }[] }).related ??
+    [];
   const links = await Promise.all(
-    related
-      .slice(0, 8)
-      .map(async (ref) => ({ ...ref, ...(await resolveSource(ref.type, ref.id)) })),
+    related.slice(0, 8).map(async (ref) => ({
+      ...ref,
+      ...(await resolveSource(ref.type, ref.id)),
+    })),
   );
   return { ...event, ...source, relatedLinks: links.filter((row) => row.href) };
 }
@@ -155,10 +223,14 @@ async function resolveSource(
     project: { table: "workProject", href: "/projects/" },
     event: { table: "event", href: "/events/" },
     article: { table: "knowledgeArticle", href: "/knowledge/" },
+    "notepad-note": { table: "notepadNote", href: "/notepad" },
     vocabulary: { table: "vocabulary", href: "/japanese/vocabulary/" },
     person: { table: "workContact", href: "/settings/people?person=" },
     account: { table: "financialAccount", href: "/finance/settings/accounts" },
-    "income-source": { table: "financialIncomeSource", href: "/finance/settings/income-sources" },
+    "income-source": {
+      table: "financialIncomeSource",
+      href: "/finance/settings/income-sources",
+    },
     "income-type": {
       table: "financialIncomeSourceType",
       href: "/finance/settings/income-source-types",
@@ -167,7 +239,10 @@ async function resolveSource(
       table: "financialDeductionType",
       href: "/finance/settings/deduction-types",
     },
-    category: { table: "financeCategory", href: "/finance/settings/categories" },
+    category: {
+      table: "financeCategory",
+      href: "/finance/settings/categories",
+    },
     statement: { table: "financialImport", href: "/finance/imports/" },
     folder: { table: "knowledgeFolder", href: "/knowledge" },
     template: { table: "knowledgeTemplate", href: "/knowledge/templates" },
@@ -176,7 +251,10 @@ async function resolveSource(
     transaction: { table: "financialTransaction", href: "" },
     income: { table: "financialIncomeRecord", href: "" },
     receipt: { table: "financialReceipt", href: "" },
-    balance: { table: "financialAccountBalance", href: "/finance/settings/accounts" },
+    balance: {
+      table: "financialAccountBalance",
+      href: "/finance/settings/accounts",
+    },
     reimbursement: { table: "financialReimbursement", href: "" },
     "reimbursement-plan": { table: "financialReimbursementPlan", href: "" },
     note: { table: "workNote", href: "" },
@@ -190,26 +268,29 @@ async function resolveSource(
   if (type === "settings" || type === "auth")
     return { href: "/settings", sourceState: "available" };
   if (["notification", "email", "device", "delivery"].includes(type)) {
-    if (!id || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id))
+    if (
+      !id ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id)
+    )
       return { href: null, sourceState: "unavailable" };
     const row =
       type === "notification"
         ? await prisma.userNotification.findFirst({
-            where: { id, userId: owner },
+            where: { id, userId: currentUserId() },
             select: { id: true },
           })
         : type === "email"
           ? await prisma.emailDelivery.findFirst({
-              where: { id, userId: owner },
+              where: { id, userId: currentUserId() },
               select: { id: true },
             })
           : type === "device"
             ? await prisma.pushSubscription.findFirst({
-                where: { id, userId: owner },
+                where: { id, userId: currentUserId() },
                 select: { id: true },
               })
             : await prisma.pushDelivery.findFirst({
-                where: { id, subscription: { userId: owner } },
+                where: { id, subscription: { userId: currentUserId() } },
                 select: { id: true },
               });
     return {
@@ -238,19 +319,27 @@ async function resolveSource(
       ...(["activityType", "category"].includes(spec.table)
         ? {}
         : spec.table === "subtask"
-          ? { todo: { userId: owner } }
-          : { userId: owner }),
+          ? { todo: { userId: currentUserId() } }
+          : { userId: currentUserId() }),
     },
   });
-  if (!row || row.removedAt) return { href: null, sourceState: "deleted" };
+  if (!row || row.removedAt || row.deletedAt)
+    return { href: null, sourceState: "deleted" };
   let href = spec.href;
-  if (type === "transaction") href = activityHref(Number(row.id), String(row.type));
-  if (["receipt", "income", "reimbursement", "reimbursement-plan"].includes(type)) {
+  if (type === "transaction")
+    href = activityHref(Number(row.id), String(row.type));
+  if (
+    ["receipt", "income", "reimbursement", "reimbursement-plan"].includes(type)
+  ) {
     const target = row.transactionId ?? row.paymentId ?? row.expenseId;
     const tx =
       typeof target === "number"
         ? await prisma.financialTransaction.findFirst({
-            where: { id: target, userId: owner, account: { userId: owner } },
+            where: {
+              id: target,
+              userId: currentUserId(),
+              account: { userId: currentUserId() },
+            },
             select: { id: true, type: true },
           })
         : null;
@@ -262,15 +351,25 @@ async function resolveSource(
       : row.projectId
         ? { table: "workProject", id: row.projectId, path: "/projects/" }
         : row.knowledgeArticleId
-          ? { table: "knowledgeArticle", id: row.knowledgeArticleId, path: "/knowledge/" }
+          ? {
+              table: "knowledgeArticle",
+              id: row.knowledgeArticleId,
+              path: "/knowledge/",
+            }
           : null;
     const delegate = parent
-      ? (prisma as unknown as Record<string, { findFirst: (args: unknown) => Promise<unknown> }>)[
-          parent.table
-        ]
+      ? (
+          prisma as unknown as Record<
+            string,
+            { findFirst: (args: unknown) => Promise<unknown> }
+          >
+        )[parent.table]
       : null;
     href =
-      parent && (await delegate!.findFirst({ where: { id: parent.id, userId: owner } }))
+      parent &&
+      (await delegate!.findFirst({
+        where: { id: parent.id, userId: currentUserId() },
+      }))
         ? `${parent.path}${parent.id}`
         : "";
   }
@@ -284,5 +383,8 @@ async function resolveSource(
   }
   if (type === "practice") href = `/japanese/practice/history/${row.id}`;
   if (spec.href.endsWith("/") || spec.href.endsWith("=")) href += id;
-  return { href: href || null, sourceState: href ? "available" : "unavailable" };
+  return {
+    href: href || null,
+    sourceState: href ? "available" : "unavailable",
+  };
 }

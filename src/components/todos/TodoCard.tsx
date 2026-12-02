@@ -1,4 +1,5 @@
 "use client";
+import { useCapability } from "@/context/AccessContext";
 
 import { useMemo } from "react";
 import { ChevronRightIcon, FlagIcon } from "@heroicons/react/24/solid";
@@ -10,8 +11,18 @@ import {
   taskReference,
 } from "@/lib/work-management/types";
 
-export default function TodoCard({ todo, onOpen }: { todo: Todo; onOpen: () => void }) {
-  const completed = useMemo(() => todo.subtasks?.filter((s) => s.done).length ?? 0, [todo]);
+export default function TodoCard({
+  todo,
+  onOpen,
+}: {
+  todo: Todo;
+  onOpen: () => void;
+}) {
+  const editable = useCapability("work.update");
+  const completed = useMemo(
+    () => todo.subtasks?.filter((s) => s.done).length ?? 0,
+    [todo],
+  );
   const total = todo.subtasks?.length ?? 0;
 
   const dragStart = (e: React.DragEvent) => {
@@ -30,7 +41,7 @@ export default function TodoCard({ todo, onOpen }: { todo: Todo; onOpen: () => v
 
   return (
     <div
-      draggable={!todo.archivedAt}
+      draggable={editable && !todo.archivedAt}
       role="button"
       tabIndex={0}
       onKeyDown={(event) => {
@@ -46,7 +57,8 @@ export default function TodoCard({ todo, onOpen }: { todo: Todo; onOpen: () => v
       <div className="flex min-w-0 justify-between items-start">
         <div className="min-w-0">
           <p className="mb-1 text-xs text-gray-500">
-            {todo.reference ?? taskReference(todo.id)} · {todo.activityType?.name ?? "Unclassified"}
+            {todo.reference ?? taskReference(todo.id)} ·{" "}
+            {todo.activityType?.name ?? "Unclassified"}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             {priority && (
@@ -67,8 +79,12 @@ export default function TodoCard({ todo, onOpen }: { todo: Todo; onOpen: () => v
               Requested by {todo.requester.name}
             </p>
           )}
-          {todo.workaround && <p className="mt-1 text-xs text-amber-500">Workaround available</p>}
-          {todo.nextAction && <p className="mt-2 break-words text-sm">{todo.nextAction}</p>}
+          {todo.workaround && (
+            <p className="mt-1 text-xs text-amber-500">Workaround available</p>
+          )}
+          {todo.nextAction && (
+            <p className="mt-2 break-words text-sm">{todo.nextAction}</p>
+          )}
           {todo.status === "WAITING" && (
             <p className="mt-1 break-words text-sm text-amber-500">
               Waiting
@@ -82,7 +98,9 @@ export default function TodoCard({ todo, onOpen }: { todo: Todo; onOpen: () => v
             </p>
           )}
           {todo.dependsOn && (
-            <div className="text-xs text-gray-500">Depends on: {todo.dependsOn.title}</div>
+            <div className="text-xs text-gray-500">
+              Depends on: {todo.dependsOn.title}
+            </div>
           )}
         </div>
         <div className="text-gray-400">
@@ -92,7 +110,8 @@ export default function TodoCard({ todo, onOpen }: { todo: Todo; onOpen: () => v
 
       <div className="mt-2">
         <p className="text-xs text-gray-500">
-          Child tasks {todo.completedChildCount ?? 0}/{todo.childCount ?? 0} Done
+          Child tasks {todo.completedChildCount ?? 0}/{todo.childCount ?? 0}{" "}
+          Done
         </p>
         {total > 0 && (
           <div className="text-xs text-gray-500 mt-1">

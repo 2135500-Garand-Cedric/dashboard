@@ -6,6 +6,10 @@ export type Actor = {
   timeZone?: string | null;
   permissions: string[];
   initialized: boolean;
+  accessRoleId?: number | null;
+  accessRoleName?: string | null;
+  accessVersion?: number;
+  accessStamp?: string;
 };
 export function runAsActor<T>(actor: Actor, action: () => T): T;
 export function currentActor(): Actor | null;

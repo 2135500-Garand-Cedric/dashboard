@@ -1,16 +1,40 @@
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import type { Prisma } from "@/generated/prisma";
-import { OWNER_DATABASE_USER_ID as owner } from "@/lib/owner-policy";
+
 import { recordAudit, auditSnapshot } from "./server";
 
 type DB = Prisma.TransactionClient;
 type Row = Record<string, unknown>;
-const specs: Record<string, { model: string; type: string; category: string; label: string }> = {
+const specs: Record<
+  string,
+  { model: string; type: string; category: string; label: string }
+> = {
   todo: { model: "todo", type: "task", category: "WORK", label: "Task" },
   task: { model: "todo", type: "task", category: "WORK", label: "Task" },
-  project: { model: "workProject", type: "project", category: "WORK", label: "Project" },
-  event: { model: "event", type: "event", category: "CALENDAR", label: "Event" },
-  contact: { model: "workContact", type: "person", category: "PEOPLE", label: "Person" },
-  subtask: { model: "subtask", type: "subtask", category: "WORK", label: "Checklist item" },
+  project: {
+    model: "workProject",
+    type: "project",
+    category: "WORK",
+    label: "Project",
+  },
+  event: {
+    model: "event",
+    type: "event",
+    category: "CALENDAR",
+    label: "Event",
+  },
+  contact: {
+    model: "workContact",
+    type: "person",
+    category: "PEOPLE",
+    label: "Person",
+  },
+  subtask: {
+    model: "subtask",
+    type: "subtask",
+    category: "WORK",
+    label: "Checklist item",
+  },
   knowledge: {
     model: "knowledgeArticle",
     type: "article",
@@ -20,7 +44,8 @@ const specs: Record<string, { model: string; type: string; category: string; lab
 };
 function specFor(operation: string) {
   const parts = operation.toLowerCase().split(":");
-  if (parts[0] === "knowledge-draft" || operation.includes("image-draft")) return null;
+  if (parts[0] === "knowledge-draft" || operation.includes("image-draft"))
+    return null;
   const base = specs[parts[0]];
   if (!base) throw new Error("Unregistered audited work command.");
   let spec = { ...base },
@@ -35,7 +60,12 @@ function specFor(operation: string) {
     id = /^\d+$/.test(parts[2]) ? Number(parts[2]) : null;
   }
   if (parts[0] === "todo" && parts[2] === "subtask") {
-    spec = { model: "subtask", type: "subtask", category: "WORK", label: "Checklist item" };
+    spec = {
+      model: "subtask",
+      type: "subtask",
+      category: "WORK",
+      label: "Checklist item",
+    };
     id = null;
   }
   for (const [token, model, type, label] of [
@@ -49,18 +79,30 @@ function specFor(operation: string) {
   }
   return { ...spec, id, parts };
 }
-async function read(db: DB, spec: NonNullable<ReturnType<typeof specFor>>, id: number | null) {
+async function read(
+  db: DB,
+  spec: NonNullable<ReturnType<typeof specFor>>,
+  id: number | null,
+) {
   if (!id) return null;
   const delegate = (
-    db as unknown as Record<string, { findFirst: (args: unknown) => Promise<Row | null> }>
+    db as unknown as Record<
+      string,
+      { findFirst: (args: unknown) => Promise<Row | null> }
+    >
   )[spec.model];
   const row = await delegate.findFirst({
-    where: { id, ...(spec.model === "subtask" ? { todo: { userId: owner } } : { userId: owner }) },
+    where: {
+      id,
+      ...(spec.model === "subtask"
+        ? { todo: { userId: currentUserId() } }
+        : { userId: currentUserId() }),
+    },
   });
   if (!row) return null;
   if (spec.model === "todo") {
     const task = await db.todo.findFirst({
-      where: { id, userId: owner },
+      where: { id, userId: currentUserId() },
       select: {
         _count: {
           select: {
@@ -72,13 +114,21 @@ async function read(db: DB, spec: NonNullable<ReturnType<typeof specFor>>, id: n
             relationsAsSecond: true,
           },
         },
-        affectedPeople: { select: { contactId: true }, orderBy: { contactId: "asc" }, take: 100 },
+        affectedPeople: {
+          select: { contactId: true },
+          orderBy: { contactId: "asc" },
+          take: 100,
+        },
         followUps: {
           where: { status: "ACTIVE" },
           select: { date: true, at: true, reason: true },
           take: 1,
         },
-        focusRecords: { select: { date: true, active: true }, orderBy: { date: "desc" }, take: 2 },
+        focusRecords: {
+          select: { date: true, active: true },
+          orderBy: { date: "desc" },
+          take: 2,
+        },
         recurrence: {
           select: {
             frequency: true,
@@ -97,7 +147,7 @@ async function read(db: DB, spec: NonNullable<ReturnType<typeof specFor>>, id: n
   }
   if (spec.model === "workProject") {
     row.settings = await db.workProject.findFirst({
-      where: { id, userId: owner },
+      where: { id, userId: currentUserId() },
       select: {
         stages: {
           select: { id: true, name: true, active: true, position: true },
@@ -106,7 +156,13 @@ async function read(db: DB, spec: NonNullable<ReturnType<typeof specFor>>, id: n
         },
         milestones: {
           where: { removedAt: null },
-          select: { id: true, label: true, date: true, at: true, completedAt: true },
+          select: {
+            id: true,
+            label: true,
+            date: true,
+            at: true,
+            completedAt: true,
+          },
           orderBy: { id: "asc" },
           take: 100,
         },
@@ -115,14 +171,18 @@ async function read(db: DB, spec: NonNullable<ReturnType<typeof specFor>>, id: n
   }
   if (spec.model === "event")
     row.settings = await db.event.findFirst({
-      where: { id, userId: owner },
+      where: { id, userId: currentUserId() },
       select: {
         conversions: {
           where: { active: true },
           select: { id: true, todoId: true, mode: true },
           take: 1,
         },
-        taskLinks: { select: { todoId: true, role: true }, orderBy: { todoId: "asc" }, take: 100 },
+        taskLinks: {
+          select: { todoId: true, role: true },
+          orderBy: { todoId: "asc" },
+          take: 100,
+        },
         recurrence: {
           select: {
             frequency: true,
@@ -137,19 +197,33 @@ async function read(db: DB, spec: NonNullable<ReturnType<typeof specFor>>, id: n
     });
   if (spec.model === "knowledgeArticle")
     row.settings = await db.knowledgeArticle.findFirst({
-      where: { id, userId: owner },
+      where: { id, userId: currentUserId() },
       select: {
-        tasks: { select: { todoId: true }, orderBy: { todoId: "asc" }, take: 100 },
-        projects: { select: { projectId: true }, orderBy: { projectId: "asc" }, take: 100 },
+        tasks: {
+          select: { todoId: true },
+          orderBy: { todoId: "asc" },
+          take: 100,
+        },
+        projects: {
+          select: { projectId: true },
+          orderBy: { projectId: "asc" },
+          take: 100,
+        },
         tags: { select: { tagId: true }, orderBy: { tagId: "asc" }, take: 50 },
       },
     });
   return row;
 }
-export async function prepareWorkAudit(db: DB, operation: string, input?: unknown) {
+export async function prepareWorkAudit(
+  db: DB,
+  operation: string,
+  input?: unknown,
+) {
   const spec = specFor(operation);
   const action =
-    input && typeof input === "object" && "action" in input ? String(input.action) : "";
+    input && typeof input === "object" && "action" in input
+      ? String(input.action)
+      : "";
   const intent = [
     "deadline",
     "followup-create",
@@ -159,7 +233,10 @@ export async function prepareWorkAudit(db: DB, operation: string, input?: unknow
   ].includes(action)
     ? action
     : "";
-  const body = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const body =
+    input && typeof input === "object"
+      ? (input as Record<string, unknown>)
+      : {};
   const related: { type: string; id: number }[] = [];
   for (const [key, type] of [
     ["targetId", "task"],
@@ -167,7 +244,11 @@ export async function prepareWorkAudit(db: DB, operation: string, input?: unknow
     ["parentId", "task"],
     ["projectId", "project"],
   ]) {
-    if (typeof body[key] === "number" && Number.isSafeInteger(body[key]) && Number(body[key]) > 0)
+    if (
+      typeof body[key] === "number" &&
+      Number.isSafeInteger(body[key]) &&
+      Number(body[key]) > 0
+    )
       related.push({ type, id: Number(body[key]) });
   }
   if (
@@ -184,9 +265,13 @@ export async function prepareWorkAudit(db: DB, operation: string, input?: unknow
         before: await read(db, spec, spec.id),
         intent,
         related,
-        relationshipKind: ["parent", "child", "blocked-by", "blocks", "related"].includes(
-          String(body.kind),
-        )
+        relationshipKind: [
+          "parent",
+          "child",
+          "blocked-by",
+          "blocks",
+          "related",
+        ].includes(String(body.kind))
           ? String(body.kind)
           : "",
       }
@@ -205,7 +290,11 @@ export async function finishWorkAudit(
   const id = spec.id ?? (typeof value.id === "number" ? value.id : null);
   const after = await read(db, spec, id);
   if (!before && !after) return;
-  const verb = !before ? "created" : !after || after.removedAt ? "removed" : "changed";
+  const verb = !before
+    ? "created"
+    : !after || after.removedAt
+      ? "removed"
+      : "changed";
   const operationName = spec.parts
     .filter(
       (part) =>
@@ -238,7 +327,9 @@ export async function finishWorkAudit(
       "convert",
       "conversion",
     ].find((part) => spec.parts.includes(part)) ??
-    (spec.type === "task" && spec.parts.includes("project") ? "project membership" : "");
+    (spec.type === "task" && spec.parts.includes("project")
+      ? "project membership"
+      : "");
   await recordAudit(db, {
     category: spec.category,
     action: `${operationName}${intent ? `.${intent}` : ""}.${verb}`,
@@ -256,7 +347,9 @@ export async function finishWorkAudit(
     originId: key,
     related: [
       ...related,
-      ...(typeof value.taskId === "number" ? [{ type: "task", id: value.taskId }] : []),
+      ...(typeof value.taskId === "number"
+        ? [{ type: "task", id: value.taskId }]
+        : []),
       ...(typeof (after ?? before)?.todoId === "number"
         ? [{ type: "task", id: (after ?? before)!.todoId as number }]
         : []),

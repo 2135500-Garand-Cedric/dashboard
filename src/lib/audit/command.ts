@@ -1,10 +1,13 @@
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { currentActor } from "@/lib/accounts/context.mjs";
 import type { Prisma } from "@/generated/prisma";
-import { OWNER_DATABASE_USER_ID as owner } from "@/lib/owner-policy";
+
 import { withinAuditCommand } from "./writer.mjs";
 import { auditRecordChange } from "./server";
 
-type Delegate = { findFirst: (args: unknown) => Promise<Record<string, unknown> | null> };
+type Delegate = {
+  findFirst: (args: unknown) => Promise<Record<string, unknown> | null>;
+};
 type Identity = string | number | null | undefined;
 export type AuditCommand<T = unknown> = {
   model: string;
@@ -24,7 +27,7 @@ export async function auditedCommand<T>(
   spec: AuditCommand<T>,
   command: () => Promise<T>,
 ): Promise<T> {
-  const subject = currentActor()?.id ?? owner;
+  const subject = currentActor()?.id ?? currentUserId();
   const table = (db as unknown as Record<string, Delegate>)[spec.model];
   if (!table?.findFirst) throw new Error("Unknown audit command model.");
   const read = async (id: Identity) => {
@@ -60,7 +63,12 @@ export async function auditedCommand<T>(
                 ? {
                     documents: { select: { id: true } },
                     entries: {
-                      select: { id: true, transactionId: true, action: true, normalized: true },
+                      select: {
+                        id: true,
+                        transactionId: true,
+                        action: true,
+                        normalized: true,
+                      },
                       orderBy: { id: "asc" },
                       take: 10001,
                     },
@@ -69,12 +77,16 @@ export async function auditedCommand<T>(
     const row = await table.findFirst({
       where: {
         id,
-        ...(["user", "activityType"].includes(spec.model) ? {} : { userId: subject }),
+        ...(["user", "activityType"].includes(spec.model)
+          ? {}
+          : { userId: subject }),
       },
       ...(include ? { include } : {}),
     });
     if (row && include)
-      row.settings = Object.fromEntries(Object.keys(include).map((key) => [key, row[key]]));
+      row.settings = Object.fromEntries(
+        Object.keys(include).map((key) => [key, row[key]]),
+      );
     return row;
   };
   const before = spec.before === undefined ? await read(spec.id) : spec.before;
@@ -83,7 +95,8 @@ export async function auditedCommand<T>(
   if (
     result &&
     typeof result === "object" &&
-    (("replayed" in result && result.replayed) || ("reused" in result && result.reused))
+    (("replayed" in result && result.replayed) ||
+      ("reused" in result && result.reused))
   )
     return result;
   const resultId =
@@ -94,8 +107,12 @@ export async function auditedCommand<T>(
       : null);
   const after = await read(resultId);
   if (!before && !after) return result;
-  const eventId = spec.eventId?.((after ?? before) as Record<string, unknown>) ?? resultId;
-  const sourceTransactionId = ["financialIncomeRecord", "financialReceipt"].includes(spec.model)
+  const eventId =
+    spec.eventId?.((after ?? before) as Record<string, unknown>) ?? resultId;
+  const sourceTransactionId = [
+    "financialIncomeRecord",
+    "financialReceipt",
+  ].includes(spec.model)
     ? ((after ?? before) as { transactionId?: number | null })?.transactionId
     : null;
   const verb = !before ? "created" : !after ? "deleted" : "changed";
@@ -108,7 +125,9 @@ export async function auditedCommand<T>(
       action: spec.action ?? `${spec.entityType}.${verb}`,
       summary: `${spec.label} ${verb}`,
       entityReference: `${spec.label} #${sourceTransactionId ?? eventId}`,
-      ...(spec.key ? { operationKey: spec.key, eventKey: `${spec.entityType}:${spec.key}` } : {}),
+      ...(spec.key
+        ? { operationKey: spec.key, eventKey: `${spec.entityType}:${spec.key}` }
+        : {}),
       related:
         spec.related ??
         (sourceTransactionId
@@ -117,9 +136,12 @@ export async function auditedCommand<T>(
             ? [
                 ...new Set(
                   [
-                    ...((before as { entries?: { transactionId: number | null }[] })?.entries ??
-                      []),
-                    ...((after as { entries?: { transactionId: number | null }[] })?.entries ?? []),
+                    ...((
+                      before as { entries?: { transactionId: number | null }[] }
+                    )?.entries ?? []),
+                    ...((
+                      after as { entries?: { transactionId: number | null }[] }
+                    )?.entries ?? []),
                   ]
                     .filter((row) => row.transactionId)
                     .map((row) => row.transactionId!),

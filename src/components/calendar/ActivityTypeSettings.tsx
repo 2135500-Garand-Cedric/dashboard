@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import { useEffect, useRef, useState } from "react";
 import { workRead } from "@/lib/work-management/client";
 type Label = { id: number; name: string; color: string; active: boolean };
@@ -28,7 +29,9 @@ export default function ActivityTypeSettings({
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       if (!response.ok)
-        throw new Error((await response.json()).error || "Unable to save activity label.");
+        throw new Error(
+          (await response.json()).error || "Unable to save activity label.",
+        );
       await load();
       onChanged();
     } catch (e) {
@@ -61,7 +64,9 @@ export default function ActivityTypeSettings({
         className="flex flex-wrap gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          void change("/api/activity-types", "POST", { name, color }).then(() => setName(""));
+          void change("/api/activity-types", "POST", { name, color }).then(() =>
+            setName(""),
+          );
         }}
       >
         <input
@@ -78,7 +83,9 @@ export default function ActivityTypeSettings({
           onChange={(e) => setColor(e.target.value)}
           className="h-10 w-10"
         />
-        <button className={input}>Add label</button>
+        <Can capability="activity.manage">
+          <button className={input}>Add label</button>
+        </Can>
       </form>
       <ul className="space-y-3">
         {items.map((item) => (
@@ -88,7 +95,9 @@ export default function ActivityTypeSettings({
               type="color"
               value={item.color}
               onChange={(e) =>
-                void change(`/api/activity-types/${item.id}`, "PATCH", { color: e.target.value })
+                void change(`/api/activity-types/${item.id}`, "PATCH", {
+                  color: e.target.value,
+                })
               }
               className="h-9 w-9"
             />
@@ -97,11 +106,15 @@ export default function ActivityTypeSettings({
               value={item.name}
               onChange={(e) =>
                 setItems(
-                  items.map((row) => (row.id === item.id ? { ...row, name: e.target.value } : row)),
+                  items.map((row) =>
+                    row.id === item.id ? { ...row, name: e.target.value } : row,
+                  ),
                 )
               }
               onBlur={(e) =>
-                void change(`/api/activity-types/${item.id}`, "PATCH", { name: e.target.value })
+                void change(`/api/activity-types/${item.id}`, "PATCH", {
+                  name: e.target.value,
+                })
               }
               className={`${input} flex-1`}
             />
@@ -117,16 +130,22 @@ export default function ActivityTypeSettings({
               />{" "}
               Active
             </label>
-            <button
-              type="button"
-              onClick={() => {
-                if (window.confirm("Delete this label? Events keep their timing and task links."))
-                  void change(`/api/activity-types/${item.id}`, "DELETE");
-              }}
-              className={`${input} text-rose-500`}
-            >
-              Delete label
-            </button>
+            <Can capability="activity.manage">
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      "Delete this label? Events keep their timing and task links.",
+                    )
+                  )
+                    void change(`/api/activity-types/${item.id}`, "DELETE");
+                }}
+                className={`${input} text-rose-500`}
+              >
+                Delete label
+              </button>
+            </Can>
           </li>
         ))}
       </ul>

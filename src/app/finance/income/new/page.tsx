@@ -1,4 +1,4 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import { statementPrefill } from "@/lib/finance/statement-prefill";
 import { NewIncomeEditor } from "@/components/finance/IncomeEditor";
 import { CURRENCIES } from "@/lib/finance/validation";
@@ -10,6 +10,11 @@ export default async function NewIncomePage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireOwnerPage();
-  return <NewIncomeEditor currencies={CURRENCIES} prefill={statementPrefill(await searchParams)} />;
+  await requirePagePermission("finance.create");
+  return (
+    <NewIncomeEditor
+      currencies={CURRENCIES}
+      prefill={statementPrefill(await searchParams)}
+    />
+  );
 }

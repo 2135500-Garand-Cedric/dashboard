@@ -1,5 +1,10 @@
 # Invited Japanese learners: maintenance
 
+Access administration now uses configurable roles rather than individual grants.
+See [roles maintenance](ROLES_AND_PERMISSIONS_MAINTENANCE.md) for the current
+Users/Roles/Invitations workflow and [coverage](ACCESS_COVERAGE.md) for module
+boundaries. The identity/linking and starter-copy rules below still apply.
+
 Implemented for a small invite-only group. This is one application and database,
 with private Japanese workspaces. The existing owner retains every module. No
 additional container, OAuth package or paid identity service was added.
@@ -19,11 +24,13 @@ setup asks for a display name, timezone and starter/empty choice. Setup is atomi
 and retry-safe, including concurrent tabs; failed copies roll back. Existing
 members sign in without another invitation. There is no public signup switch.
 
-The Japanese learner preset permits vocabulary reading/managing, practice,
-statistics and history. The owner can adjust those five permissions, suspend a
-member, or revoke their sessions. Practice/managing require vocabulary read access.
-Other modules cannot be granted yet: their data and services still intentionally
-belong to the owner. Suspension preserves data and blocks access; it is not deletion.
+The Japanese learner role permits vocabulary reading/managing, practice,
+statistics and history. The owner can create/edit roles, assign one to a member,
+suspend a member, or revoke sessions. Practice/managing require vocabulary read
+access. Notepad is also available through explicit role grants, scoped to each
+member. All other existing modules are now grantable for independent own-data
+workspaces through roles; access does not share the owner's records.
+Suspension preserves data and blocks access; it is not deletion.
 Owner access cannot be demoted or suspended from this interface.
 
 ## Starter content and independent data
@@ -123,19 +130,18 @@ provisioning. Never delete/recreate the owner to repair sign-in.
   foreign keys remain integers. OAuth tokens are not retained.
 - `api/admin/users`, `api/account`, `api/onboarding`, `api/registration/invite`:
   administrative, self-service and tightly bounded public invitation APIs.
-- `requireOwner`/`requireOwnerPage`: private modules still require the actual owner.
-  Converted Japanese routes require supported permissions and owned records.
+- `requireOwner`/`requireOwnerPage`: user/role administration and owner publication stay protected. Domain modules use role capabilities and owned records; see [roles maintenance](ROLES_AND_PERMISSIONS_MAINTENANCE.md).
 - `withUserTimeZone` establishes the authenticated actor and timezone for Japanese
   operations. Exposed helpers have no implicit user-1 fallback. Maintenance scripts
   must deliberately supply the appropriate owner/context.
-- `MemberShell` mounts only member providers/navigation. It does not poll private
-  inbox/search/finance/music services. Client state is keyed by user/session, with
+- `AppShell` mounts the permitted navigation/providers for every user. It does
+  not poll services for modules absent from the assigned role. Client state is keyed by user/session, with
   foreground and back-navigation checks. The service worker does not cache private
   content. Use Sign out before sharing a device; closing a tab is not sign-out.
-- Audit events retain subject user ID and actual OWNER/USER actor. The owner can
-  read all AUTH security events; ordinary members cannot read global Logs. Retention
-  now covers every user's audit stream. Private existing workers remain explicitly
-  owner-scoped rather than iterating members automatically.
+- Audit events retain the subject and actual OWNER/USER actor. Logs require an
+  explicit grant and remain scoped to the current user and permitted source
+  modules. Retention covers every user's stream. Workers use explicit user scopes
+  and recheck active grants, source access and delivery consent.
 
 Every protected request rechecks active session/user/permissions. Revocation applies
 to subsequent checks; an ordinary operation already authorized and running may
@@ -210,8 +216,9 @@ baseline or generated migration. Live external OAuth,
 installed iPhone account switching/push and NAS concurrency remain deployment pilot
 checks; passing local tests does not certify those external environments.
 
-My account is now under `/settings/account`; Settings is shared, with only the
-account tile visible to members. Private settings child pages keep owner guards.
+My account is under `/settings/account`; Settings shows the tiles granted to
+the connected user. Module settings apply to that user; user/role administration
+remains owner-only.
 The account timezone drives the connected user's entire permitted dashboard; the
 separate timezone editor/API were retired. `/account` redirects old bookmarks.
 

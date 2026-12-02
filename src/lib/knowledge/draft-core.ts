@@ -1,5 +1,6 @@
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import type { KnowledgeDB } from "./core";
-import { OWNER_DATABASE_USER_ID as owner } from "@/lib/owner-policy";
+
 import { WorkValidationError } from "@/lib/work-management/validation";
 export const DRAFT_LIFETIME_MS = 24 * 60 * 60 * 1000;
 export function draftId(value: unknown): string {
@@ -11,12 +12,23 @@ export function draftId(value: unknown): string {
   return value.toLowerCase();
 }
 export async function activeDraft(db: KnowledgeDB, id: string) {
-  const row = await db.knowledgeDraft.findFirst({ where: { id, userId: owner } });
+  const row = await db.knowledgeDraft.findFirst({
+    where: { id, userId: currentUserId() },
+  });
   if (!row)
-    throw new WorkValidationError("This image draft is unavailable. Add the images again.", 404);
+    throw new WorkValidationError(
+      "This image draft is unavailable. Add the images again.",
+      404,
+    );
   if (row.savedArticleId || row.discardedAt)
-    throw new WorkValidationError("This image draft has already been saved or discarded.", 409);
+    throw new WorkValidationError(
+      "This image draft has already been saved or discarded.",
+      409,
+    );
   if (Date.now() - row.updatedAt.getTime() > DRAFT_LIFETIME_MS)
-    throw new WorkValidationError("This image draft expired. Add the images again.", 410);
+    throw new WorkValidationError(
+      "This image draft expired. Add the images again.",
+      410,
+    );
   return row;
 }

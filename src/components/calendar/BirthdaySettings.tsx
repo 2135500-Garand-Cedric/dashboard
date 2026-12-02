@@ -1,21 +1,41 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { CakeIcon, PlusIcon, PencilSquareIcon, TrashIcon } from "@heroicons/react/24/outline";
+import {
+  CakeIcon,
+  PlusIcon,
+  PencilSquareIcon,
+  TrashIcon,
+} from "@heroicons/react/24/outline";
 import TaskModal from "@/components/shared/TaskModal";
 import { occasionHref } from "@/lib/calendar-annual";
 
-type Birthday = { id: number; name: string; month: number; day: number; nextDate: string };
-const input = "mt-1 w-full min-w-0 rounded-lg border border-card-border bg-card-bg p-3 text-sm";
+type Birthday = {
+  id: number;
+  name: string;
+  month: number;
+  day: number;
+  nextDate: string;
+};
+const input =
+  "mt-1 w-full min-w-0 rounded-lg border border-card-border bg-card-bg p-3 text-sm";
 const button =
   "inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm disabled:opacity-50";
-async function request<T>(path = "", method = "GET", data?: unknown): Promise<T> {
+async function request<T>(
+  path = "",
+  method = "GET",
+  data?: unknown,
+): Promise<T> {
   const response = await fetch(`/api/settings/birthdays${path}`, {
     method,
     cache: "no-store",
     ...(data === undefined
       ? {}
-      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }),
+      : {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        }),
   });
   const result = await response.json().catch(() => null);
   if (!response.ok || result == null)
@@ -45,7 +65,9 @@ export default function BirthdaySettings() {
   useEffect(() => {
     void load();
   }, [load]);
-  const days = month ? new Date(Date.UTC(2000, Number(month), 0)).getUTCDate() : 31;
+  const days = month
+    ? new Date(Date.UTC(2000, Number(month), 0)).getUTCDate()
+    : 31;
   const months = Array.from({ length: 12 }, (_, index) =>
     new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" }).format(
       new Date(Date.UTC(2000, index, 1)),
@@ -84,7 +106,9 @@ export default function BirthdaySettings() {
   async function remove(item: Birthday) {
     if (
       lock.current ||
-      !window.confirm(`Remove ${item.name}’s birthday? Linked tasks will be kept.`)
+      !window.confirm(
+        `Remove ${item.name}’s birthday? Linked tasks will be kept.`,
+      )
     )
       return;
     lock.current = true;
@@ -104,16 +128,20 @@ export default function BirthdaySettings() {
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Your birthdays{items ? ` (${items.length})` : ""}</h2>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => edit()}
-          className={`${button} border-pink-500/50 text-pink-300`}
-        >
-          <PlusIcon className="h-4 w-4" aria-hidden="true" />
-          Add birthday
-        </button>
+        <h2 className="text-lg font-semibold">
+          Your birthdays{items ? ` (${items.length})` : ""}
+        </h2>
+        <Can capability="calendar.settings">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => edit()}
+            className={`${button} border-pink-500/50 text-pink-300`}
+          >
+            <PlusIcon className="h-4 w-4" aria-hidden="true" />
+            Add birthday
+          </button>
+        </Can>
       </header>
       {error && (
         <p role="alert" className="text-rose-500">
@@ -131,7 +159,10 @@ export default function BirthdaySettings() {
       {!items && !error && <p role="status">Loading birthdays…</p>}
       {items?.length === 0 && (
         <div className="rounded-xl border border-dashed border-card-border p-8 text-center">
-          <CakeIcon className="mx-auto mb-3 h-8 w-8 text-pink-400" aria-hidden="true" />
+          <CakeIcon
+            className="mx-auto mb-3 h-8 w-8 text-pink-400"
+            aria-hidden="true"
+          />
           <p>No birthdays added yet.</p>
         </div>
       )}
@@ -165,24 +196,28 @@ export default function BirthdaySettings() {
               </p>
             </div>
             <div className="mt-auto flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                className={`${button} border-blue-500/40 text-blue-300`}
-                onClick={() => edit(item)}
-              >
-                <PencilSquareIcon className="h-4 w-4" aria-hidden="true" />
-                Edit
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                className={`${button} border-rose-500/40 text-rose-400`}
-                onClick={() => void remove(item)}
-              >
-                <TrashIcon className="h-4 w-4" aria-hidden="true" />
-                Remove
-              </button>
+              <Can capability="calendar.settings">
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={`${button} border-blue-500/40 text-blue-300`}
+                  onClick={() => edit(item)}
+                >
+                  <PencilSquareIcon className="h-4 w-4" aria-hidden="true" />
+                  Edit
+                </button>
+              </Can>
+              <Can capability="calendar.settings">
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={`${button} border-rose-500/40 text-rose-400`}
+                  onClick={() => void remove(item)}
+                >
+                  <TrashIcon className="h-4 w-4" aria-hidden="true" />
+                  Remove
+                </button>
+              </Can>
             </div>
           </article>
         ))}
@@ -257,7 +292,9 @@ export default function BirthdaySettings() {
             </label>
           </fieldset>
           {month === "2" && day === "29" && (
-            <p className="text-sm text-muted">Shown on February 28 in years without February 29.</p>
+            <p className="text-sm text-muted">
+              Shown on February 28 in years without February 29.
+            </p>
           )}
           {formError && (
             <p role="alert" className="text-rose-500">

@@ -1,7 +1,7 @@
 import { auditedCommand } from "@/lib/audit/command";
 import { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
-import { FINANCE_USER_ID } from "./server";
+import { financeUserId } from "./server";
 import { FinanceValidationError } from "./validation";
 import { unlinkSupportingMatches } from "./matching-ledger";
 import { removeReceiptFile } from "./receipt-files";
@@ -22,17 +22,25 @@ export async function deleteActivity(id: number, version: string | null) {
         },
         async () => {
           const row = await db.financialTransaction.findFirst({
-            where: { id, userId: FINANCE_USER_ID, account: { userId: FINANCE_USER_ID } },
+            where: {
+              id,
+              userId: financeUserId(),
+              account: { userId: financeUserId() },
+            },
             include: {
               reimbursementPlans: true,
               reimbursementsReceived: true,
               reimbursementsPaid: true,
-              receipts: { where: { userId: FINANCE_USER_ID } },
-              incomeRecords: { where: { userId: FINANCE_USER_ID } },
+              receipts: { where: { userId: financeUserId() } },
+              incomeRecords: { where: { userId: financeUserId() } },
               importEntries: true,
             },
           });
-          if (!row) throw new FinanceValidationError("Financial activity not found.", 404);
+          if (!row)
+            throw new FinanceValidationError(
+              "Financial activity not found.",
+              404,
+            );
           if (
             row.reimbursementPlans.length ||
             row.reimbursementsReceived.length ||
@@ -43,7 +51,10 @@ export async function deleteActivity(id: number, version: string | null) {
               409,
             );
           if (!version || Date.parse(version) !== row.updatedAt.getTime())
-            throw new FinanceValidationError("This record changed. Reload before deleting.", 409);
+            throw new FinanceValidationError(
+              "This record changed. Reload before deleting.",
+              409,
+            );
           if (row.source !== "MANUAL" || row.importEntries.length)
             throw new FinanceValidationError(
               "This activity is recorded in a statement. Correct its matches instead of deleting bank history.",
@@ -51,24 +62,32 @@ export async function deleteActivity(id: number, version: string | null) {
             );
           if (row.transferId) {
             const legs = await db.financialTransaction.findMany({
-              where: { transferId: row.transferId, userId: FINANCE_USER_ID },
+              where: { transferId: row.transferId, userId: financeUserId() },
               include: { importEntries: true },
             });
             const ids = legs.map((leg) => leg.id);
             const linked = await db.financialMatch.count({
               where: {
-                userId: FINANCE_USER_ID,
+                userId: financeUserId(),
                 status: "CONFIRMED",
-                OR: [{ transactionId: { in: ids } }, { sourceTransactionId: { in: ids } }],
+                OR: [
+                  { transactionId: { in: ids } },
+                  { sourceTransactionId: { in: ids } },
+                ],
               },
             });
-            if (linked || legs.some((leg) => leg.source !== "MANUAL" || leg.importEntries.length))
+            if (
+              linked ||
+              legs.some(
+                (leg) => leg.source !== "MANUAL" || leg.importEntries.length,
+              )
+            )
               throw new FinanceValidationError(
                 "This transfer has statement matches. Correct those matches before deleting.",
                 409,
               );
             await db.financialTransfer.delete({
-              where: { id: row.transferId, userId: FINANCE_USER_ID },
+              where: { id: row.transferId, userId: financeUserId() },
             });
             return [];
           }
@@ -76,7 +95,7 @@ export async function deleteActivity(id: number, version: string | null) {
             incomeIds = row.incomeRecords.map((item) => item.id);
           const links = await db.financialMatch.findMany({
             where: {
-              userId: FINANCE_USER_ID,
+              userId: financeUserId(),
               status: "CONFIRMED",
               OR: [
                 { transactionId: id },
@@ -102,8 +121,11 @@ export async function deleteActivity(id: number, version: string | null) {
             );
           const documents = await db.financialDocument.findMany({
             where: {
-              userId: FINANCE_USER_ID,
-              OR: [{ receiptId: { in: receiptIds } }, { incomeRecordId: { in: incomeIds } }],
+              userId: financeUserId(),
+              OR: [
+                { receiptId: { in: receiptIds } },
+                { incomeRecordId: { in: incomeIds } },
+              ],
             },
             select: { id: true, storageKey: true },
           });
@@ -112,18 +134,23 @@ export async function deleteActivity(id: number, version: string | null) {
           for (const income of row.incomeRecords)
             await unlinkSupportingMatches(db, "INCOME", income.id);
           await db.financialDocument.deleteMany({
-            where: { id: { in: documents.map((item) => item.id) }, userId: FINANCE_USER_ID },
+            where: {
+              id: { in: documents.map((item) => item.id) },
+              userId: financeUserId(),
+            },
           });
           await db.financialIncomeDeduction.deleteMany({
             where: { incomeRecordId: { in: incomeIds } },
           });
           await db.financialIncomeRecord.deleteMany({
-            where: { id: { in: incomeIds }, userId: FINANCE_USER_ID },
+            where: { id: { in: incomeIds }, userId: financeUserId() },
           });
           await db.financialReceipt.deleteMany({
-            where: { id: { in: receiptIds }, userId: FINANCE_USER_ID },
+            where: { id: { in: receiptIds }, userId: financeUserId() },
           });
-          await db.financialTransaction.delete({ where: { id, userId: FINANCE_USER_ID } });
+          await db.financialTransaction.delete({
+            where: { id, userId: financeUserId() },
+          });
           return documents.map((item) => item.storageKey);
         },
       );
@@ -134,7 +161,11 @@ export async function deleteActivity(id: number, version: string | null) {
 }
 
 // Notes remain editable even when statement matching protects the financial facts.
-export async function saveActivityNotes(id: number, value: unknown, version: string | null) {
+export async function saveActivityNotes(
+  id: number,
+  value: unknown,
+  version: string | null,
+) {
   if (
     !value ||
     typeof value !== "object" ||
@@ -159,9 +190,17 @@ export async function saveActivityNotes(id: number, value: unknown, version: str
         },
         async () => {
           const row = await db.financialTransaction.findFirst({
-            where: { id, userId: FINANCE_USER_ID, account: { userId: FINANCE_USER_ID } },
+            where: {
+              id,
+              userId: financeUserId(),
+              account: { userId: financeUserId() },
+            },
           });
-          if (!row) throw new FinanceValidationError("Financial activity not found.", 404);
+          if (!row)
+            throw new FinanceValidationError(
+              "Financial activity not found.",
+              404,
+            );
           if (!version || Date.parse(version) !== row.updatedAt.getTime())
             throw new FinanceValidationError(
               "This record changed. Reload before saving notes.",
@@ -171,13 +210,16 @@ export async function saveActivityNotes(id: number, value: unknown, version: str
             notes: typeof notes === "string" ? notes.trim() || null : null,
             updatedAt: new Date(),
           };
-          await db.financialTransaction.update({ where: { id, userId: FINANCE_USER_ID }, data });
+          await db.financialTransaction.update({
+            where: { id, userId: financeUserId() },
+            data,
+          });
           await db.financialIncomeRecord.updateMany({
-            where: { transactionId: id, userId: FINANCE_USER_ID },
+            where: { transactionId: id, userId: financeUserId() },
             data,
           });
           await db.financialReceipt.updateMany({
-            where: { transactionId: id, userId: FINANCE_USER_ID },
+            where: { transactionId: id, userId: financeUserId() },
             data,
           });
           return { success: true };

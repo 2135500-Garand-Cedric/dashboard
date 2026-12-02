@@ -1,10 +1,16 @@
 // Development maintenance only: execute the same TypeScript commands as the API.
 import fs from "node:fs";
+import * as actorContext from "../../src/lib/accounts/context.mjs";
+import * as moduleAccess from "../../src/lib/accounts/module-access.mjs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-export function loadWorkServices(db) {
+export function loadWorkServices(db, actor) {
+  if (process.env.NODE_ENV === "production")
+    throw new Error("Maintenance example services cannot run in production.");
+  if (!actor || !Number.isSafeInteger(actor.id) || actor.id < 1)
+    throw new Error("Explicit maintenance actor required.");
   const root = fileURLToPath(new URL("../../", import.meta.url)),
     cache = new Map();
   function load(filename) {
@@ -15,13 +21,30 @@ export function loadWorkServices(db) {
     cache.set(file, unit);
     const native = createRequire(file);
     const require = (name) => {
+      if (name.endsWith("/accounts/context.mjs")) return actorContext;
+      if (name.endsWith("/accounts/module-access.mjs")) return moduleAccess;
       if (name === "@/lib/prisma") return { prisma: db };
+      if (name === "@/lib/audit/work") {
+        const audit = load("src/lib/audit/work.ts");
+        return {
+          ...audit,
+          prepareWorkAudit: (client, operation, input) =>
+            /^(showcase|work-examples):/.test(operation)
+              ? null
+              : audit.prepareWorkAudit(client, operation, input),
+        };
+      }
       if (name.startsWith("@/generated/prisma"))
         return native(path.join(root, "src/generated/prisma/index.js"));
       if (name.startsWith("@/"))
         return load(`src/${name.slice(2)}${path.extname(name) ? "" : ".ts"}`);
       if (name.startsWith("."))
-        return load(path.resolve(path.dirname(file), `${name}${path.extname(name) ? "" : ".ts"}`));
+        return load(
+          path.resolve(
+            path.dirname(file),
+            `${name}${path.extname(name) ? "" : ".ts"}`,
+          ),
+        );
       return native(name);
     };
     const code = ts.transpileModule(fs.readFileSync(file, "utf8"), {
@@ -34,7 +57,7 @@ export function loadWorkServices(db) {
     new Function("exports", "require", code)(unit.exports, require);
     return unit.exports;
   }
-  return {
+  const modules = {
     knowledgeImages: load("src/lib/knowledge/images.ts"),
     knowledgeTemplates: load("src/lib/knowledge/templates.ts"),
     knowledgeFolders: load("src/lib/knowledge/folders.ts"),
@@ -59,4 +82,23 @@ export function loadWorkServices(db) {
     supporting: load("src/lib/work-management/supporting.ts"),
     taskDetails: load("src/lib/work-management/task-details.ts"),
   };
+  return Object.fromEntries(
+    Object.entries(modules).map(([name, exports]) => [
+      name,
+      Object.fromEntries(
+        Object.entries(exports).map(([key, value]) => [
+          key,
+          typeof value === "function"
+            ? new Proxy(value, {
+                apply(target, receiver, args) {
+                  return actorContext.runAsActor(actor, () =>
+                    Reflect.apply(target, receiver, args),
+                  );
+                },
+              })
+            : value,
+        ]),
+      ),
+    ]),
+  );
 }

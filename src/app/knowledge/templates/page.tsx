@@ -1,6 +1,6 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import { TemplatesPage } from "@/components/knowledge/Templates";
 export default async function Page() {
-  await requireOwnerPage();
+  await requirePagePermission("knowledge.update");
   return <TemplatesPage />;
 }

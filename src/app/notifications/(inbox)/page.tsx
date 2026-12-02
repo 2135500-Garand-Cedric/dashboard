@@ -1,6 +1,6 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import NotificationInbox from "@/components/notifications/NotificationInbox";
 export default async function InboxPage() {
-  await requireOwnerPage();
+  await requirePagePermission("notifications.read");
   return <NotificationInbox />;
 }

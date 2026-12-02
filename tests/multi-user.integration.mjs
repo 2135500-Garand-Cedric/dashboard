@@ -30,6 +30,7 @@ test(
           label: tag,
           tokenHash: security.hashToken(token),
           expires: new Date(Date.now() + 86400000),
+          accessRole: { connect: { normalizedName: "japanese learner" } },
         },
       });
       return token;
@@ -45,10 +46,22 @@ test(
       });
     }
     try {
+      const conjugation = modules.load("src/lib/japanese/conjugation.ts");
+      for (const name of Object.keys(
+        conjugation.conjugateVerb("食べる", "たべる", "ru"),
+      ))
+        await db.verbFormType.upsert({
+          where: { name },
+          create: { name },
+          update: {},
+        });
       for (const id of [1, 5, 99])
         await db.activity.upsert({
           where: { id },
-          create: { id, activity: id === 5 ? "Kanji writing" : "English to Japanese" },
+          create: {
+            id,
+            activity: id === 5 ? "Kanji writing" : "English to Japanese",
+          },
           update: {},
         });
       const category = await db.category.create({
@@ -76,6 +89,25 @@ test(
           lastPracticed: new Date(),
         },
       });
+      for (const [index, japanese, hiragana] of [
+        [1, "山", "やま"],
+        [2, "川", "かわ"],
+        [3, "日", "ひ"],
+        [4, "月", "つき"],
+        [5, "水", "みず"],
+        [6, "火", "ひ"],
+      ]) {
+        const extra = await db.vocabulary.create({
+          data: {
+            userId: 1,
+            english: `${tag}-${index}`,
+            japanese,
+            hiragana,
+            categoryId: category.id,
+          },
+        });
+        words.push(extra.id);
+      }
       pack = await setup.publishStarter(db);
       const ownerBefore = await db.vocabulary.findUnique({
         where: { id: word.id },
@@ -89,7 +121,10 @@ test(
           assert.equal(await signup(`a-${tag}`, invite), true);
           const a = await db.authAccount.findUnique({
             where: {
-              provider_providerAccountId: { provider: "github", providerAccountId: `a-${tag}` },
+              provider_providerAccountId: {
+                provider: "github",
+                providerAccountId: `a-${tag}`,
+              },
             },
           });
           ids.push(a.userId);
@@ -115,7 +150,10 @@ test(
           assert.equal(await signup(`b-${tag}`, inviteB), true);
           const b = await db.authAccount.findUnique({
             where: {
-              provider_providerAccountId: { provider: "github", providerAccountId: `b-${tag}` },
+              provider_providerAccountId: {
+                provider: "github",
+                providerAccountId: `b-${tag}`,
+              },
             },
           });
           ids.push(b.userId);
@@ -161,11 +199,20 @@ test(
             }),
             true,
           );
-          assert.equal(await db.authAccount.count({ where: { userId: a.userId } }), 2);
-          await db.user.update({ where: { id: a.userId }, data: { active: false } });
+          assert.equal(
+            await db.authAccount.count({ where: { userId: a.userId } }),
+            2,
+          );
+          await db.user.update({
+            where: { id: a.userId },
+            data: { active: false },
+          });
           assert.equal(await adapter.getSessionAndUser(sessionToken), null);
           assert.equal(await signup(`a-${tag}`), false);
-          await db.user.update({ where: { id: a.userId }, data: { active: true } });
+          await db.user.update({
+            where: { id: a.userId },
+            data: { active: true },
+          });
           await adapter.deleteSession(sessionToken);
           assert.equal(await adapter.getSessionAndUser(sessionToken), null);
         },
@@ -174,7 +221,11 @@ test(
       await t.test(
         "full starter copy is independent, retry safe, and resets statuses/timers/rewards",
         async () => {
-          const initial = { choice: "PACK", timeZone: "Asia/Tokyo", name: "Learner A" };
+          const initial = {
+            choice: "PACK",
+            timeZone: "Asia/Tokyo",
+            name: "Learner A",
+          };
           const started = performance.now();
           await Promise.all([
             setup.initializeJapanese(a, initial),
@@ -182,7 +233,10 @@ test(
           ]);
           const again = await setup.initializeJapanese(a, initial);
           assert.equal(again.packVersionId, pack.id);
-          assert.equal(await db.vocabulary.count({ where: { userId: a } }), pack.wordCount);
+          assert.equal(
+            await db.vocabulary.count({ where: { userId: a } }),
+            pack.wordCount,
+          );
           const copy = await db.vocabulary.findFirst({
             where: { userId: a, english: tag },
             include: { activityVocab: true, category: true },
@@ -193,10 +247,16 @@ test(
           assert.equal(copy.starred, false);
           assert.ok(
             copy.activityVocab.every(
-              (row) => row.userId === a && row.status === "WEAK" && row.lastPracticed === null,
+              (row) =>
+                row.userId === a &&
+                row.status === "WEAK" &&
+                row.lastPracticed === null,
             ),
           );
-          assert.equal((await db.user.findUnique({ where: { id: a } })).totalXp, 0);
+          assert.equal(
+            (await db.user.findUnique({ where: { id: a } })).totalXp,
+            0,
+          );
           assert.equal(await db.practice.count({ where: { userId: a } }), 0);
           assert.deepEqual(
             await db.vocabulary.findUnique({
@@ -211,15 +271,23 @@ test(
           const failedCopy = accountModules(db, {
             "@/lib/japanese/kanji-writing": {
               getKnownKanji() {
-                throw new Error("Simulated copy failure after vocabulary insert");
+                throw new Error(
+                  "Simulated copy failure after vocabulary insert",
+                );
               },
             },
           }).load("src/lib/accounts/onboarding.ts");
-          await assert.rejects(failedCopy.initializeJapanese(b, initial), /Simulated copy failure/);
+          await assert.rejects(
+            failedCopy.initializeJapanese(b, initial),
+            /Simulated copy failure/,
+          );
           assert.equal(await db.vocabulary.count({ where: { userId: b } }), 0);
           assert.equal(await db.category.count({ where: { userId: b } }), 0);
           assert.equal(await db.verbForm.count({ where: { userId: b } }), 0);
-          assert.equal(await db.japaneseInitialization.count({ where: { userId: b } }), 0);
+          assert.equal(
+            await db.japaneseInitialization.count({ where: { userId: b } }),
+            0,
+          );
           await setup.initializeJapanese(b, {
             choice: "EMPTY",
             timeZone: "UTC",
@@ -232,20 +300,24 @@ test(
               where: { id: copy.id, userId: a },
               data: { categoryId: category.id },
             }),
-            /Foreign key/,
+            /Foreign key|ownership is immutable/,
           );
           await assert.rejects(
             db.activityVocab.update({
               where: { id: copy.activityVocab[0].id },
               data: { userId: b },
             }),
-            /Foreign key/,
+            /Foreign key|ownership is immutable/,
           );
           await db.vocabulary.update({
             where: { id: copy.id, userId: a },
             data: { english: `edited-${tag}` },
           });
-          assert.equal((await db.vocabulary.findUnique({ where: { id: word.id } })).english, tag);
+          assert.equal(
+            (await db.vocabulary.findUnique({ where: { id: word.id } }))
+              .english,
+            tag,
+          );
         },
       );
       await t.test(
@@ -269,12 +341,24 @@ test(
           const access = tools.load("src/lib/accounts/access.ts"),
             guard = tools.load("src/lib/require-owner.ts");
           assert.equal((await guard.requireOwner()).status, 403);
-          assert.equal(await access.requirePermission("japanese.practice"), null);
-          await db.userPermission.deleteMany({
-            where: { userId: a, capability: "japanese.practice" },
+          assert.equal(
+            await access.requirePermission("japanese.practice"),
+            null,
+          );
+          await db.user.update({
+            where: { id: a },
+            data: { accessRole: { connect: { normalizedName: "no access" } } },
           });
-          assert.equal((await access.requirePermission("japanese.practice")).status, 403);
-          await db.userPermission.create({ data: { userId: a, capability: "japanese.practice" } });
+          assert.equal(
+            (await access.requirePermission("japanese.practice")).status,
+            403,
+          );
+          await db.user.update({
+            where: { id: a },
+            data: {
+              accessRole: { connect: { normalizedName: "japanese learner" } },
+            },
+          });
           const service = tools.load("src/lib/japanese/practice-sessions.ts");
           const actor = await access.getActor();
           const own = await db.activityVocab.findFirst({
@@ -290,13 +374,22 @@ test(
             completedAt: new Date().toISOString(),
             updates: [{ activityVocabId: own.id, status: "PERFECT" }],
           };
-          await modules.context.runAsActor(actor, () => service.savePracticeSession(input, a));
-          await modules.context.runAsActor(actor, () => service.savePracticeSession(input, a));
+          await modules.context.runAsActor(actor, () =>
+            service.savePracticeSession(input, a),
+          );
+          await modules.context.runAsActor(actor, () =>
+            service.savePracticeSession(input, a),
+          );
           assert.equal(
-            await db.practice.count({ where: { userId: a, sessionKey: input.sessionKey } }),
+            await db.practice.count({
+              where: { userId: a, sessionKey: input.sessionKey },
+            }),
             1,
           );
-          assert.equal((await db.user.findUnique({ where: { id: a } })).totalXp, 2);
+          assert.equal(
+            (await db.user.findUnique({ where: { id: a } })).totalXp,
+            2,
+          );
           assert.equal(
             await db.auditEvent.count({
               where: {
@@ -321,16 +414,27 @@ test(
             ),
             /does not belong|not available|not belong/,
           );
-          const route = tools.load("src/app/api/japanese-practice/practices/route.ts");
+          const route = tools.load(
+            "src/app/api/japanese-practice/practices/route.ts",
+          );
           const response = await route.GET();
           assert.equal(response.status, 200);
           const json = await response.json();
           assert.equal(json.practices.length, 1);
-          const categoryRoute = tools.load("src/app/api/japanese-practice/categories/route.ts");
+          const categoryRoute = tools.load(
+            "src/app/api/japanese-practice/categories/route.ts",
+          );
           const categories = await (await categoryRoute.GET()).json();
-          assert.ok(categories.categories.every((row) => row.id !== category.id));
+          assert.ok(
+            categories.categories.every((row) => row.id !== category.id),
+          );
           const uncategorized = await db.vocabulary.create({
-            data: { userId: a, english: `Uncategorized ${tag}`, japanese: "あ", hiragana: "あ" },
+            data: {
+              userId: a,
+              english: `Uncategorized ${tag}`,
+              japanese: "あ",
+              hiragana: "あ",
+            },
           });
           const vocabularyRoute = tools.load(
             "src/app/api/japanese-practice/vocabulary/[id]/route.ts",
@@ -343,19 +447,36 @@ test(
             }),
             { params: Promise.resolve({ id: String(uncategorized.id) }) },
           );
-          assert.equal(edited.status, 200, "legacy uncategorized copies remain editable");
           assert.equal(
-            (await db.vocabulary.findUnique({ where: { id: uncategorized.id } })).userId,
+            edited.status,
+            200,
+            "legacy uncategorized copies remain editable",
+          );
+          assert.equal(
+            (
+              await db.vocabulary.findUnique({
+                where: { id: uncategorized.id },
+              })
+            ).userId,
             a,
           );
-          const foreignRead = await vocabularyRoute.GET(new Request("http://localhost/api/test"), {
-            params: Promise.resolve({ id: String(word.id) }),
-          });
+          const foreignRead = await vocabularyRoute.GET(
+            new Request("http://localhost/api/test"),
+            {
+              params: Promise.resolve({ id: String(word.id) }),
+            },
+          );
           assert.equal(foreignRead.status, 404);
           await db.user.update({ where: { id: a }, data: { active: false } });
-          assert.equal((await access.requirePermission("japanese.practice")).status, 401);
+          assert.equal(
+            (await access.requirePermission("japanese.practice")).status,
+            401,
+          );
           current = null;
-          assert.equal((await access.requirePermission("japanese.practice")).status, 401);
+          assert.equal(
+            (await access.requirePermission("japanese.practice")).status,
+            401,
+          );
         },
       );
       await t.test(
@@ -371,6 +492,15 @@ test(
           const actor = {
             id: a,
             role: "MEMBER",
+            sessionId: (
+              await db.authSession.create({
+                data: {
+                  userId: a,
+                  tokenHash: randomUUID(),
+                  expires: new Date(Date.now() + 3600000),
+                },
+              })
+            ).id,
             timeZone: "UTC",
             permissions: [],
             initialized: true,
@@ -385,14 +515,17 @@ test(
             starredOnly: false,
             startedAt: new Date(Date.now() - 30000).toISOString(),
             completedAt: new Date().toISOString(),
-            updates: links
-              .slice(0, 5)
-              .map((link, i) => ({ activityVocabId: link.id, status: statuses[i] })),
+            updates: links.slice(0, 5).map((link, i) => ({
+              activityVocabId: link.id,
+              status: statuses[i],
+            })),
           };
           const review = await modules.context.runAsActor(actor, () =>
             service.savePracticeSession(input, a),
           );
-          await modules.context.runAsActor(actor, () => service.savePracticeSession(input, a));
+          await modules.context.runAsActor(actor, () =>
+            service.savePracticeSession(input, a),
+          );
           assert.equal(review.wordCount, 5);
           assert.deepEqual(
             review.words.map((w) => w.activityVocabId),
@@ -415,7 +548,11 @@ test(
             saved.map((link) => link.status),
             statuses,
           );
-          assert.ok(saved.every((link) => link.lastPracticed.toISOString() === input.completedAt));
+          assert.ok(
+            saved.every(
+              (link) => link.lastPracticed.toISOString() === input.completedAt,
+            ),
+          );
         },
       );
       await t.test(
@@ -432,13 +569,21 @@ test(
           });
           const tools = accountModules(db, {
             "next-auth/next": {
-              getServerSession: async () => ({ authUserId: b, sessionId: login.id }),
+              getServerSession: async () => ({
+                authUserId: b,
+                sessionId: login.id,
+              }),
             },
             "@/lib/auth": { authOptions: {} },
             "./auth": { authOptions: {} },
           });
-          const defaults = await db.category.findMany({ where: { userId: b, isDefault: true } });
-          assert.deepEqual(defaults.map((c) => c.name).sort(), ["Kanji", "Verb"]);
+          const defaults = await db.category.findMany({
+            where: { userId: b, isDefault: true },
+          });
+          assert.deepEqual(defaults.map((c) => c.name).sort(), [
+            "Kanji",
+            "Verb",
+          ]);
           const verb = defaults.find((c) => c.kind === "VERB");
           const categoryRoute = tools.load(
             "src/app/api/japanese-practice/categories/[id]/route.ts",
@@ -447,7 +592,10 @@ test(
             new Request("http://localhost/api/test", {
               method,
               ...(body
-                ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }
+                ? {
+                    body: JSON.stringify(body),
+                    headers: { "Content-Type": "application/json" },
+                  }
                 : {}),
             });
           assert.equal(
@@ -466,7 +614,9 @@ test(
             ).status,
             403,
           );
-          const add = tools.load("src/app/api/japanese-practice/vocabulary/add/route.ts");
+          const add = tools.load(
+            "src/app/api/japanese-practice/vocabulary/add/route.ts",
+          );
           const added = await add.POST(
             request("POST", {
               english: `Eat ${tag}`,
@@ -477,11 +627,22 @@ test(
               verbType: "ru",
             }),
           );
-          assert.equal(added.status, 200);
-          const route = tools.load("src/app/api/japanese-practice/vocabulary/route.ts");
+          assert.equal(
+            added.status,
+            200,
+            JSON.stringify(await added.clone().json()),
+          );
+          const route = tools.load(
+            "src/app/api/japanese-practice/vocabulary/route.ts",
+          );
           const select = async (categories) => {
             const response = await route.POST(
-              request("POST", { activity: 1, categories, nbWords: 1000, starredOnly: false }),
+              request("POST", {
+                activity: 1,
+                categories,
+                nbWords: 1000,
+                starredOnly: false,
+              }),
             );
             assert.equal(response.status, 200);
             return (await response.json()).words;
@@ -497,7 +658,9 @@ test(
             all.map((w) => w.id).sort((a, b) => a - b),
           );
           assert.equal(new Set(both.map((w) => w.id)).size, both.length);
-          const actor = await tools.load("src/lib/accounts/access.ts").getActor();
+          const actor = await tools
+            .load("src/lib/accounts/access.ts")
+            .getActor();
           const service = tools.load("src/lib/japanese/practice-sessions.ts");
           const input = {
             sessionKey: randomUUID(),
@@ -513,8 +676,11 @@ test(
           );
           assert.equal(saved.selectedCategories[0].name, "Verb (dict only)");
           assert.equal(
-            (await modules.context.runAsActor(actor, () => service.savePracticeSession(input, b)))
-              .id,
+            (
+              await modules.context.runAsActor(actor, () =>
+                service.savePracticeSession(input, b),
+              )
+            ).id,
             saved.id,
           );
           const form = all.find((w) => w.id !== dictionary[0].id);
@@ -543,7 +709,8 @@ test(
       await db.user.deleteMany({ where: { id: { in: ids } } });
       await db.vocabulary.deleteMany({ where: { id: { in: words } } });
       await db.category.deleteMany({ where: { id: { in: cats } } });
-      if (pack) await db.vocabularyPackVersion.delete({ where: { id: pack.id } });
+      if (pack)
+        await db.vocabularyPackVersion.delete({ where: { id: pack.id } });
       await db.$disconnect();
     }
   },

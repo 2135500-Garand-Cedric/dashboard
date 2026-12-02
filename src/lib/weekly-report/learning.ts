@@ -1,5 +1,6 @@
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { Prisma } from "@/generated/prisma";
-import { OWNER_DATABASE_USER_ID as owner } from "@/lib/owner-policy";
+
 import { reportList, type WeeklyPeriod } from "./period";
 
 type DB = Prisma.TransactionClient;
@@ -24,7 +25,7 @@ export async function practiceSummary(db: DB, p: WeeklyPeriod) {
       sum("durationSeconds") AS seconds, count("durationSeconds") AS timed,
       count(*) FILTER (WHERE "averageBefore" IS NOT NULL AND "averageAfter" IS NOT NULL) AS measured,
       sum("averageAfter" - "averageBefore") AS impact
-    FROM "Practice" WHERE "userId" = ${owner}
+    FROM "Practice" WHERE "userId" = ${currentUserId()}
       AND date >= (${p.start}::timestamptz AT TIME ZONE 'UTC')
       AND date < (${p.cutoff}::timestamptz AT TIME ZONE 'UTC')
     GROUP BY CASE WHEN "activityId" = 5 THEN 'kanji' ELSE 'vocab' END`);
@@ -55,7 +56,7 @@ export async function practiceItems(
   limit = 3,
 ) {
   const where: Prisma.PracticeWhereInput = {
-    userId: owner,
+    userId: currentUserId(),
     date: { gte: p.start, lt: p.cutoff },
     activityId: section === "kanji" ? 5 : { not: 5 },
   };
@@ -102,10 +103,12 @@ export async function knowledgeItems(
   const condition =
     section === "created"
       ? Prisma.sql`a."createdAt" >= ${p.start} AND a."createdAt" < ${p.cutoff}`
-      : Prisma.sql`a."createdAt" < ${p.start} AND EXISTS (SELECT 1 FROM "KnowledgeArticleRevision" r WHERE r."articleId" = a.id AND r."userId" = ${owner} AND r."recordedAt" >= ${p.start} AND r."recordedAt" < ${p.cutoff})`;
-  const base = Prisma.sql`FROM "KnowledgeArticle" a WHERE a."userId" = ${owner} AND ${condition}`;
+      : Prisma.sql`a."createdAt" < ${p.start} AND EXISTS (SELECT 1 FROM "KnowledgeArticleRevision" r WHERE r."articleId" = a.id AND r."userId" = ${currentUserId()} AND r."recordedAt" >= ${p.start} AND r."recordedAt" < ${p.cutoff})`;
+  const base = Prisma.sql`FROM "KnowledgeArticle" a WHERE a."userId" = ${currentUserId()} AND ${condition}`;
   const [counts, rows] = await Promise.all([
-    db.$queryRaw<{ total: bigint }[]>(Prisma.sql`SELECT count(*) AS total ${base}`),
+    db.$queryRaw<{ total: bigint }[]>(
+      Prisma.sql`SELECT count(*) AS total ${base}`,
+    ),
     db.$queryRaw<
       {
         id: number;
@@ -120,10 +123,10 @@ export async function knowledgeItems(
         a."archivedAt" IS NOT NULL AS archived, coalesce(r."recordedAt", a."createdAt") AS at, r.action
       FROM "KnowledgeArticle" a LEFT JOIN LATERAL (
         SELECT title, type, "recordedAt", action FROM "KnowledgeArticleRevision"
-        WHERE "articleId" = a.id AND "userId" = ${owner} AND "recordedAt" < ${p.cutoff}
+        WHERE "articleId" = a.id AND "userId" = ${currentUserId()} AND "recordedAt" < ${p.cutoff}
         ORDER BY "recordedAt" DESC, revision DESC LIMIT 1
       ) r ON true
-      WHERE a."userId" = ${owner} AND ${condition}
+      WHERE a."userId" = ${currentUserId()} AND ${condition}
       ORDER BY at DESC, a.id DESC LIMIT ${limit} OFFSET ${offset}`),
   ]);
   return reportList(

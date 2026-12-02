@@ -1,4 +1,7 @@
 "use client";
+import { usePathname } from "next/navigation";
+import { useCapability } from "@/context/AccessContext";
+import Can from "@/components/accounts/Can";
 
 import Link from "next/link";
 import FinancialRecordLink from "./FinancialRecordLink";
@@ -78,9 +81,9 @@ function ExistingEntry({
   headerActions?: ReactNode;
   hideHeader?: boolean;
 }) {
-  const { data, loading, error, retry } = useFinanceData<{ transaction: FinanceTransaction }>(
-    `/api/finance/transactions/${encodeURIComponent(id)}`,
-  );
+  const { data, loading, error, retry } = useFinanceData<{
+    transaction: FinanceTransaction;
+  }>(`/api/finance/transactions/${encodeURIComponent(id)}`);
   if (error) return <FinanceLoadError error={error} retry={retry} />;
   if (loading || !data)
     return (
@@ -122,13 +125,22 @@ function EntryForm({
   onNotesSaved?: () => void;
   existing?: FinanceTransaction;
 }) {
+  const creating = usePathname().endsWith("/new");
+  const changeAllowed = useCapability(
+    creating ? "finance.create" : "finance.update",
+  );
+
   const historyPath = refundOnly
     ? "/finance/expenses"
     : transferOnly
       ? "/finance/transfers"
       : "/finance";
-  const accounts = useFinanceData<{ accounts: FinanceAccount[] }>("/api/finance/accounts");
-  const categories = useFinanceData<{ categories: FinanceCategory[] }>("/api/finance/categories");
+  const accounts = useFinanceData<{ accounts: FinanceAccount[] }>(
+    "/api/finance/accounts",
+  );
+  const categories = useFinanceData<{ categories: FinanceCategory[] }>(
+    "/api/finance/categories",
+  );
   const router = useRouter();
   const { showMessage } = useSnackbar();
   const requestKey = useRef<string | null>(null);
@@ -140,19 +152,27 @@ function EntryForm({
     description: existing?.description ?? "",
     type:
       existing?.type ??
-      ((refundOnly ? "REFUND" : transferOnly ? "TRANSFER" : "EXPENSE") as TransactionType),
+      ((refundOnly
+        ? "REFUND"
+        : transferOnly
+          ? "TRANSFER"
+          : "EXPENSE") as TransactionType),
     amount: existing ? twoDecimalAmount(existing.amount.replace(/^-/, "")) : "",
     accountId: existing ? String(existing.account.id) : "",
     categoryId: existing?.category ? String(existing.category.id) : "",
     counterparty: existing?.counterparty ?? "",
     notes: existing?.notes ?? "",
-    destinationAccountId: existing?.transfer ? String(existing.transfer.account.id) : "",
+    destinationAccountId: existing?.transfer
+      ? String(existing.transfer.account.id)
+      : "",
     destinationAmount: existing?.transfer
       ? twoDecimalAmount(existing.transfer.amount.replace(/^-/, ""))
       : "",
     adjustmentDirection: existing?.amount.startsWith("-") ? "OUT" : "IN",
   }));
-  const account = accounts.data?.accounts.find((item) => item.id === Number(draft.accountId));
+  const account = accounts.data?.accounts.find(
+    (item) => item.id === Number(draft.accountId),
+  );
   const destination = accounts.data?.accounts.find(
     (item) => item.id === Number(draft.destinationAccountId),
   );
@@ -175,7 +195,10 @@ function EntryForm({
         (item.active || item.id === existing?.category?.id) &&
         item.type === (draft.type === "INCOME" ? "INCOME" : "EXPENSE"),
     ) ?? [];
-  const readOnly = existing?.source === "IMPORTED" || existing?.editable === false;
+  const readOnly =
+    !changeAllowed ||
+    existing?.source === "IMPORTED" ||
+    existing?.editable === false;
 
   async function save(allowDuplicate = false) {
     if (saving.current || readOnly) return;
@@ -197,7 +220,8 @@ function EntryForm({
         categoryId: needsCategory ? Number(draft.categoryId) : null,
         counterparty: draft.counterparty || null,
         notes: draft.notes || null,
-        destinationAccountId: draft.type === "TRANSFER" ? Number(draft.destinationAccountId) : null,
+        destinationAccountId:
+          draft.type === "TRANSFER" ? Number(draft.destinationAccountId) : null,
         destinationAmount: crossCurrency ? draft.destinationAmount : null,
         allowDuplicate,
         ...(existing
@@ -205,7 +229,9 @@ function EntryForm({
           : { requestKey: requestKey.current }),
       };
       const result = await financeRequest<{ transaction: FinanceTransaction }>(
-        existing ? `/api/finance/transactions/${existing.id}` : "/api/finance/transactions",
+        existing
+          ? `/api/finance/transactions/${existing.id}`
+          : "/api/finance/transactions",
         {
           method: existing ? "PATCH" : "POST",
           headers: { "Content-Type": "application/json" },
@@ -213,17 +239,23 @@ function EntryForm({
         },
       );
       showMessage(
-        existing ? "Transaction updated successfully." : "Transaction saved successfully.",
+        existing
+          ? "Transaction updated successfully."
+          : "Transaction saved successfully.",
       );
       router.push(
-        refundOnly && !existing ? activityHref(result.transaction.id, "REFUND") : historyPath,
+        refundOnly && !existing
+          ? activityHref(result.transaction.id, "REFUND")
+          : historyPath,
       );
     } catch (error) {
       const result =
         error instanceof FinanceRequestError
           ? error
           : new FinanceRequestError(
-              error instanceof Error ? error.message : "Unable to save transaction.",
+              error instanceof Error
+                ? error.message
+                : "Unable to save transaction.",
             );
       setFailure(result);
       showMessage(result.message);
@@ -239,7 +271,11 @@ function EntryForm({
   }
 
   return (
-    <div className={hideHeader ? "flex h-full min-w-0 flex-col gap-5" : "space-y-5"}>
+    <div
+      className={
+        hideHeader ? "flex h-full min-w-0 flex-col gap-5" : "space-y-5"
+      }
+    >
       {!hideHeader && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
@@ -263,28 +299,43 @@ function EntryForm({
           <div className="flex flex-wrap gap-2">
             {headerActions}
             <Link href={historyPath} className={secondaryButton}>
-              ← {refundOnly ? "Expenses" : transferOnly ? "Transfers" : "Finance overview"}
+              ←{" "}
+              {refundOnly
+                ? "Expenses"
+                : transferOnly
+                  ? "Transfers"
+                  : "Finance overview"}
             </Link>
           </div>
         </div>
       )}
-      {existing && existing.excludedAmount && existing.excludedAmount !== "0.0000" && (
-        <section className="card space-y-3">
-          {existing.excludedAmount && existing.excludedAmount !== "0.0000" && (
-            <p className="text-sm text-amber-500">
-              Counted amount: {twoDecimalAmount(existing.ledgerAmount)} {existing.currency}.{" "}
-              {twoDecimalAmount(existing.excludedAmount)} is confirmed duplicate activity retained
-              for audit.
-            </p>
-          )}
-        </section>
-      )}
+      {existing &&
+        existing.excludedAmount &&
+        existing.excludedAmount !== "0.0000" && (
+          <section className="card space-y-3">
+            {existing.excludedAmount &&
+              existing.excludedAmount !== "0.0000" && (
+                <p className="text-sm text-amber-500">
+                  Counted amount: {twoDecimalAmount(existing.ledgerAmount)}{" "}
+                  {existing.currency}.{" "}
+                  {twoDecimalAmount(existing.excludedAmount)} is confirmed
+                  duplicate activity retained for audit.
+                </p>
+              )}
+          </section>
+        )}
       {!!existing?.receipts?.length && (
         <section className="card max-w-5xl space-y-3">
-          <h3 className="text-lg font-semibold">Linked receipts ({existing.receipts.length})</h3>
+          <h3 className="text-lg font-semibold">
+            Linked receipts ({existing.receipts.length})
+          </h3>
           <div className="flex flex-wrap gap-2">
             {existing.receipts.map((receipt) => (
-              <FinancialRecordLink key={receipt.id} kind="EXPENSE" id={receipt.id}>
+              <FinancialRecordLink
+                key={receipt.id}
+                kind="EXPENSE"
+                id={receipt.id}
+              >
                 {existing.receipts.length === 1
                   ? "View receipt"
                   : `View receipt #${receipt.id} — ${receipt.merchant || "Receipt"} · ${receipt.date}`}
@@ -309,25 +360,34 @@ function EntryForm({
           </div>
         </section>
       )}
-      {accounts.error && <FinanceLoadError error={accounts.error} retry={accounts.retry} />}
-      {categories.error && <FinanceLoadError error={categories.error} retry={categories.retry} />}
+      {accounts.error && (
+        <FinanceLoadError error={accounts.error} retry={accounts.retry} />
+      )}
+      {categories.error && (
+        <FinanceLoadError error={categories.error} retry={categories.retry} />
+      )}
       {failure && (
         <div role="alert" className="card space-y-3 border-rose-500/40">
           <p className="text-rose-500">{failure.message}</p>
           {failure.existingId && (
             <div className="flex flex-wrap gap-3">
-              <Link href={activityHref(failure.existingId, draft.type)} className={secondaryButton}>
+              <Link
+                href={activityHref(failure.existingId, draft.type)}
+                className={secondaryButton}
+              >
                 Review existing transaction
               </Link>
               {failure.code === "DUPLICATE_TRANSACTION" && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={primaryButton}
-                  onClick={() => void save(true)}
-                >
-                  Save as a separate transaction
-                </button>
+                <Can capability="finance.update">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={primaryButton}
+                    onClick={() => void save(true)}
+                  >
+                    Save as a separate transaction
+                  </button>
+                </Can>
               )}
             </div>
           )}
@@ -335,16 +395,18 @@ function EntryForm({
       )}
       {readOnly && !refundOnly && (
         <p role="alert" className="card">
-          Imported entries and transactions linked to statements cannot be edited through manual
-          transaction management.
+          Imported entries and transactions linked to statements cannot be
+          edited through manual transaction management.
         </p>
       )}
       {!accounts.loading && accounts.data && !availableAccounts.length && (
         <div className="card space-y-3">
           <p>Create an active account before entering transactions.</p>
-          <Link href="/finance/settings/accounts" className={primaryButton}>
-            Manage accounts
-          </Link>
+          <Can capability="finance.settings">
+            <Link href="/finance/settings/accounts" className={primaryButton}>
+              Manage accounts
+            </Link>
+          </Can>
         </div>
       )}
       {(accounts.loading || categories.loading) && (
@@ -405,7 +467,9 @@ function EntryForm({
                   required
                   className={fieldClass}
                   value={draft.date}
-                  onChange={(event) => setDraft({ ...draft, date: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, date: event.target.value })
+                  }
                 />
               </label>
             </div>
@@ -418,7 +482,9 @@ function EntryForm({
                 maxLength={300}
                 className={fieldClass}
                 value={draft.description}
-                onChange={(event) => setDraft({ ...draft, description: event.target.value })}
+                onChange={(event) =>
+                  setDraft({ ...draft, description: event.target.value })
+                }
               />
             </label>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -427,7 +493,9 @@ function EntryForm({
                   {draft.type === "TRANSFER" ? "From account" : "Account"}
                 </span>
                 <select
-                  aria-label={draft.type === "TRANSFER" ? "From account" : "Account"}
+                  aria-label={
+                    draft.type === "TRANSFER" ? "From account" : "Account"
+                  }
                   required
                   className={fieldClass}
                   value={draft.accountId}
@@ -495,7 +563,9 @@ function EntryForm({
                   {draft.type === "TRANSFER" ? "Amount sent" : "Amount"}
                 </span>
                 <input
-                  aria-label={draft.type === "TRANSFER" ? "Amount sent" : "Amount"}
+                  aria-label={
+                    draft.type === "TRANSFER" ? "Amount sent" : "Amount"
+                  }
                   required
                   inputMode="decimal"
                   maxLength={20}
@@ -510,18 +580,25 @@ function EntryForm({
                         amount: twoDecimalAmount(current.amount),
                       }));
                   }}
-                  onChange={(event) => setDraft({ ...draft, amount: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, amount: event.target.value })
+                  }
                 />
               </label>
               {draft.type === "ADJUSTMENT" && (
                 <label className="block space-y-2">
-                  <span className="text-sm font-medium">Adjustment direction</span>
+                  <span className="text-sm font-medium">
+                    Adjustment direction
+                  </span>
                   <select
                     aria-label="Adjustment direction"
                     className={fieldClass}
                     value={draft.adjustmentDirection}
                     onChange={(event) =>
-                      setDraft({ ...draft, adjustmentDirection: event.target.value })
+                      setDraft({
+                        ...draft,
+                        adjustmentDirection: event.target.value,
+                      })
                     }
                   >
                     <option value="IN">Increase / money in</option>
@@ -537,7 +614,9 @@ function EntryForm({
                     required
                     className={fieldClass}
                     value={draft.categoryId}
-                    onChange={(event) => setDraft({ ...draft, categoryId: event.target.value })}
+                    onChange={(event) =>
+                      setDraft({ ...draft, categoryId: event.target.value })
+                    }
                   >
                     <option value="">Choose a category</option>
                     {availableCategories.map((item) => (
@@ -565,11 +644,16 @@ function EntryForm({
                       if (/^\d+(?:\.\d{1,4})?$/.test(draft.destinationAmount))
                         setDraft((current) => ({
                           ...current,
-                          destinationAmount: twoDecimalAmount(current.destinationAmount),
+                          destinationAmount: twoDecimalAmount(
+                            current.destinationAmount,
+                          ),
                         }));
                     }}
                     onChange={(event) =>
-                      setDraft({ ...draft, destinationAmount: event.target.value })
+                      setDraft({
+                        ...draft,
+                        destinationAmount: event.target.value,
+                      })
                     }
                   />
                 </label>
@@ -580,28 +664,43 @@ function EntryForm({
               categories.data &&
               !availableCategories.length && (
                 <p className="text-sm text-amber-500">
-                  Create an active {draft.type === "INCOME" ? "income" : "expense"} category first.{" "}
-                  <Link href="/finance/settings/categories" className="underline">
-                    Manage categories
-                  </Link>
+                  Create an active{" "}
+                  {draft.type === "INCOME" ? "income" : "expense"} category
+                  first.{" "}
+                  <Can capability="finance.settings">
+                    <Link
+                      href="/finance/settings/categories"
+                      className="underline"
+                    >
+                      Manage categories
+                    </Link>
+                  </Can>
                 </p>
               )}
             {!refundOnly && !transferOnly && (
               <label className="block space-y-2">
-                <span className="text-sm font-medium">Merchant or counterparty (optional)</span>
+                <span className="text-sm font-medium">
+                  Merchant or counterparty (optional)
+                </span>
                 <input
                   aria-label="Merchant or counterparty (optional)"
                   maxLength={200}
                   autoComplete="off"
                   className={fieldClass}
                   value={draft.counterparty}
-                  onChange={(event) => setDraft({ ...draft, counterparty: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, counterparty: event.target.value })
+                  }
                 />
               </label>
             )}
           </fieldset>
           {refundOnly && readOnly && existing ? (
-            <ActivityNotes inline transaction={existing} onSaved={() => onNotesSaved?.()} />
+            <ActivityNotes
+              inline
+              transaction={existing}
+              onSaved={() => onNotesSaved?.()}
+            />
           ) : (
             <fieldset disabled={readOnly} className="min-w-0">
               <label className="block space-y-2">
@@ -612,7 +711,9 @@ function EntryForm({
                   maxLength={2000}
                   className={fieldClass}
                   value={draft.notes}
-                  onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, notes: event.target.value })
+                  }
                 />
               </label>
             </fieldset>

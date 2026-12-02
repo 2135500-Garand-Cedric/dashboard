@@ -21,7 +21,12 @@ test(
     assert.equal(url.pathname, "/work_test");
     const { PrismaClient } = await import("../src/generated/prisma/index.js");
     const db = new PrismaClient({ log: [] });
-    const api = loadWorkServices(db);
+    const api = loadWorkServices(db, {
+      id: 1,
+      role: "OWNER",
+      permissions: [],
+      initialized: true,
+    });
     const prefix = `__phase10_${randomUUID()}`;
     const keys = [],
       ids = [],
@@ -35,14 +40,17 @@ test(
     const report = {};
     let fixtureType;
     try {
-      fixtureType = await db.activityType.create({ data: { name: prefix, color: "#3b82f6" } });
+      fixtureType = await db.activityType.create({
+        data: { name: prefix, color: "#3b82f6" },
+      });
       await db.todo.createMany({
         data: Array.from({ length: 1000 }, (_, index) => ({
           userId: 1,
           title: `${prefix} ${index} ${"readable long title ".repeat(6)}`,
           description: "Synthetic volume fixture. ".repeat(80),
           activityTypeId: fixtureType.id,
-          status: index % 5 === 0 ? "DONE" : index % 3 === 0 ? "WAITING" : "NEW",
+          status:
+            index % 5 === 0 ? "DONE" : index % 3 === 0 ? "WAITING" : "NEW",
           priorityLevel: index % 7 === 0 ? "URGENT" : "NORMAL",
         })),
       });
@@ -71,10 +79,17 @@ test(
           const started = performance.now();
           for (const sort of ["updated", "deadline", "followup"]) {
             const first = await api.server.searchWork(
-              new URLSearchParams({ activityType: String(fixtureType.id), sort }),
+              new URLSearchParams({
+                activityType: String(fixtureType.id),
+                sort,
+              }),
             );
             const second = await api.server.searchWork(
-              new URLSearchParams({ activityType: String(fixtureType.id), sort, page: "2" }),
+              new URLSearchParams({
+                activityType: String(fixtureType.id),
+                sort,
+                page: "2",
+              }),
             );
             const last = await api.server.searchWork(
               new URLSearchParams({
@@ -86,7 +101,11 @@ test(
             assert.equal(first.total, 800);
             assert.equal(first.items.length, 30);
             assert.equal(second.items.length, 30);
-            assert.equal(new Set([...first.items, ...second.items].map((row) => row.id)).size, 60);
+            assert.equal(
+              new Set([...first.items, ...second.items].map((row) => row.id))
+                .size,
+              60,
+            );
             assert.equal(last.page, 27);
             assert.equal(last.items.length, 20);
             assert.ok(Buffer.byteLength(JSON.stringify(first)) < 256 * 1024);
@@ -109,7 +128,10 @@ test(
             assert.equal(first.total, 55);
             assert.equal(first.pageSize, 20);
             assert.equal(last.page, 3);
-            assert.equal((view === "notes" ? last.notes : last.activity).length, 15);
+            assert.equal(
+              (view === "notes" ? last.notes : last.activity).length,
+              15,
+            );
           }
           assertOriginalRows(before, await captureInventory(db));
           report.readMilliseconds = Math.round(performance.now() - started);
@@ -134,13 +156,24 @@ test(
               command(note),
             ),
           ]);
-          assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
-          const failure = results.find((result) => result.status === "rejected");
+          assert.equal(
+            results.filter((result) => result.status === "fulfilled").length,
+            1,
+          );
+          const failure = results.find(
+            (result) => result.status === "rejected",
+          );
           assert.equal(failure.reason.status, 409);
-          assert.equal(await db.workNoteRevision.count({ where: { noteId: note.id } }), 2);
+          assert.equal(
+            await db.workNoteRevision.count({ where: { noteId: note.id } }),
+            2,
+          );
           if (results[0].status === "fulfilled") {
             await api.supporting.patchNote(root.id, note.id, body, key);
-            assert.equal(await db.workNoteRevision.count({ where: { noteId: note.id } }), 2);
+            assert.equal(
+              await db.workNoteRevision.count({ where: { noteId: note.id } }),
+              2,
+            );
           }
         },
       );
@@ -157,7 +190,11 @@ test(
               .update(samplePng)
               .digest("hex"),
           };
-          const item = await api.supporting.uploadAttachment(root.id, file, command());
+          const item = await api.supporting.uploadAttachment(
+            root.id,
+            file,
+            command(),
+          );
           const results = await Promise.allSettled([
             api.supporting.uploadAttachment(
               root.id,
@@ -172,42 +209,72 @@ test(
               item.id,
             ),
           ]);
-          assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
-          assert.equal(results.find((result) => result.status === "rejected").reason.status, 409);
-          assert.equal(await db.workAttachment.count({ where: { todoId: root.id } }), 1);
+          assert.equal(
+            results.filter((result) => result.status === "fulfilled").length,
+            1,
+          );
+          assert.equal(
+            results.find((result) => result.status === "rejected").reason
+              .status,
+            409,
+          );
+          assert.equal(
+            await db.workAttachment.count({ where: { todoId: root.id } }),
+            1,
+          );
           assert.deepEqual(
             (await api.supporting.readAttachment(root.id, item.id)).buffer,
             samplePng,
           );
         },
       );
-      await t.test("competing project moves never split membership or copy the task", async () => {
-        for (const suffix of ["A", "B"])
-          projects.push(
-            await api.projects.createProject({ name: `${prefix} ${suffix}` }, command()),
-          );
-        const row = await api.server.getTodo(root.id);
-        const results = await Promise.allSettled(
-          projects.map((project) =>
-            api.projects.taskMembership(
-              root.id,
-              { projectId: project.id, stageId: project.stages[0].id },
-              command(row),
+      await t.test(
+        "competing project moves never split membership or copy the task",
+        async () => {
+          for (const suffix of ["A", "B"])
+            projects.push(
+              await api.projects.createProject(
+                { name: `${prefix} ${suffix}` },
+                command(),
+              ),
+            );
+          const row = await api.server.getTodo(root.id);
+          const results = await Promise.allSettled(
+            projects.map((project) =>
+              api.projects.taskMembership(
+                root.id,
+                { projectId: project.id, stageId: project.stages[0].id },
+                command(row),
+              ),
             ),
-          ),
-        );
-        assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
-        assert.equal(results.find((result) => result.status === "rejected").reason.status, 409);
-        const saved = await api.server.getTodo(root.id);
-        const project = projects.find((project) => project.id === saved.projectId);
-        assert.equal(saved.stageId, project.stages[0].id);
-        assert.equal(await db.todo.count({ where: { activityTypeId: fixtureType.id } }), 1000);
-      });
+          );
+          assert.equal(
+            results.filter((result) => result.status === "fulfilled").length,
+            1,
+          );
+          assert.equal(
+            results.find((result) => result.status === "rejected").reason
+              .status,
+            409,
+          );
+          const saved = await api.server.getTodo(root.id);
+          const project = projects.find(
+            (project) => project.id === saved.projectId,
+          );
+          assert.equal(saved.stageId, project.stages[0].id);
+          assert.equal(
+            await db.todo.count({ where: { activityTypeId: fixtureType.id } }),
+            1000,
+          );
+        },
+      );
       console.log(
         `Synthetic volume checks: 1,000 tasks, 55 long notes; bounded read batch ${report.readMilliseconds} ms. Not an enterprise-scale benchmark.`,
       );
     } finally {
-      const files = await db.workAttachment.findMany({ where: { todoId: { in: ids } } });
+      const files = await db.workAttachment.findMany({
+        where: { todoId: { in: ids } },
+      });
       const directory = process.env.WORK_UPLOAD_DIR || "private/work";
       for (const row of files)
         for (const key of [row.storageKey, ...row.pendingDeletionKeys]) {
@@ -218,19 +285,29 @@ test(
       await db.$transaction(async (tx) => {
         await tx.workActivity.deleteMany({
           where: {
-            OR: [{ todoId: { in: ids } }, { projectId: { in: projects.map((row) => row.id) } }],
+            OR: [
+              { todoId: { in: ids } },
+              { projectId: { in: projects.map((row) => row.id) } },
+            ],
           },
         });
         await tx.workAttachment.deleteMany({ where: { todoId: { in: ids } } });
-        await tx.workNoteRevision.deleteMany({ where: { note: { todoId: { in: ids } } } });
+        await tx.workNoteRevision.deleteMany({
+          where: { note: { todoId: { in: ids } } },
+        });
         await tx.workNote.deleteMany({ where: { todoId: { in: ids } } });
         await tx.todo.deleteMany({ where: { id: { in: ids } } });
         await tx.workProjectStage.deleteMany({
           where: { projectId: { in: projects.map((row) => row.id) } },
         });
-        await tx.workProject.deleteMany({ where: { id: { in: projects.map((row) => row.id) } } });
-        await tx.workMutationReceipt.deleteMany({ where: { requestKey: { in: keys } } });
-        if (fixtureType) await tx.activityType.delete({ where: { id: fixtureType.id } });
+        await tx.workProject.deleteMany({
+          where: { id: { in: projects.map((row) => row.id) } },
+        });
+        await tx.workMutationReceipt.deleteMany({
+          where: { requestKey: { in: keys } },
+        });
+        if (fixtureType)
+          await tx.activityType.delete({ where: { id: fixtureType.id } });
       });
       assertOriginalRows(original, await captureInventory(db));
       await db.$disconnect();

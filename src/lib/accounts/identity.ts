@@ -1,8 +1,10 @@
 import type { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
-import { OWNER_GITHUB_ID, OWNER_DATABASE_USER_ID } from "@/lib/owner-identity.mjs";
+import {
+  OWNER_GITHUB_ID,
+  OWNER_DATABASE_USER_ID,
+} from "@/lib/owner-identity.mjs";
 import { appendAudit, auditSnapshot } from "@/lib/audit/writer.mjs";
-import { JAPANESE_CAPABILITIES } from "./capabilities";
 import { hashToken } from "./security";
 
 export async function identityAudit(
@@ -17,13 +19,20 @@ export async function identityAudit(
   return appendAudit(db, {
     userId,
     actorKind:
-      actorId === null ? "ANONYMOUS" : actorId === OWNER_DATABASE_USER_ID ? "OWNER" : "USER",
-    actorGithubId: actorId === OWNER_DATABASE_USER_ID ? OWNER_GITHUB_ID : undefined,
+      actorId === null
+        ? "ANONYMOUS"
+        : actorId === OWNER_DATABASE_USER_ID
+          ? "OWNER"
+          : "USER",
+    actorGithubId:
+      actorId === OWNER_DATABASE_USER_ID ? OWNER_GITHUB_ID : undefined,
     actorUserId: actorId,
     category: "AUTH",
     entityType: reference?.type ?? "settings",
     entityId: String(reference?.id ?? userId),
-    entityReference: reference ? `${reference.type} #${reference.id}` : `Account #${userId}`,
+    entityReference: reference
+      ? `${reference.type} #${reference.id}`
+      : `Account #${userId}`,
     action,
     summary,
     after: auditSnapshot(after),
@@ -67,7 +76,11 @@ export async function authorizeIdentity(input: {
           })
         : null;
       if (existing) {
-        if (!existing.user.active || (session && session.userId !== existing.userId)) return false;
+        if (
+          !existing.user.active ||
+          (session && session.userId !== existing.userId)
+        )
+          return false;
         await db.user.update({
           where: { id: existing.userId },
           data: { lastSignedInAt: new Date() },
@@ -91,7 +104,11 @@ export async function authorizeIdentity(input: {
               },
             })
           : null;
-        if (!intent || Date.now() - session.authenticatedAt.getTime() > 10 * 60000) return false;
+        if (
+          !intent ||
+          Date.now() - session.authenticatedAt.getTime() > 10 * 60000
+        )
+          return false;
         await db.authAccount.create({
           data: {
             userId: session.userId,
@@ -99,7 +116,9 @@ export async function authorizeIdentity(input: {
             providerAccountId: input.subject,
           },
         });
-        await db.authLinkIntent.delete({ where: { tokenHash: intent.tokenHash } });
+        await db.authLinkIntent.delete({
+          where: { tokenHash: intent.tokenHash },
+        });
         await identityAudit(
           db,
           session.userId,
@@ -111,7 +130,8 @@ export async function authorizeIdentity(input: {
         return true;
       }
       // Bootstrap is mapped by migration, never by email or first sign-up.
-      if (input.provider === "github" && input.subject === OWNER_GITHUB_ID) return false;
+      if (input.provider === "github" && input.subject === OWNER_GITHUB_ID)
+        return false;
       const invitation = input.invite
         ? await db.userInvitation.findFirst({
             where: {
@@ -123,9 +143,15 @@ export async function authorizeIdentity(input: {
           })
         : null;
       if (!invitation) return false;
+      const accessRole = await db.accessRole.findFirst({
+        where: { id: invitation.accessRoleId, active: true },
+      });
+      if (!accessRole) return false;
       // Email collision requires an explicit account link, never automatic merging.
-      const email = input.verified && input.email ? input.email.toLowerCase() : null;
-      if (email && (await db.user.findUnique({ where: { email } }))) return false;
+      const email =
+        input.verified && input.email ? input.email.toLowerCase() : null;
+      if (email && (await db.user.findUnique({ where: { email } })))
+        return false;
       const user = await db.user.create({
         data: {
           email,
@@ -133,19 +159,30 @@ export async function authorizeIdentity(input: {
           name: input.name?.slice(0, 100),
           role: "MEMBER",
           lastSignedInAt: new Date(),
-          permissions: { create: JAPANESE_CAPABILITIES.map((capability) => ({ capability })) },
+          accessRoleId: accessRole.id,
         },
       });
       await db.authAccount.create({
-        data: { userId: user.id, provider: input.provider, providerAccountId: input.subject },
+        data: {
+          userId: user.id,
+          provider: input.provider,
+          providerAccountId: input.subject,
+        },
       });
       await db.userInvitation.update({
         where: { id: invitation.id },
         data: { usedAt: new Date(), usedById: user.id },
       });
-      await identityAudit(db, user.id, user.id, "account.created", "Invited account created", {
-        type: input.provider,
-      });
+      await identityAudit(
+        db,
+        user.id,
+        user.id,
+        "account.created",
+        "Invited account created",
+        {
+          type: input.provider,
+        },
+      );
       return true;
     },
     { isolationLevel: "ReadCommitted", timeout: 15000 },

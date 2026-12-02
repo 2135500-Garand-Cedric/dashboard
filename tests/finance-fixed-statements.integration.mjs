@@ -4,7 +4,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadFinanceServices } from "../scripts/helpers/finance-services.mjs";
+import { loadFinanceServices } from "./helpers/finance-services.mjs";
 
 test(
   "fixed statements require explicit same-account signed matches, preserve money and safely retry",
@@ -88,9 +88,14 @@ test(
               ).transaction;
             const transfer = await makeTransfer(bank.id, other.id, "20");
             const inbound = {
-              id: (await makeTransfer(other.id, bank.id, "30")).transfer.transactionId,
+              id: (await makeTransfer(other.id, bank.id, "30")).transfer
+                .transactionId,
             };
-            const wrongAccount = await movement(other.id, "EXPENSE", "-12.3456");
+            const wrongAccount = await movement(
+              other.id,
+              "EXPENSE",
+              "-12.3456",
+            );
             await movement(usd.id, "EXPENSE", "-12.3456", "USD");
             await movement(bank.id, "ADJUSTMENT", "-12.3456");
             const source = await tx.financialIncomeSource.create({
@@ -163,7 +168,9 @@ test(
             assert.equal(batch.periodStart, period.periodStart);
             assert.equal(batch.matchingOnly, true);
             assert.ok(
-              batch.rows.every((row) => row.action === "MATCH" && row.review.matchId === null),
+              batch.rows.every(
+                (row) => row.action === "MATCH" && row.review.matchId === null,
+              ),
             );
             assert.deepEqual(
               new Set(batch.rows[0].candidates.map((row) => row.id)),
@@ -174,7 +181,9 @@ test(
               [income.id],
             );
             await assert.rejects(
-              services.statements.commitStatement(batch.id, { expectedRevision: batch.revision }),
+              services.statements.commitStatement(batch.id, {
+                expectedRevision: batch.revision,
+              }),
               /match|select/i,
             );
             const patch = (row, review = row.review, action = "MATCH") => ({
@@ -198,30 +207,47 @@ test(
             await assert.rejects(
               services.statements.updateStatement(
                 batch.id,
-                patch(batch.rows[0], { ...batch.rows[0].review, amount: "-11.0000" }),
+                patch(batch.rows[0], {
+                  ...batch.rows[0].review,
+                  amount: "-11.0000",
+                }),
               ),
               /cannot be changed/i,
             );
             await assert.rejects(
               services.statements.updateStatement(
                 batch.id,
-                patch(batch.rows[0], { ...batch.rows[0].review, matchId: wrongAccount.id }),
+                patch(batch.rows[0], {
+                  ...batch.rows[0].review,
+                  matchId: wrongAccount.id,
+                }),
               ),
               /same signed amount/i,
             );
             assert.equal(
-              (await services.transactions.getTransaction(expense.id)).statementMatches.length,
+              (await services.transactions.getTransaction(expense.id))
+                .statementMatches.length,
               0,
             );
             batch = await services.statements.updateStatement(
               batch.id,
-              patch(batch.rows[0], { ...batch.rows[0].review, matchId: expense.id }),
+              patch(batch.rows[0], {
+                ...batch.rows[0].review,
+                matchId: expense.id,
+              }),
             );
             assert.equal(batch.status, "COMPLETED");
-            assert.equal(batch.rows.filter((row) => row.transactionId).length, 1);
-            assert.equal(batch.rows.filter((row) => !row.transactionId).length, 3);
             assert.equal(
-              (await services.transactions.getTransaction(expense.id)).statementMatches[0].id,
+              batch.rows.filter((row) => row.transactionId).length,
+              1,
+            );
+            assert.equal(
+              batch.rows.filter((row) => !row.transactionId).length,
+              3,
+            );
+            assert.equal(
+              (await services.transactions.getTransaction(expense.id))
+                .statementMatches[0].id,
               batch.id,
             );
             const summary = (
@@ -242,14 +268,19 @@ test(
             // Correcting and unlinking a statement row updates badges, never money.
             batch = await services.statements.updateStatement(
               batch.id,
-              patch(batch.rows[0], { ...batch.rows[0].review, matchId: identical.id }),
+              patch(batch.rows[0], {
+                ...batch.rows[0].review,
+                matchId: identical.id,
+              }),
             );
             assert.equal(
-              (await services.transactions.getTransaction(expense.id)).statementMatches.length,
+              (await services.transactions.getTransaction(expense.id))
+                .statementMatches.length,
               0,
             );
             assert.equal(
-              (await services.transactions.getTransaction(identical.id)).statementMatches[0].id,
+              (await services.transactions.getTransaction(identical.id))
+                .statementMatches[0].id,
               batch.id,
             );
             batch = await services.statements.updateStatement(
@@ -257,9 +288,13 @@ test(
               patch(batch.rows[0], { ...batch.rows[0].review, matchId: null }),
             );
             assert.equal(batch.status, "COMPLETED");
-            assert.equal(batch.rows.filter((row) => row.transactionId).length, 0);
             assert.equal(
-              (await services.transactions.getTransaction(identical.id)).statementMatches.length,
+              batch.rows.filter((row) => row.transactionId).length,
+              0,
+            );
+            assert.equal(
+              (await services.transactions.getTransaction(identical.id))
+                .statementMatches.length,
               0,
             );
             const ids = [expense.id, income.id, transfer.id, inbound.id];
@@ -280,7 +315,8 @@ test(
               JSON.stringify(batch.rows.map((row) => row.errors)),
             );
             assert.equal(
-              (await services.transactions.getTransaction(expense.id)).statementMatches.length,
+              (await services.transactions.getTransaction(expense.id))
+                .statementMatches.length,
               1,
             );
             const result = await services.statements.commitStatement(batch.id, {
@@ -288,7 +324,8 @@ test(
             });
             assert.equal(result.batch.status, "COMPLETED");
             assert.equal(
-              (await services.transactions.getTransaction(expense.id)).statementMatches[0].id,
+              (await services.transactions.getTransaction(expense.id))
+                .statementMatches[0].id,
               batch.id,
             );
             assert.equal(
@@ -300,7 +337,14 @@ test(
               true,
             );
             assert.equal(
-              (await services.statements.createStatement(bank.id, parsed, file, period)).reused,
+              (
+                await services.statements.createStatement(
+                  bank.id,
+                  parsed,
+                  file,
+                  period,
+                )
+              ).reused,
               true,
             );
             await assert.rejects(
@@ -358,7 +402,11 @@ test(
               /Only its notes/i,
             );
             await assert.rejects(
-              services.receipts.deleteReceipt(receipt.id, true, receipt.updatedAt.toISOString()),
+              services.receipts.deleteReceipt(
+                receipt.id,
+                true,
+                receipt.updatedAt.toISOString(),
+              ),
               /Only its notes/i,
             );
             await assert.rejects(
@@ -369,7 +417,9 @@ test(
               ),
               /Only its notes/i,
             );
-            const currentIncome = await services.transactions.getTransaction(income.id);
+            const currentIncome = await services.transactions.getTransaction(
+              income.id,
+            );
             await assert.rejects(
               services.activities.saveActivityNotes(
                 income.id,
@@ -388,12 +438,18 @@ test(
               "Updated after statement matching",
             );
             assert.equal(
-              (await tx.financialIncomeRecord.findUnique({ where: { id: incomeRecord.id } })).notes,
+              (
+                await tx.financialIncomeRecord.findUnique({
+                  where: { id: incomeRecord.id },
+                })
+              ).notes,
               "Updated after statement matching",
             );
             assert.equal(
               (
-                await tx.financialTransaction.findUnique({ where: { id: income.id } })
+                await tx.financialTransaction.findUnique({
+                  where: { id: income.id },
+                })
               ).amount.toFixed(4),
               "100.0000",
             );
@@ -405,14 +461,20 @@ test(
               ),
               /changed/i,
             );
-            const currentExpense = await services.transactions.getTransaction(expense.id);
+            const currentExpense = await services.transactions.getTransaction(
+              expense.id,
+            );
             await services.activities.saveActivityNotes(
               expense.id,
               { notes: "Expense note" },
               currentExpense.updatedAt,
             );
             assert.equal(
-              (await tx.financialReceipt.findUnique({ where: { id: receipt.id } })).notes,
+              (
+                await tx.financialReceipt.findUnique({
+                  where: { id: receipt.id },
+                })
+              ).notes,
               "Expense note",
             );
             assert.equal(await tx.financialTransaction.count(), count);
@@ -440,23 +502,34 @@ test(
                 {
                   ...file,
                   buffer: refundBytes,
-                  contentHash: createHash("sha256").update(refundBytes).digest("hex"),
+                  contentHash: createHash("sha256")
+                    .update(refundBytes)
+                    .digest("hex"),
                 },
                 period,
               )
             ).batch;
-            refundBatch = await services.statements.updateStatement(refundBatch.id, {
-              expectedRevision: refundBatch.revision,
-              rows: [
-                {
-                  id: refundBatch.rows[0].id,
-                  action: "MATCH",
-                  review: { ...refundBatch.rows[0].review, type: "REFUND", matchId: refund.id },
-                },
-              ],
-            });
+            refundBatch = await services.statements.updateStatement(
+              refundBatch.id,
+              {
+                expectedRevision: refundBatch.revision,
+                rows: [
+                  {
+                    id: refundBatch.rows[0].id,
+                    action: "MATCH",
+                    review: {
+                      ...refundBatch.rows[0].review,
+                      type: "REFUND",
+                      matchId: refund.id,
+                    },
+                  },
+                ],
+              },
+            );
             assert.equal(refundBatch.status, "COMPLETED");
-            const matchedRefund = await services.transactions.getTransaction(refund.id);
+            const matchedRefund = await services.transactions.getTransaction(
+              refund.id,
+            );
             assert.equal(matchedRefund.editable, false);
             await assert.rejects(
               services.transactions.saveTransaction(
@@ -502,7 +575,9 @@ test(
                 {
                   ...file,
                   buffer: duplicateBytes,
-                  contentHash: createHash("sha256").update(duplicateBytes).digest("hex"),
+                  contentHash: createHash("sha256")
+                    .update(duplicateBytes)
+                    .digest("hex"),
                 },
                 period,
               )
@@ -518,7 +593,10 @@ test(
               }),
               /same financial record/i,
             );
-            assert.equal((await services.statements.getStatement(duplicate.id)).status, "DRAFT");
+            assert.equal(
+              (await services.statements.getStatement(duplicate.id)).status,
+              "DRAFT",
+            );
             assert.equal(await tx.financialTransaction.count(), count);
             throw rollback;
           },

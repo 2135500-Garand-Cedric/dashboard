@@ -1,11 +1,13 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import TaskModal from "@/components/shared/TaskModal";
 import { PlusIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
 import { useRef, useState } from "react";
 import { createWorkWriter } from "@/lib/work-management/client";
 import type { WorkProject } from "@/lib/work-management/types";
 import { useWorkDraftGuard } from "@/components/work/useWorkDraftGuard";
-const button = "rounded border border-card-border px-3 py-2 text-sm disabled:opacity-50";
+const button =
+  "rounded border border-card-border px-3 py-2 text-sm disabled:opacity-50";
 export default function ProjectStages({
   project,
   onChanged,
@@ -43,7 +45,12 @@ export default function ProjectStages({
             </span>
             <button
               type="button"
-              disabled={busy || !!draft || !!project.archivedAt || project.status !== "ACTIVE"}
+              disabled={
+                busy ||
+                !!draft ||
+                !!project.archivedAt ||
+                project.status !== "ACTIVE"
+              }
               onClick={() =>
                 setDraft({
                   id: row.id,
@@ -62,22 +69,29 @@ export default function ProjectStages({
           </li>
         ))}
       </ul>
-      <button
-        type="button"
-        disabled={busy || !!draft || !!project.archivedAt || project.status !== "ACTIVE"}
-        onClick={() =>
-          setDraft({
-            name: "",
-            position: project.stages.length,
-            active: true,
-            revision: project.revision,
-          })
-        }
-        className={button}
-      >
-        <PlusIcon className="mr-1.5 inline h-4 w-4" />
-        Add stage
-      </button>
+      <Can capability="projects.update">
+        <button
+          type="button"
+          disabled={
+            busy ||
+            !!draft ||
+            !!project.archivedAt ||
+            project.status !== "ACTIVE"
+          }
+          onClick={() =>
+            setDraft({
+              name: "",
+              position: project.stages.length,
+              active: true,
+              revision: project.revision,
+            })
+          }
+          className={button}
+        >
+          <PlusIcon className="mr-1.5 inline h-4 w-4" />
+          Add stage
+        </button>
+      </Can>
       <TaskModal
         open={!!draft}
         title={draft?.id ? "Edit stage" : "Add stage"}
@@ -107,7 +121,9 @@ export default function ProjectStages({
                 setDraft(null);
                 onChanged(row);
               } catch (e) {
-                setError(e instanceof Error ? e.message : "Unable to save stage.");
+                setError(
+                  e instanceof Error ? e.message : "Unable to save stage.",
+                );
               } finally {
                 lock.current = false;
                 setBusy(false);
@@ -141,7 +157,9 @@ export default function ProjectStages({
                 required
                 value={draft.position}
                 disabled={busy}
-                onChange={(e) => setDraft({ ...draft, position: Number(e.target.value) })}
+                onChange={(e) =>
+                  setDraft({ ...draft, position: Number(e.target.value) })
+                }
                 className="w-full rounded border border-card-border bg-card-bg p-2"
               />
             </label>
@@ -150,14 +168,22 @@ export default function ProjectStages({
                 type="checkbox"
                 checked={draft.active}
                 disabled={busy}
-                onChange={(e) => setDraft({ ...draft, active: e.target.checked })}
+                onChange={(e) =>
+                  setDraft({ ...draft, active: e.target.checked })
+                }
               />
               Active stage
             </label>
             <div className="flex gap-3">
-              <button type="submit" disabled={busy} className={`${button} bg-blue-600 text-white`}>
-                Save stage
-              </button>
+              <Can capability="projects.update">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className={`${button} bg-blue-600 text-white`}
+                >
+                  Save stage
+                </button>
+              </Can>
               <button
                 type="button"
                 disabled={busy}

@@ -1,4 +1,5 @@
 "use client";
+import { useCapability } from "@/context/AccessContext";
 import { useState, type FormEvent } from "react";
 import type { FinanceTransaction } from "@/lib/finance/transactions";
 import { useSnackbar } from "@/context/SnackbarContext";
@@ -13,6 +14,7 @@ export default function ActivityNotes({
   onSaved: () => void;
   inline?: boolean;
 }) {
+  const editable = useCapability("finance.update");
   const [notes, setNotes] = useState(transaction.notes ?? ""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -25,26 +27,40 @@ export default function ActivityNotes({
     try {
       await financeRequest(`/api/finance/activities/${transaction.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", "If-Match": transaction.updatedAt },
+        headers: {
+          "Content-Type": "application/json",
+          "If-Match": transaction.updatedAt,
+        },
         body: JSON.stringify({ notes }),
       });
       showMessage("Notes saved.");
       onSaved();
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not save notes.";
+      const message =
+        error instanceof Error ? error.message : "Could not save notes.";
       setError(message);
       showMessage(message);
     } finally {
       setBusy(false);
     }
   }
+  if (!editable)
+    return (
+      <div className="whitespace-pre-wrap break-words text-sm">
+        {transaction.notes || "No notes."}
+      </div>
+    );
   const Container = inline ? "div" : "form";
   return (
     <Container
       onSubmit={inline ? undefined : save}
       className={inline ? "space-y-3" : "card max-w-5xl space-y-3"}
     >
-      <label className={inline ? "block space-y-1 text-sm" : "block space-y-2 font-semibold"}>
+      <label
+        className={
+          inline ? "block space-y-1 text-sm" : "block space-y-2 font-semibold"
+        }
+      >
         Notes{inline ? " (optional)" : ""}
         <textarea
           aria-label="Activity notes"

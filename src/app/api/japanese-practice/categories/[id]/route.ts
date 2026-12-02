@@ -1,3 +1,4 @@
+import { assertWriteAccess, AccessError } from "@/lib/accounts/policy";
 import { auditedCommand } from "@/lib/audit/command";
 import { withUserTimeZone } from "@/lib/user-settings";
 import { requirePermission } from "@/lib/accounts/access";
@@ -9,8 +10,14 @@ import { recordJapaneseProgress } from "@/lib/japanese/progress-history";
 class DefaultCategoryError extends Error {}
 
 // ✅ PATCH /api/categories/[id] — Update category name
-export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
-  const accessError = await requirePermission("japanese.vocabulary.manage", req);
+export async function PATCH(
+  req: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const accessError = await requirePermission(
+    "japanese.vocabulary.manage",
+    req,
+  );
   if (accessError) return accessError;
   return withUserTimeZone(async () => {
     try {
@@ -19,7 +26,10 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
       const { name } = await req.json();
 
       if (isNaN(categoryId)) {
-        return NextResponse.json({ success: false, error: "Invalid category ID" }, { status: 400 });
+        return NextResponse.json(
+          { success: false, error: "Invalid category ID" },
+          { status: 400 },
+        );
       }
 
       if (!name || name.trim() === "") {
@@ -30,6 +40,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
       }
 
       const updatedCategory = await prisma.$transaction(async (tx) => {
+        await assertWriteAccess(tx, "japanese.vocabulary.manage");
         return auditedCommand(
           tx,
           {
@@ -45,10 +56,15 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
             });
             if (!existing) throw new Error("Category not found.");
             if (existing.isDefault)
-              throw new DefaultCategoryError("Default categories cannot be edited.");
+              throw new DefaultCategoryError(
+                "Default categories cannot be edited.",
+              );
             const category = await tx.category.update({
               where: { id: categoryId, userId: currentUserId() },
-              data: { name: name.trim(), normalizedName: name.trim().toLowerCase() },
+              data: {
+                name: name.trim(),
+                normalizedName: name.trim().toLowerCase(),
+              },
             });
             await recordJapaneseProgress(tx, currentUserId());
             return category;
@@ -58,6 +74,11 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
 
       return NextResponse.json({ success: true, category: updatedCategory });
     } catch (error: unknown) {
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
       console.error("PATCH /api/categories/[id] error:");
       return NextResponse.json(
         {
@@ -74,8 +95,14 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
 }
 
 // ✅ DELETE /api/categories/[id] — Delete category only if no vocab is linked
-export async function DELETE(req: Request, context: { params: Promise<{ id: string }> }) {
-  const accessError = await requirePermission("japanese.vocabulary.manage", req);
+export async function DELETE(
+  req: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const accessError = await requirePermission(
+    "japanese.vocabulary.manage",
+    req,
+  );
   if (accessError) return accessError;
   return withUserTimeZone(async () => {
     try {
@@ -83,7 +110,10 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
       const categoryId = Number(id);
 
       if (isNaN(categoryId)) {
-        return NextResponse.json({ success: false, error: "Invalid category ID" }, { status: 400 });
+        return NextResponse.json(
+          { success: false, error: "Invalid category ID" },
+          { status: 400 },
+        );
       }
 
       // 🔍 Check if any vocabulary is linked to this category
@@ -103,8 +133,9 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
 
       // 🗑 Delete category
       await prisma.$transaction(
-        (db) =>
-          auditedCommand(
+        async (db) => {
+          await assertWriteAccess(db, "japanese.vocabulary.manage");
+          return auditedCommand(
             db,
             {
               model: "category",
@@ -119,10 +150,15 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
               });
               if (!category) throw new Error("Category not found.");
               if (category.isDefault)
-                throw new DefaultCategoryError("Default categories cannot be deleted.");
-              return db.category.delete({ where: { id: categoryId, userId: currentUserId() } });
+                throw new DefaultCategoryError(
+                  "Default categories cannot be deleted.",
+                );
+              return db.category.delete({
+                where: { id: categoryId, userId: currentUserId() },
+              });
             },
-          ),
+          );
+        },
         { isolationLevel: "Serializable" },
       );
 
@@ -131,6 +167,11 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
         message: "Category deleted successfully",
       });
     } catch (error: unknown) {
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
       console.error("DELETE /api/categories/[id] error:");
       return NextResponse.json(
         {

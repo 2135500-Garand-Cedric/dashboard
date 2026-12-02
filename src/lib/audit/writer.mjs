@@ -12,6 +12,7 @@ export const AUDIT_CATEGORIES = [
   "FINANCE",
   "PEOPLE",
   "KNOWLEDGE",
+  "NOTEPAD",
   "JAPANESE",
   "SETTINGS",
   "NOTIFICATIONS",
@@ -152,13 +153,16 @@ const PRIVATE = new Set([
   "workaround",
   "company",
 ]);
-const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const digest = (value) =>
+  createHash("sha256").update(JSON.stringify(value)).digest("hex");
 function scalar(value) {
   if (value == null) return null;
   if (value instanceof Date) return value.toISOString();
   if (typeof value === "boolean") return value;
-  if (typeof value === "number") return Number.isSafeInteger(value) ? value : String(value);
-  if (typeof value === "string") return value.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300);
+  if (typeof value === "number")
+    return Number.isSafeInteger(value) ? value : String(value);
+  if (typeof value === "string")
+    return value.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300);
   if (typeof value.toFixed === "function") return value.toFixed(4);
   return null;
 }
@@ -170,22 +174,33 @@ export function auditSnapshot(row) {
     if (PUBLIC.has(key))
       result[key] =
         value instanceof Date &&
-        ["occurredOn", "purchasedOn", "paidOn", "periodStart", "periodEnd"].includes(key)
+        [
+          "occurredOn",
+          "purchasedOn",
+          "paidOn",
+          "periodStart",
+          "periodEnd",
+        ].includes(key)
           ? value.toISOString().slice(0, 10)
           : scalar(value);
     else if (PRIVATE.has(key))
-      result[key] = value == null || value === "" ? null : { private: digest(value) };
+      result[key] =
+        value == null || value === "" ? null : { private: digest(value) };
   }
   return result;
 }
 export function auditDifferences(before, after) {
   const result = {};
-  for (const key of new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])) {
+  for (const key of new Set([
+    ...Object.keys(before ?? {}),
+    ...Object.keys(after ?? {}),
+  ])) {
     const left = before?.[key] ?? null,
       right = after?.[key] ?? null;
     if (JSON.stringify(left) === JSON.stringify(right)) continue;
     if (PRIVATE.has(key)) result[key] = { changed: true };
-    else if (PUBLIC.has(key)) result[key] = { before: scalar(left), after: scalar(right) };
+    else if (PUBLIC.has(key))
+      result[key] = { before: scalar(left), after: scalar(right) };
   }
   return result;
 }
@@ -209,14 +224,19 @@ export async function appendAudit(db, event) {
   if (
     event.before &&
     event.after &&
-    !Object.keys(changes).some((key) => !["revision", "balanceRevision"].includes(key)) &&
+    !Object.keys(changes).some(
+      (key) => !["revision", "balanceRevision"].includes(key),
+    ) &&
     !event.force
   )
     return null;
   const related = (event.related ?? [])
     .filter((row) => /^[a-z][a-z0-9-]{0,49}$/.test(row.type))
     .slice(0, 8)
-    .map((row) => ({ type: String(row.type).slice(0, 50), id: String(row.id).slice(0, 128) }));
+    .map((row) => ({
+      type: String(row.type).slice(0, 50),
+      id: String(row.id).slice(0, 128),
+    }));
   if (related.length) changes.related = related;
   const key = event.eventKey ?? randomUUID();
   if (
@@ -227,9 +247,16 @@ export async function appendAudit(db, event) {
     throw new Error("Audit event is too large.");
   let summary = String(event.summary);
   const title =
-    event.after?.title ?? event.after?.name ?? event.before?.title ?? event.before?.name;
+    event.after?.title ??
+    event.after?.name ??
+    event.before?.title ??
+    event.before?.name;
   if (typeof title === "string" && title) summary += ` — ${title}`;
-  if (changes.status && changes.status.before !== null && changes.status.after !== null)
+  if (
+    changes.status &&
+    changes.status.before !== null &&
+    changes.status.after !== null
+  )
     summary += ` · ${changes.status.before} → ${changes.status.after}`;
   const data = {
     userId: event.userId,
@@ -241,14 +268,16 @@ export async function appendAudit(db, event) {
     action: event.action,
     outcome: event.outcome ?? "SUCCESS",
     entityType: event.entityType,
-    entityId: event.entityId == null ? null : String(event.entityId).slice(0, 128),
+    entityId:
+      event.entityId == null ? null : String(event.entityId).slice(0, 128),
     entityReference: scalar(String(event.entityReference ?? "")).slice(0, 160),
     summary: summary.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300),
     changes,
     operationKey: event.operationKey ?? key,
     eventKey: key,
     originType: event.originType?.slice(0, 50) ?? null,
-    originId: event.originId == null ? null : String(event.originId).slice(0, 128),
+    originId:
+      event.originId == null ? null : String(event.originId).slice(0, 128),
   };
   // ON CONFLICT avoids poisoning the caller's transaction on a replay.
   const saved = await db.auditEvent.createMany({ data, skipDuplicates: true });
@@ -269,6 +298,9 @@ export async function pruneAudit(db, now = new Date(), limit = 500) {
     select: { id: true },
   });
   if (!rows.length) return 0;
-  return (await db.auditEvent.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } }))
-    .count;
+  return (
+    await db.auditEvent.deleteMany({
+      where: { id: { in: rows.map((row) => row.id) } },
+    })
+  ).count;
 }

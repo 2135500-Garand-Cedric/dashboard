@@ -5,20 +5,29 @@ import path from "node:path";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
 import { randomBytes, createHash } from "node:crypto";
+import { accountModules } from "./helpers/accounts.mjs";
 function files(dir) {
   return fs
     .readdirSync(dir, { withFileTypes: true })
-    .flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+    .flatMap((e) =>
+      e.isDirectory()
+        ? files(path.join(dir, e.name))
+        : [path.join(dir, e.name)],
+    );
 }
 test(
   "live APIs reject anonymous and forged sessions, isolate members and retain owner access",
   { skip: process.env.RUN_AUTH_HTTP_TEST !== "1", timeout: 600000 },
   async () => {
-    assert.notEqual(process.env.NODE_ENV, "production", "Run this test only in local development.");
+    assert.notEqual(
+      process.env.NODE_ENV,
+      "production",
+      "Run this test only in local development.",
+    );
     const { PrismaClient } = await import("../src/generated/prisma/index.js");
     const db = new PrismaClient();
     const hashes = [];
-    let member;
+    let member, restricted;
     const cookie = async (userId) => {
       const token = randomBytes(32).toString("base64url"),
         tokenHash = createHash("sha256").update(token).digest("hex");
@@ -28,24 +37,33 @@ test(
       });
       return `next-auth.session-token=${token}`;
     };
-    const base = "http://localhost:3000",
+    const base = process.env.AUTH_TEST_URL || "http://localhost:3000",
       apiRoot = fileURLToPath(new URL("../src/app/api", import.meta.url));
     try {
+      const roleName = `HTTP probe ${randomBytes(8).toString("hex")}`;
+      const capabilities = accountModules({}).load(
+        "src/lib/accounts/capabilities.ts",
+      ).CAPABILITIES;
       member = await db.user.create({
         data: {
           name: "Temporary authorization fixture",
           timeZone: "UTC",
-          initialization: { create: { choice: "EMPTY" } },
-          permissions: {
-            create: [
-              "japanese.vocabulary.read",
-              "japanese.practice",
-              "japanese.statistics.read",
-              "japanese.history.read",
-            ].map((capability) => ({ capability })),
+          accessRole: {
+            create: {
+              name: roleName,
+              normalizedName: roleName.toLowerCase(),
+              capabilities: {
+                create: capabilities.map((capability) => ({ capability })),
+              },
+            },
           },
+          initialization: { create: { choice: "EMPTY" } },
         },
       });
+      restricted = await db.user.create({
+        data: { name: "Temporary account without grants" },
+      });
+      const restrictedCookie = await cookie(restricted.id);
       const memberCookie = await cookie(member.id),
         ownerCookie = await cookie(1);
       let checked = 0;
@@ -63,26 +81,46 @@ test(
             ts.isFunctionDeclaration(n) &&
             ["GET", "POST", "PATCH", "PUT", "DELETE"].includes(n.name?.text),
         )) {
-          const request = { method: fn.name.text, signal: AbortSignal.timeout(30000) };
+          const request = {
+            method: fn.name.text,
+            signal: AbortSignal.timeout(30000),
+          };
           assert.equal(
             (await fetch(base + endpoint, request)).status,
             401,
             `anonymous ${fn.name.text} ${endpoint}`,
           );
           if (
-            !endpoint.startsWith("/api/japanese-practice/") &&
-            !endpoint.startsWith("/api/account") &&
-            !endpoint.startsWith("/api/onboarding") &&
-            !endpoint.startsWith("/api/email/process")
+            endpoint.startsWith("/api/admin/") ||
+            endpoint.endsWith("/publication")
           )
             assert.equal(
-              (await fetch(base + endpoint, { ...request, headers: { cookie: memberCookie } }))
-                .status,
+              (
+                await fetch(base + endpoint, {
+                  ...request,
+                  headers: { cookie: memberCookie },
+                })
+              ).status,
               403,
               `member ${fn.name.text} ${endpoint}`,
             );
+          if (
+            source.includes("requirePermission(") ||
+            source.includes("requireOwner(")
+          )
+            assert.equal(
+              (
+                await fetch(base + endpoint, {
+                  ...request,
+                  headers: { cookie: restrictedCookie },
+                })
+              ).status,
+              403,
+              `ungranted ${fn.name.text} ${endpoint}`,
+            );
           checked++;
-          if (checked % 25 === 0) console.log(`Checked ${checked} handlers so far.`);
+          if (checked % 25 === 0)
+            console.log(`Checked ${checked} handlers so far.`);
         }
       }
       assert.ok(checked > 150);
@@ -100,7 +138,8 @@ test(
         "/api/admin/users",
       ])
         assert.equal(
-          (await fetch(base + endpoint, { headers: { cookie: ownerCookie } })).status,
+          (await fetch(base + endpoint, { headers: { cookie: ownerCookie } }))
+            .status,
           200,
           endpoint,
         );
@@ -116,7 +155,10 @@ test(
         })
       ).json();
       assert.deepEqual(today.practices, []);
-      await db.user.update({ where: { id: member.id }, data: { active: false } });
+      await db.user.update({
+        where: { id: member.id },
+        data: { active: false },
+      });
       assert.equal(
         (
           await fetch(base + "/api/japanese-practice/vocabulary", {
@@ -125,12 +167,16 @@ test(
         ).status,
         401,
       );
-      console.log(`Checked ${checked} live API handlers; member and forged-cookie probes passed.`);
+      console.log(
+        `Checked ${checked} live API handlers; member and forged-cookie probes passed.`,
+      );
     } finally {
       await db.authSession.deleteMany({ where: { tokenHash: { in: hashes } } });
+      if (restricted) await db.user.delete({ where: { id: restricted.id } });
       if (member) {
         await db.auditEvent.deleteMany({ where: { userId: member.id } });
         await db.user.delete({ where: { id: member.id } });
+        await db.accessRole.delete({ where: { id: member.accessRoleId } });
       }
       await db.$disconnect();
     }

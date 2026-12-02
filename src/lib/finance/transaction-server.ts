@@ -6,7 +6,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { FinanceValidationError } from "./validation";
 import {
-  FINANCE_USER_ID,
+  financeUserId,
   accountSelect,
   categorySelect,
   financeError,
@@ -20,88 +20,107 @@ import {
 } from "./transactions";
 
 type DB = Prisma.TransactionClient;
-const statementEntries = {
-  where: { import: { userId: FINANCE_USER_ID, status: "COMPLETED" as const } },
+const statementEntries = () => ({
+  where: { import: { userId: financeUserId(), status: "COMPLETED" as const } },
   select: {
     import: {
-      select: { id: true, accountId: true, originalName: true, periodStart: true, periodEnd: true },
+      select: {
+        id: true,
+        accountId: true,
+        originalName: true,
+        periodStart: true,
+        periodEnd: true,
+      },
     },
   },
-};
-const include = {
-  reimbursementPlans: true,
-  reimbursementsReceived: { where: { userId: FINANCE_USER_ID }, select: { amount: true } },
-  reimbursementsPaid: {
-    where: { userId: FINANCE_USER_ID, expense: { userId: FINANCE_USER_ID } },
-    select: {
-      amount: true,
-      expense: { select: { id: true, description: true, category: { select: categorySelect } } },
+});
+const include = () =>
+  ({
+    reimbursementPlans: true,
+    reimbursementsReceived: {
+      where: { userId: financeUserId() },
+      select: { amount: true },
     },
-  },
-  importEntries: statementEntries,
-  account: { select: accountSelect },
-  category: { select: categorySelect },
-  receipts: {
-    where: { userId: FINANCE_USER_ID },
-    select: { id: true, merchant: true, purchasedOn: true },
-    orderBy: [{ purchasedOn: "desc" as const }, { id: "desc" as const }],
-  },
-  incomeRecords: {
-    where: { userId: FINANCE_USER_ID },
-    select: {
-      id: true,
-      description: true,
-      paidOn: true,
-      source: {
-        select: {
-          id: true,
-          name: true,
-          kind: true,
-          type: { select: { id: true, name: true, active: true } },
+    reimbursementsPaid: {
+      where: { userId: financeUserId(), expense: { userId: financeUserId() } },
+      select: {
+        amount: true,
+        expense: {
+          select: {
+            id: true,
+            description: true,
+            category: { select: categorySelect },
+          },
         },
       },
     },
-    orderBy: [{ paidOn: "desc" as const }, { id: "desc" as const }],
-  },
-  _count: { select: { importEntries: true } },
-  matchSources: { where: { userId: FINANCE_USER_ID, status: "CONFIRMED" as const } },
-  matchTargets: {
-    where: { userId: FINANCE_USER_ID, status: "CONFIRMED" as const },
-    include: {
-      receipt: { select: { id: true, merchant: true, purchasedOn: true } },
-      incomeRecord: {
-        select: {
-          id: true,
-          description: true,
-          paidOn: true,
-          source: {
-            select: {
-              id: true,
-              name: true,
-              kind: true,
-              type: { select: { id: true, name: true, active: true } },
+    importEntries: statementEntries(),
+    account: { select: accountSelect },
+    category: { select: categorySelect },
+    receipts: {
+      where: { userId: financeUserId() },
+      select: { id: true, merchant: true, purchasedOn: true },
+      orderBy: [{ purchasedOn: "desc" as const }, { id: "desc" as const }],
+    },
+    incomeRecords: {
+      where: { userId: financeUserId() },
+      select: {
+        id: true,
+        description: true,
+        paidOn: true,
+        source: {
+          select: {
+            id: true,
+            name: true,
+            kind: true,
+            type: { select: { id: true, name: true, active: true } },
+          },
+        },
+      },
+      orderBy: [{ paidOn: "desc" as const }, { id: "desc" as const }],
+    },
+    _count: { select: { importEntries: true } },
+    matchSources: {
+      where: { userId: financeUserId(), status: "CONFIRMED" as const },
+    },
+    matchTargets: {
+      where: { userId: financeUserId(), status: "CONFIRMED" as const },
+      include: {
+        receipt: { select: { id: true, merchant: true, purchasedOn: true } },
+        incomeRecord: {
+          select: {
+            id: true,
+            description: true,
+            paidOn: true,
+            source: {
+              select: {
+                id: true,
+                name: true,
+                kind: true,
+                type: { select: { id: true, name: true, active: true } },
+              },
             },
           },
         },
-      },
-      sourceTransaction: {
-        select: {
-          receipts: {
-            where: { userId: FINANCE_USER_ID },
-            select: { id: true, merchant: true, purchasedOn: true },
-          },
-          incomeRecords: {
-            where: { userId: FINANCE_USER_ID },
-            select: {
-              id: true,
-              description: true,
-              paidOn: true,
-              source: {
-                select: {
-                  id: true,
-                  name: true,
-                  kind: true,
-                  type: { select: { id: true, name: true, active: true } },
+        sourceTransaction: {
+          select: {
+            receipts: {
+              where: { userId: financeUserId() },
+              select: { id: true, merchant: true, purchasedOn: true },
+            },
+            incomeRecords: {
+              where: { userId: financeUserId() },
+              select: {
+                id: true,
+                description: true,
+                paidOn: true,
+                source: {
+                  select: {
+                    id: true,
+                    name: true,
+                    kind: true,
+                    type: { select: { id: true, name: true, active: true } },
+                  },
                 },
               },
             },
@@ -109,21 +128,22 @@ const include = {
         },
       },
     },
-  },
-  transfer: {
-    include: {
-      transactions: {
-        where: { userId: FINANCE_USER_ID },
-        include: {
-          account: { select: accountSelect },
-          _count: { select: { importEntries: true } },
-          importEntries: statementEntries,
+    transfer: {
+      include: {
+        transactions: {
+          where: { userId: financeUserId() },
+          include: {
+            account: { select: accountSelect },
+            _count: { select: { importEntries: true } },
+            importEntries: statementEntries(),
+          },
         },
       },
     },
-  },
-} satisfies Prisma.FinancialTransactionInclude;
-type Row = Prisma.FinancialTransactionGetPayload<{ include: typeof include }>;
+  }) satisfies Prisma.FinancialTransactionInclude;
+type Row = Prisma.FinancialTransactionGetPayload<{
+  include: ReturnType<typeof include>;
+}>;
 
 class TransactionConflict extends FinanceValidationError {
   constructor(
@@ -141,7 +161,12 @@ export function transactionError(error: unknown, operation: string) {
       { error: error.message, code: error.code, existingId: error.existingId },
       { status: 409, headers: financeHeaders },
     );
-  if (error && typeof error === "object" && "code" in error && error.code === "P2002")
+  if (
+    error &&
+    typeof error === "object" &&
+    "code" in error &&
+    error.code === "P2002"
+  )
     return NextResponse.json(
       {
         error:
@@ -154,7 +179,10 @@ export function transactionError(error: unknown, operation: string) {
 
 function peer(row: Row) {
   if (!row.transfer) return null;
-  if (row.transfer.userId !== FINANCE_USER_ID || row.transfer.transactions.length !== 2)
+  if (
+    row.transfer.userId !== financeUserId() ||
+    row.transfer.transactions.length !== 2
+  )
     throw new FinanceValidationError(
       "This transfer has incomplete account entries and cannot be modified.",
       409,
@@ -215,7 +243,9 @@ export function serializeTransaction(row: Row): FinanceTransaction {
       incoming?.source !== "IMPORTED" &&
       !incoming?._count.importEntries &&
       !row.matchSources.length &&
-      !row.matchTargets.some((link) => ["DUPLICATE", "REFUND", "STATEMENT"].includes(link.kind)),
+      !row.matchTargets.some((link) =>
+        ["DUPLICATE", "REFUND", "STATEMENT"].includes(link.kind),
+      ),
     ledgerAmount: row.amount.isNegative()
       ? row.amount.plus(row.excludedAmount).toFixed(4)
       : row.amount.minus(row.excludedAmount).toFixed(4),
@@ -223,16 +253,19 @@ export function serializeTransaction(row: Row): FinanceTransaction {
     source: row.source,
     statementMatches: [
       ...new Map(
-        [...row.importEntries, ...(incoming?.importEntries ?? [])].map((entry) => [
-          entry.import.id,
-          {
-            id: entry.import.id,
-            accountId: entry.import.accountId,
-            name: entry.import.originalName,
-            from: entry.import.periodStart?.toISOString().slice(0, 10) ?? null,
-            to: entry.import.periodEnd?.toISOString().slice(0, 10) ?? null,
-          },
-        ]),
+        [...row.importEntries, ...(incoming?.importEntries ?? [])].map(
+          (entry) => [
+            entry.import.id,
+            {
+              id: entry.import.id,
+              accountId: entry.import.accountId,
+              name: entry.import.originalName,
+              from:
+                entry.import.periodStart?.toISOString().slice(0, 10) ?? null,
+              to: entry.import.periodEnd?.toISOString().slice(0, 10) ?? null,
+            },
+          ],
+        ),
       ).values(),
     ],
     updatedAt: row.updatedAt.toISOString(),
@@ -242,7 +275,9 @@ export function serializeTransaction(row: Row): FinanceTransaction {
           ...row.receipts,
           ...row.matchTargets.flatMap((link) => [
             ...(link.receipt ? [link.receipt] : []),
-            ...(link.kind === "DUPLICATE" ? (link.sourceTransaction?.receipts ?? []) : []),
+            ...(link.kind === "DUPLICATE"
+              ? (link.sourceTransaction?.receipts ?? [])
+              : []),
           ]),
         ].map((receipt) => [
           receipt.id,
@@ -260,7 +295,9 @@ export function serializeTransaction(row: Row): FinanceTransaction {
           ...row.incomeRecords,
           ...row.matchTargets.flatMap((link) => [
             ...(link.incomeRecord ? [link.incomeRecord] : []),
-            ...(link.kind === "DUPLICATE" ? (link.sourceTransaction?.incomeRecords ?? []) : []),
+            ...(link.kind === "DUPLICATE"
+              ? (link.sourceTransaction?.incomeRecords ?? [])
+              : []),
           ]),
         ].map((record) => [
           record.id,
@@ -279,7 +316,9 @@ export function serializeTransaction(row: Row): FinanceTransaction {
           transactionId: incoming.id,
           account: incoming.account,
           amount: incoming.amount.toFixed(4),
-          ledgerAmount: incoming.amount.minus(incoming.excludedAmount).toFixed(4),
+          ledgerAmount: incoming.amount
+            .minus(incoming.excludedAmount)
+            .toFixed(4),
           currency: incoming.currency,
         }
       : null,
@@ -288,16 +327,24 @@ export function serializeTransaction(row: Row): FinanceTransaction {
 
 async function rowById(db: DB, id: number) {
   let row = await db.financialTransaction.findFirst({
-    where: { id, userId: FINANCE_USER_ID },
-    include,
+    where: { id, userId: financeUserId() },
+    include: include(),
   });
   if (!row) throw new FinanceValidationError("Transaction not found.", 404);
   if (row.transferId && row.amount.isPositive())
     row = await db.financialTransaction.findFirst({
-      where: { transferId: row.transferId, userId: FINANCE_USER_ID, amount: { lt: 0 } },
-      include,
+      where: {
+        transferId: row.transferId,
+        userId: financeUserId(),
+        amount: { lt: 0 },
+      },
+      include: include(),
     });
-  if (!row) throw new FinanceValidationError("The transfer's outgoing entry is missing.", 409);
+  if (!row)
+    throw new FinanceValidationError(
+      "The transfer's outgoing entry is missing.",
+      409,
+    );
   return row;
 }
 
@@ -305,9 +352,14 @@ export async function getTransaction(id: number) {
   return serializeTransaction(await rowById(prisma, id));
 }
 
-const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const hash = (value: unknown) =>
+  createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const normalized = (value: string | null) =>
-  value?.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en-CA") ?? "";
+  value
+    ?.normalize("NFKC")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLocaleLowerCase("en-CA") ?? "";
 function requestFingerprint(input: TransactionInput) {
   return hash([
     input.date,
@@ -326,20 +378,24 @@ function requestFingerprint(input: TransactionInput) {
 
 async function references(db: DB, input: TransactionInput, current?: Row) {
   const account = await db.financialAccount.findFirst({
-    where: { id: input.accountId, userId: FINANCE_USER_ID },
+    where: { id: input.accountId, userId: financeUserId() },
   });
   if (!account || (!account.active && current?.accountId !== account.id))
-    throw new FinanceValidationError("Choose an active account belonging to you.");
+    throw new FinanceValidationError(
+      "Choose an active account belonging to you.",
+    );
   if (input.currency !== account.currency)
     throw new FinanceValidationError(
       "Transaction currency must match the selected account. Enter the settled amount in that account's currency.",
     );
   if (input.categoryId !== null) {
     const category = await db.financeCategory.findFirst({
-      where: { id: input.categoryId, userId: FINANCE_USER_ID },
+      where: { id: input.categoryId, userId: financeUserId() },
     });
     if (!category || (!category.active && current?.categoryId !== category.id))
-      throw new FinanceValidationError("Choose an active category belonging to you.");
+      throw new FinanceValidationError(
+        "Choose an active category belonging to you.",
+      );
     if (category.type !== (input.type === "INCOME" ? "INCOME" : "EXPENSE"))
       throw new FinanceValidationError(
         "Income requires an income category; expenses and refunds require an expense category.",
@@ -347,14 +403,20 @@ async function references(db: DB, input: TransactionInput, current?: Row) {
   }
   if (input.type !== "TRANSFER") return null;
   const destination = await db.financialAccount.findFirst({
-    where: { id: input.destinationAccountId!, userId: FINANCE_USER_ID },
+    where: { id: input.destinationAccountId!, userId: financeUserId() },
   });
   const oldPeer = current ? peer(current) : null;
-  if (!destination || (!destination.active && oldPeer?.accountId !== destination.id))
+  if (
+    !destination ||
+    (!destination.active && oldPeer?.accountId !== destination.id)
+  )
     throw new FinanceValidationError(
       "Choose a different active destination account belonging to you.",
     );
-  if (destination.currency !== account.currency && input.destinationAmount === null)
+  if (
+    destination.currency !== account.currency &&
+    input.destinationAmount === null
+  )
     throw new FinanceValidationError(
       "For a transfer between currencies, enter the amount received in the destination currency.",
     );
@@ -386,7 +448,9 @@ function assertEditable(row: Row) {
     );
   if (
     row.matchSources.length ||
-    row.matchTargets.some((link) => ["DUPLICATE", "REFUND", "STATEMENT"].includes(link.kind))
+    row.matchTargets.some((link) =>
+      ["DUPLICATE", "REFUND", "STATEMENT"].includes(link.kind),
+    )
   )
     throw new FinanceValidationError(
       "Unlink this transaction's confirmed reconciliation decisions before changing it.",
@@ -404,21 +468,36 @@ export async function saveTransaction(input: TransactionInput, id?: number) {
         { isolationLevel: "Serializable", timeout: 15000 },
       );
     } catch (error) {
-      const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? error.code
+          : null;
       if (attempt < 2 && (code === "P2034" || code === "P2002")) continue;
       throw error;
     }
   }
-  throw new FinanceValidationError("The transaction could not be saved. Please retry.", 503);
+  throw new FinanceValidationError(
+    "The transaction could not be saved. Please retry.",
+    503,
+  );
 }
 
 // Shared atomic write used when a receipt explicitly creates its expense.
-export async function saveTransactionInDb(db: DB, input: TransactionInput, id?: number) {
+export async function saveTransactionInDb(
+  db: DB,
+  input: TransactionInput,
+  id?: number,
+) {
   const fingerprint = requestFingerprint(input);
   if (id === undefined) {
     const existing = await db.financialTransaction.findUnique({
-      where: { userId_requestKey: { userId: FINANCE_USER_ID, requestKey: input.requestKey! } },
-      include,
+      where: {
+        userId_requestKey: {
+          userId: financeUserId(),
+          requestKey: input.requestKey!,
+        },
+      },
+      include: include(),
     });
     if (existing) {
       if (existing.requestFingerprint !== fingerprint)
@@ -466,7 +545,7 @@ export async function saveTransactionInDb(db: DB, input: TransactionInput, id?: 
   if (!input.allowDuplicate) {
     const duplicate = await db.financialTransaction.findFirst({
       where: {
-        userId: FINANCE_USER_ID,
+        userId: financeUserId(),
         source: "MANUAL",
         contentFingerprint,
         ...(current ? { id: { not: current.id } } : {}),
@@ -484,7 +563,10 @@ export async function saveTransactionInDb(db: DB, input: TransactionInput, id?: 
   if (current?.matchTargets.length) {
     for (const kind of ["RECEIPT", "INCOME"] as const) {
       const links = current.matchTargets.filter((link) => link.kind === kind);
-      const used = links.reduce((total, link) => total.plus(link.amount), new Prisma.Decimal(0));
+      const used = links.reduce(
+        (total, link) => total.plus(link.amount),
+        new Prisma.Decimal(0),
+      );
       if (
         links.length &&
         (input.accountId !== current.accountId ||
@@ -499,7 +581,9 @@ export async function saveTransactionInDb(db: DB, input: TransactionInput, id?: 
     }
   }
   const signedAmount =
-    input.type === "EXPENSE" || input.type === "TRANSFER" ? amount.negated() : amount;
+    input.type === "EXPENSE" || input.type === "TRANSFER"
+      ? amount.negated()
+      : amount;
   const data = {
     accountId: input.accountId,
     categoryId: input.categoryId,
@@ -516,7 +600,9 @@ export async function saveTransactionInDb(db: DB, input: TransactionInput, id?: 
   const oldPeer = current ? peer(current) : null;
   if (destination) {
     if (!transferId)
-      transferId = (await db.financialTransfer.create({ data: { userId: FINANCE_USER_ID } })).id;
+      transferId = (
+        await db.financialTransfer.create({ data: { userId: financeUserId() } })
+      ).id;
     // Temporarily detach the incoming leg to allow swapping account IDs
     // without violating the unique (transferId, accountId) constraint.
     if (oldPeer)
@@ -527,13 +613,13 @@ export async function saveTransactionInDb(db: DB, input: TransactionInput, id?: 
   }
   const root = current
     ? await db.financialTransaction.update({
-        where: { id: current.id, userId: FINANCE_USER_ID },
+        where: { id: current.id, userId: financeUserId() },
         data: { ...data, transferId: destination ? transferId : null },
       })
     : await db.financialTransaction.create({
         data: {
           ...data,
-          userId: FINANCE_USER_ID,
+          userId: financeUserId(),
           source: "MANUAL",
           transferId,
           requestKey: input.requestKey,
@@ -542,7 +628,7 @@ export async function saveTransactionInDb(db: DB, input: TransactionInput, id?: 
       });
   if (destination) {
     const incoming = {
-      userId: FINANCE_USER_ID,
+      userId: financeUserId(),
       accountId: destination.account.id,
       amount: destination.amount,
       currency: destination.account.currency,
@@ -556,11 +642,14 @@ export async function saveTransactionInDb(db: DB, input: TransactionInput, id?: 
       transferId,
     };
     if (oldPeer)
-      await db.financialTransaction.update({ where: { id: oldPeer.id }, data: incoming });
+      await db.financialTransaction.update({
+        where: { id: oldPeer.id },
+        data: incoming,
+      });
     else await db.financialTransaction.create({ data: incoming });
   } else if (current?.transferId) {
     await db.financialTransfer.delete({
-      where: { id: current.transferId, userId: FINANCE_USER_ID },
+      where: { id: current.transferId, userId: financeUserId() },
     });
   }
   const saved = await rowById(db, root.id);
@@ -570,7 +659,8 @@ export async function saveTransactionInDb(db: DB, input: TransactionInput, id?: 
       category: "FINANCE",
       entityType: "transaction",
       entityId: saved.id,
-      action: saved.type === "TRANSFER" ? "transfer.saved" : "transaction.saved",
+      action:
+        saved.type === "TRANSFER" ? "transfer.saved" : "transaction.saved",
       summary: `${saved.type.charAt(0)}${saved.type.slice(1).toLowerCase()} ${current ? "updated" : "created"}`,
       entityReference: `${saved.type.charAt(0)}${saved.type.slice(1).toLowerCase()} #${saved.id}`,
       ...(input.requestKey ? { eventKey: `finance:${input.requestKey}` } : {}),
@@ -633,11 +723,11 @@ export async function deleteTransaction(id: number) {
             );
           if (row.transferId)
             await db.financialTransfer.delete({
-              where: { id: row.transferId, userId: FINANCE_USER_ID },
+              where: { id: row.transferId, userId: financeUserId() },
             });
           else
             await db.financialTransaction.delete({
-              where: { id: row.id, userId: FINANCE_USER_ID },
+              where: { id: row.id, userId: financeUserId() },
             });
         },
       );
@@ -646,7 +736,10 @@ export async function deleteTransaction(id: number) {
   );
 }
 
-export async function listTransactions(params: URLSearchParams, exporting = false) {
+export async function listTransactions(
+  params: URLSearchParams,
+  exporting = false,
+) {
   const conditions: Prisma.FinancialTransactionWhereInput[] = [
     { OR: [{ transferId: null }, { amount: { lt: 0 } }] },
   ];
@@ -663,8 +756,8 @@ export async function listTransactions(params: URLSearchParams, exporting = fals
             type: "REFUND",
             reimbursementsPaid: {
               some: {
-                userId: FINANCE_USER_ID,
-                expense: { userId: FINANCE_USER_ID, categoryId: Number(value) },
+                userId: financeUserId(),
+                expense: { userId: financeUserId(), categoryId: Number(value) },
               },
             },
           },
@@ -676,7 +769,9 @@ export async function listTransactions(params: URLSearchParams, exporting = fals
           { accountId: Number(value) },
           {
             transfer: {
-              transactions: { some: { accountId: Number(value), userId: FINANCE_USER_ID } },
+              transactions: {
+                some: { accountId: Number(value), userId: financeUserId() },
+              },
             },
           },
         ],
@@ -703,11 +798,16 @@ export async function listTransactions(params: URLSearchParams, exporting = fals
     conditions.push({ type: type as TransactionInput["type"] });
   }
   if (currency) {
-    if (!/^[A-Z]{3}$/.test(currency)) throw new FinanceValidationError("Invalid currency filter.");
+    if (!/^[A-Z]{3}$/.test(currency))
+      throw new FinanceValidationError("Invalid currency filter.");
     conditions.push({
       OR: [
         { currency },
-        { transfer: { transactions: { some: { currency, userId: FINANCE_USER_ID } } } },
+        {
+          transfer: {
+            transactions: { some: { currency, userId: financeUserId() } },
+          },
+        },
       ],
     });
   }
@@ -715,16 +815,22 @@ export async function listTransactions(params: URLSearchParams, exporting = fals
     to = params.get("to");
   if (from)
     conditions.push({
-      occurredOn: { gte: new Date(`${calendarDate(from, "From date")}T00:00:00Z`) },
+      occurredOn: {
+        gte: new Date(`${calendarDate(from, "From date")}T00:00:00Z`),
+      },
     });
   if (to)
-    conditions.push({ occurredOn: { lte: new Date(`${calendarDate(to, "To date")}T00:00:00Z`) } });
+    conditions.push({
+      occurredOn: { lte: new Date(`${calendarDate(to, "To date")}T00:00:00Z`) },
+    });
   if (from && to && from > to)
     throw new FinanceValidationError("From date must not be after To date.");
   const search = params.get("search")?.trim();
   if (search) {
     if (search.length > 200)
-      throw new FinanceValidationError("Search must not exceed 200 characters.");
+      throw new FinanceValidationError(
+        "Search must not exceed 200 characters.",
+      );
     conditions.push({
       OR: ["description", "counterparty", "notes"].map((field) => ({
         [field]: { contains: search, mode: "insensitive" },
@@ -738,7 +844,7 @@ export async function listTransactions(params: URLSearchParams, exporting = fals
     pageSize = exporting ? 5000 : 25;
   return prisma.$transaction(
     async (db) => {
-      const where = { userId: FINANCE_USER_ID, AND: conditions };
+      const where = { userId: financeUserId(), AND: conditions };
       // A matched manual/import pair is one activity. Keep partially matched remainders visible.
       if (activity) {
         const movements = await db.financialTransaction.findMany({
@@ -756,12 +862,17 @@ export async function listTransactions(params: URLSearchParams, exporting = fals
           .map((row) => row.id);
         const rows = await db.financialTransaction.findMany({
           where: { ...where, id: { in: ids } },
-          include,
+          include: include(),
           orderBy: [{ occurredOn: "desc" }, { id: "desc" }],
           skip: (page - 1) * pageSize,
           take: pageSize,
         });
-        return { transactions: rows.map(serializeTransaction), total: ids.length, page, pageSize };
+        return {
+          transactions: rows.map(serializeTransaction),
+          total: ids.length,
+          page,
+          pageSize,
+        };
       }
       const total = await db.financialTransaction.count({ where });
       if (exporting && total > pageSize)
@@ -771,12 +882,17 @@ export async function listTransactions(params: URLSearchParams, exporting = fals
         );
       const rows = await db.financialTransaction.findMany({
         where,
-        include,
+        include: include(),
         orderBy: [{ occurredOn: "desc" }, { id: "desc" }],
         skip: (page - 1) * pageSize,
         take: pageSize,
       });
-      return { transactions: rows.map(serializeTransaction), total, page, pageSize };
+      return {
+        transactions: rows.map(serializeTransaction),
+        total,
+        page,
+        pageSize,
+      };
     },
     { isolationLevel: "RepeatableRead" },
   );

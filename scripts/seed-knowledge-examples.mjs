@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { PrismaClient } from "../src/generated/prisma/index.js";
 import { loadWorkServices } from "./helpers/work-services.mjs";
 
-if (process.env.NODE_ENV !== "development" || process.env.ALLOW_KNOWLEDGE_EXAMPLES !== "1") {
+if (
+  process.env.NODE_ENV !== "development" ||
+  process.env.ALLOW_KNOWLEDGE_EXAMPLES !== "1"
+) {
   throw new Error(
     "Run explicitly in development with ALLOW_KNOWLEDGE_EXAMPLES=1. Never run on production.",
   );
@@ -11,7 +14,9 @@ if (process.env.NODE_ENV !== "development" || process.env.ALLOW_KNOWLEDGE_EXAMPL
 // Stable mutation keys make reruns safe, including a retry after a lost response.
 // Existing examples and any later manual edits are never overwritten.
 function command(name) {
-  const bytes = createHash("sha256").update(`knowledge-examples:v1:${name}`).digest();
+  const bytes = createHash("sha256")
+    .update(`knowledge-examples:v1:${name}`)
+    .digest();
   bytes[6] = (bytes[6] & 15) | 64;
   bytes[8] = (bytes[8] & 63) | 128;
   const hex = bytes.subarray(0, 16).toString("hex");
@@ -21,19 +26,27 @@ function command(name) {
 }
 const db = new PrismaClient({ log: [] });
 try {
-  const { knowledge, server, projects } = loadWorkServices(db);
+  const { knowledge, server, projects } = loadWorkServices(db, {
+    id: 1,
+    role: "OWNER",
+    permissions: [],
+    initialized: true,
+  });
   const project = await projects.createProject(
     {
       name: "[Example] IT documentation library",
-      objective: "Fictional project for exploring Knowledge articles and their task links.",
-      summary: "Sample data only. No real maintenance or troubleshooting has been performed.",
+      objective:
+        "Fictional project for exploring Knowledge articles and their task links.",
+      summary:
+        "Sample data only. No real maintenance or troubleshooting has been performed.",
     },
     command("project"),
   );
   const vpnTask = await server.createTodo(
     {
       title: "[Example] Investigate a VPN connection failure",
-      description: "Fictional incident used to demonstrate linking a reusable guide to a task.",
+      description:
+        "Fictional incident used to demonstrate linking a reusable guide to a task.",
       projectId: project.id,
     },
     command("vpn-task"),
@@ -57,7 +70,8 @@ try {
   const checklist = await article("checklist", {
     title: "[Example] Troubleshooting evidence checklist",
     type: "REFERENCE",
-    summary: "Standalone reference with a checklist, table, quote, and a safe code example.",
+    summary:
+      "Standalone reference with a checklist, table, quote, and a safe code example.",
     tags: ["knowledge-demo", "Reference", "Troubleshooting"],
     body: `## Purpose
 
@@ -96,7 +110,8 @@ The text above is sample documentation, not a record of work actually performed.
   const laptop = await article("laptop", {
     title: "[Example] Prepare a laptop for a new colleague",
     type: "PROCEDURE",
-    summary: "Standalone procedure with ordered steps, prerequisites, and verification.",
+    summary:
+      "Standalone procedure with ordered steps, prerequisites, and verification.",
     tags: ["knowledge-demo", "Onboarding", "Procedure"],
     body: `## Purpose
 
@@ -132,7 +147,8 @@ This is fictional example content. Adapt a real procedure to your own environmen
   const vpn = await article("vpn", {
     title: "[Example] VPN stops connecting after an update",
     type: "TROUBLESHOOTING",
-    summary: "Troubleshooting guide linked to a sample incident and another article.",
+    summary:
+      "Troubleshooting guide linked to a sample incident and another article.",
     tags: ["knowledge-demo", "VPN", "Network"],
     taskId: vpnTask.id,
     body: `## Symptoms
@@ -173,7 +189,8 @@ The task is linked in Related work. Its notes and status stay separate from this
   const printer = await article("printer", {
     title: "[Example] Printer jobs remain in the queue",
     type: "TROUBLESHOOTING",
-    summary: "Article-to-article links and backlinks, without any task or project association.",
+    summary:
+      "Article-to-article links and backlinks, without any task or project association.",
     tags: ["knowledge-demo", "Printing", "Troubleshooting"],
     body: `## Symptoms
 
@@ -204,7 +221,8 @@ Printing verification is also part of [preparing a laptop](/knowledge/${laptop.i
   const backup = await article("backup", {
     title: "[Example] Investigate a failed backup notification",
     type: "PROCEDURE",
-    summary: "Example linked directly to both a project and a task, with a diagnostic log snippet.",
+    summary:
+      "Example linked directly to both a project and a task, with a diagnostic log snippet.",
     tags: ["knowledge-demo", "Backups", "Procedure"],
     taskId: backupTask.id,
     projectId: project.id,
@@ -244,7 +262,8 @@ The direct project link remains even if the task is later moved to another proje
   const retired = await article("archived", {
     title: "[Example] Retired laptop handover notes",
     type: "REFERENCE",
-    summary: "Archived example for testing filters and stable links to retired documentation.",
+    summary:
+      "Archived example for testing filters and stable links to retired documentation.",
     archived: true,
     tags: ["knowledge-demo", "Archived", "Onboarding"],
     body: `## Retired example
@@ -300,10 +319,12 @@ No receipts, finance records, calendar events, or real task notes are changed by
   console.log(
     JSON.stringify(
       {
-        articles: [hub, checklist, laptop, vpn, printer, backup, retired].map(({ id, title }) => ({
-          id,
-          title,
-        })),
+        articles: [hub, checklist, laptop, vpn, printer, backup, retired].map(
+          ({ id, title }) => ({
+            id,
+            title,
+          }),
+        ),
         projectId: project.id,
         taskIds: [vpnTask.id, backupTask.id],
       },

@@ -1,8 +1,8 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import SettingsSection from "@/components/settings/SettingsSection";
 import NotificationSettings from "@/components/notifications/NotificationSettings";
 export default async function Page() {
-  await requireOwnerPage();
+  await requirePagePermission("notifications.manage");
   return (
     <SettingsSection title="Notifications">
       <NotificationSettings />

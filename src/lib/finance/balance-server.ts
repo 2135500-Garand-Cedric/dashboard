@@ -1,6 +1,6 @@
 import { auditRecordChange } from "@/lib/audit/server";
 import { prisma } from "@/lib/prisma";
-import { FINANCE_USER_ID, accountSelect } from "./server";
+import { financeUserId, accountSelect } from "./server";
 import { FinanceValidationError } from "./validation";
 import { accountBalance, balanceInput, type AccountBalance } from "./balances";
 import { reportingToday } from "./reporting";
@@ -10,12 +10,12 @@ export async function listBalances(): Promise<{ balances: AccountBalance[] }> {
   return prisma.$transaction(
     async (db) => {
       const accounts = await db.financialAccount.findMany({
-        where: { userId: FINANCE_USER_ID },
+        where: { userId: financeUserId() },
         select: {
           ...accountSelect,
           balanceRevision: true,
           balances: {
-            where: { userId: FINANCE_USER_ID, date: { lte: new Date(today) } },
+            where: { userId: financeUserId(), date: { lte: new Date(today) } },
             orderBy: { date: "desc" },
             take: 1,
           },
@@ -24,8 +24,8 @@ export async function listBalances(): Promise<{ balances: AccountBalance[] }> {
       });
       const movements = await db.financialTransaction.findMany({
         where: {
-          userId: FINANCE_USER_ID,
-          account: { userId: FINANCE_USER_ID },
+          userId: financeUserId(),
+          account: { userId: financeUserId() },
           occurredOn: { lte: new Date(today) },
         },
         select: {
@@ -47,7 +47,11 @@ export async function listBalances(): Promise<{ balances: AccountBalance[] }> {
           asOf: today,
           ...accountBalance(
             movements
-              .filter((row) => row.accountId === account.id && row.currency === account.currency)
+              .filter(
+                (row) =>
+                  row.accountId === account.id &&
+                  row.currency === account.currency,
+              )
               .map((row) => ({
                 date: row.occurredOn.toISOString().slice(0, 10),
                 amount: row.amount.toFixed(4),
@@ -71,18 +75,25 @@ export async function setAccountBalance(id: number, value: unknown) {
   return prisma.$transaction(
     async (db) => {
       const account = await db.financialAccount.findFirst({
-        where: { id, userId: FINANCE_USER_ID },
+        where: { id, userId: financeUserId() },
       });
       if (!account) throw new FinanceValidationError("Account not found.", 404);
       const result = await db.financialAccount.updateMany({
-        where: { id, userId: FINANCE_USER_ID, balanceRevision: input.expectedRevision },
+        where: {
+          id,
+          userId: financeUserId(),
+          balanceRevision: input.expectedRevision,
+        },
         data: { balanceRevision: { increment: 1 } },
       });
       if (!result.count)
-        throw new FinanceValidationError("The balance changed. Reload and try again.", 409);
+        throw new FinanceValidationError(
+          "The balance changed. Reload and try again.",
+          409,
+        );
       const date = new Date(input.date);
       const latest = await db.financialAccountBalance.findFirst({
-        where: { accountId: id, userId: FINANCE_USER_ID },
+        where: { accountId: id, userId: financeUserId() },
         orderBy: { date: "desc" },
       });
       if (latest && latest.date > date)
@@ -92,7 +103,7 @@ export async function setAccountBalance(id: number, value: unknown) {
       const movements = await db.financialTransaction.findMany({
         where: {
           accountId: id,
-          userId: FINANCE_USER_ID,
+          userId: financeUserId(),
           currency: account.currency,
           occurredOn: { lte: date },
         },
@@ -126,7 +137,7 @@ export async function setAccountBalance(id: number, value: unknown) {
       const checkpoint = await db.financialAccountBalance.upsert({
         where: { accountId_date: { accountId: id, date } },
         create: {
-          userId: FINANCE_USER_ID,
+          userId: financeUserId(),
           accountId: id,
           date,
           amount: input.amount,
@@ -162,7 +173,9 @@ export async function setAccountBalance(id: number, value: unknown) {
           balanceRevision: input.expectedRevision + 1,
         },
       );
-      return { checkpoint: { date: input.date, amount: checkpoint.amount.toFixed(4) } };
+      return {
+        checkpoint: { date: input.date, amount: checkpoint.amount.toFixed(4) },
+      };
     },
     { isolationLevel: "Serializable" },
   );

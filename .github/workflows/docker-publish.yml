@@ -15,7 +15,61 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify-access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    container: node:22-bookworm
+    services:
+      work-db:
+        image: postgres:15
+        env:
+          POSTGRES_USER: work_test
+          POSTGRES_PASSWORD: work_test_local_only
+          POSTGRES_DB: work_test
+        options: >-
+          --health-cmd "pg_isready -U work_test -d work_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://work_test:work_test_local_only@work-db:5432/work_test
+      WORK_MANAGEMENT_DISPOSABLE: "1"
+      RUN_ROLES_DB_TEST: "1"
+      RUN_NOTEPAD_DB_TEST: "1"
+      RUN_MULTI_USER_DB_TEST: "1"
+      RUN_NOTIFICATION_DB_TEST: "1"
+      RUN_EMAIL_DB_TEST: "1"
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: ci-only-session-secret-not-for-deployment
+      GITHUB_CLIENT_ID: ci-placeholder
+      GITHUB_CLIENT_SECRET: ci-placeholder
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install and generate client
+        run: |
+          npm ci --no-audit --no-fund
+          npx prisma generate
+          npx prisma migrate deploy
+          node tests/helpers/access-test-baseline.mjs
+      - name: Verify unit regressions
+        run: node --test tests/*.test.mjs
+      - name: Verify role policies and database authorization
+        run: node --test --test-concurrency=1 tests/roles.test.mjs tests/roles.integration.mjs tests/module-authority.integration.mjs tests/notepad.test.mjs tests/notepad.integration.mjs tests/auth-security.test.mjs tests/audit-log.test.mjs tests/multi-user.integration.mjs tests/notifications.integration.mjs tests/notification-inbox.integration.mjs tests/email.integration.mjs tests/email-settings.integration.mjs tests/email-server.integration.mjs
+      - name: Verify live route authorization
+        run: |
+          npm run dev > /tmp/access-app.log 2>&1 &
+          access_app_pid=$!
+          trap 'kill "$access_app_pid" 2>/dev/null || true' EXIT
+          node --input-type=module -e 'let ready=false; for(let i=0;i<90;i++){try{const r=await fetch("http://localhost:3000/api/auth/providers");if(r.ok){ready=true;break;}}catch{} await new Promise(resolve=>setTimeout(resolve,1000));}if(!ready)process.exit(1);'
+          RUN_AUTH_HTTP_TEST=1 node --test tests/auth-security.integration.mjs
+          node tests/helpers/module-access-fixture.mjs
+          RUN_MODULE_ACCESS_HTTP_TEST=1 node --test tests/module-access.integration.mjs
+
   publish:
+    needs: verify-access
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45

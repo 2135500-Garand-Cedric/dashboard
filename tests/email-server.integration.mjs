@@ -1,3 +1,6 @@
+import * as actorContext from "../src/lib/accounts/context.mjs";
+import * as moduleAccess from "../src/lib/accounts/module-access.mjs";
+import { grantFixtureModules } from "./helpers/module-grants.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -29,7 +32,9 @@ test(
       WEEKLY_REPORT_EMAIL_ENABLED: "true",
       NEXTAUTH_URL: "https://dashboard.example.com",
     };
-    const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+    const previous = Object.fromEntries(
+      Object.keys(values).map((key) => [key, process.env[key]]),
+    );
     Object.assign(process.env, values);
     try {
       await assert.rejects(
@@ -42,21 +47,39 @@ test(
               update: {},
             });
             // Use an isolated owner ID in this injected server; production is fixed to 1.
-            const user = await db.user.create({ data: { email: `${randomUUID()}@invalid.test` } });
+            const user = await db.user.create({
+              data: { email: `${randomUUID()}@invalid.test` },
+            });
+            await grantFixtureModules(db, user.id);
             await db.emailSettings.create({
-              data: { userId: user.id, enabled: true, recipient: "owner@example.com" },
+              data: {
+                userId: user.id,
+                enabled: true,
+                recipient: "owner@example.com",
+              },
             });
             await db.notificationSettings.create({
               data: { userId: user.id, dateOnlyTime: "09:00" },
             });
             const delivered = [];
             const report = weeklyPdfFixture();
-            const preferences = await import("../src/lib/email/preferences.mjs");
+            const preferences = await import(
+              "../src/lib/email/preferences.mjs"
+            );
             const server = loadWorkModule("src/lib/email/server.ts", {
               "@/lib/prisma": { prisma: db },
+              "@/lib/accounts/module-access.mjs": moduleAccess,
+              "@/lib/accounts/context.mjs": {
+                ...actorContext,
+                currentUserId: () => actorContext.currentActor()?.id ?? user.id,
+              },
               "@/lib/owner-policy": { OWNER_DATABASE_USER_ID: user.id },
-              "@/lib/user-settings": { readUserSettings: async () => ({ timeZone: "UTC" }) },
-              "@/lib/time-zone-context": { runInTimeZone: (_zone, read) => read() },
+              "@/lib/user-settings": {
+                readUserSettings: async () => ({ timeZone: "UTC" }),
+              },
+              "@/lib/time-zone-context": {
+                runInTimeZone: (_zone, read) => read(),
+              },
               "@/lib/weekly-report/period": weeklyModules(null).period,
               "@/lib/weekly-report/server": {
                 weeklyReport: async (params) => {

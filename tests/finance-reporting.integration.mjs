@@ -11,13 +11,16 @@ import ts from "typescript";
 import { seedFinanceExamples } from "../scripts/finance-example-data.mjs";
 const require = createRequire(import.meta.url);
 function load(file, deps = {}) {
-  const compiled = ts.transpileModule(fs.readFileSync(new URL(file, import.meta.url), "utf8"), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2017,
-      esModuleInterop: true,
+  const compiled = ts.transpileModule(
+    fs.readFileSync(new URL(file, import.meta.url), "utf8"),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2017,
+        esModuleInterop: true,
+      },
     },
-  }).outputText;
+  ).outputText;
   const exports = {};
   new Function("exports", "require", compiled)(
     exports,
@@ -39,7 +42,10 @@ test(
           async (tx) => {
             const max = await tx.user.aggregate({ _max: { id: true } });
             const owner = await tx.user.create({
-              data: { id: max._max.id + 1, email: `${randomUUID()}@test.invalid` },
+              data: {
+                id: max._max.id + 1,
+                email: `${randomUUID()}@test.invalid`,
+              },
             });
             const fake = { ...tx, $transaction: (callback) => callback(tx) };
             const seeded = await seedFinanceExamples(fake, {
@@ -53,15 +59,24 @@ test(
             assert.ok(seeded.manifest.receiptIds.length > 45);
             assert.ok(seeded.manifest.incomeIds.length > 45);
             assert.ok(seeded.manifest.documentIds.length >= 11);
-            const count = await tx.financialTransaction.count({ where: { userId: owner.id } }),
+            const count = await tx.financialTransaction.count({
+                where: { userId: owner.id },
+              }),
               files = await readdir(root);
             assert.equal(
-              (await seedFinanceExamples(fake, { userId: owner.id, today: "2026-11-07", root }))
-                .reused,
+              (
+                await seedFinanceExamples(fake, {
+                  userId: owner.id,
+                  today: "2026-11-07",
+                  root,
+                })
+              ).reused,
               true,
             );
             assert.equal(
-              await tx.financialTransaction.count({ where: { userId: owner.id } }),
+              await tx.financialTransaction.count({
+                where: { userId: owner.id },
+              }),
               count,
             );
             assert.deepEqual(await readdir(root), files);
@@ -77,21 +92,30 @@ test(
               "next/server": require("next/server"),
               "./validation": validation,
             });
-            const overview = load("../src/lib/finance/overview.ts", { "./reporting": reporting });
+            const overview = load("../src/lib/finance/overview.ts", {
+              "./reporting": reporting,
+            });
             const api = load("../src/lib/finance/reporting-server.ts", {
               "./overview": overview,
               "@/lib/prisma": { prisma: fake },
-              "./server": { ...server, FINANCE_USER_ID: owner.id },
+              "./server": { ...server, financeUserId: () => owner.id },
               "./reporting": reporting,
             });
             const totals = (rows) =>
-              rows.reduce((sum, row) => sum + reporting.moneyUnits(row.net), BigInt(0));
+              rows.reduce(
+                (sum, row) => sum + reporting.moneyUnits(row.net),
+                BigInt(0),
+              );
             for (const query of [
               { mode: "month", month: "2026-11" },
               { mode: "year", year: "2026" },
               { mode: "custom", from: "2024-12-01", to: "2026-11-07" },
               { mode: "year", year: "2025", currency: "USD" },
-              { mode: "month", month: "2026-11", account: String(seeded.manifest.accountIds[2]) },
+              {
+                mode: "month",
+                month: "2026-11",
+                account: String(seeded.manifest.accountIds[2]),
+              },
             ]) {
               const params = reporting.reportFilters(
                 new URLSearchParams({ ...query, dataset: "examples" }),
@@ -113,14 +137,23 @@ test(
                 report.totals.expenses,
                 reporting.moneyText(reporting.moneyUnits(sql.expenses)),
               );
-              assert.equal(report.totals.net, reporting.moneyText(reporting.moneyUnits(sql.net)));
-              assert.equal(reporting.moneyText(totals(report.timeline)), report.totals.net);
+              assert.equal(
+                report.totals.net,
+                reporting.moneyText(reporting.moneyUnits(sql.net)),
+              );
+              assert.equal(
+                reporting.moneyText(totals(report.timeline)),
+                report.totals.net,
+              );
               for (const breakdown of [
                 report.spendingByCategory,
                 report.spendingByMerchant,
                 report.spendingByAccount,
               ])
-                assert.equal(reporting.moneyText(totals(breakdown)), report.totals.expenses);
+                assert.equal(
+                  reporting.moneyText(totals(breakdown)),
+                  report.totals.expenses,
+                );
               assert.equal(
                 reporting.moneyText(
                   report.incomeBySource.reduce(
@@ -148,11 +181,15 @@ test(
             assert.equal(personal.totals.count, 0);
             await assert.rejects(
               api.financeReport(
-                reporting.reportFilters(new URLSearchParams({ account: "2147483647" })),
+                reporting.reportFilters(
+                  new URLSearchParams({ account: "2147483647" }),
+                ),
               ),
               /belonging/,
             );
-            const docs = await tx.financialDocument.findMany({ where: { userId: owner.id } });
+            const docs = await tx.financialDocument.findMany({
+              where: { userId: owner.id },
+            });
             for (const doc of docs) {
               const bytes = await readFile(path.join(root, doc.storageKey));
               assert.equal(bytes.length, doc.byteSize);
@@ -168,10 +205,14 @@ test(
             assert.equal(drafts.length, 1);
             assert.equal(drafts[0].entries.length, 3);
             assert.ok(
-              await tx.financialMatch.count({ where: { userId: owner.id, status: "REJECTED" } }),
+              await tx.financialMatch.count({
+                where: { userId: owner.id, status: "REJECTED" },
+              }),
             );
             assert.ok(
-              await tx.financialMatch.count({ where: { userId: owner.id, status: "UNLINKED" } }),
+              await tx.financialMatch.count({
+                where: { userId: owner.id, status: "UNLINKED" },
+              }),
             );
             throw rollback;
           },

@@ -1,11 +1,11 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import ProtectedLayout from "@/components/ProtectedLayout";
 import AuditLog from "@/components/audit/AuditLog";
 export const metadata = { title: "Activity logs" };
 export default async function Page() {
-  await requireOwnerPage();
+  await requirePagePermission("logs.read");
   return (
-    <ProtectedLayout>
+    <ProtectedLayout capability="logs.read">
       <AuditLog />
     </ProtectedLayout>
   );

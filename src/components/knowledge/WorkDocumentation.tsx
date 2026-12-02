@@ -1,10 +1,21 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { useTaskRead, useInitialTaskLoad } from "@/components/work/TaskInitialLoad";
+import {
+  useTaskRead,
+  useInitialTaskLoad,
+} from "@/components/work/TaskInitialLoad";
 import { createWorkWriter } from "@/lib/work-management/client";
 import ArticlePicker from "./ArticlePicker";
-import { button, card, Paging, ReadState, type ArticleSummary, type Page } from "./shared";
+import {
+  button,
+  card,
+  Paging,
+  ReadState,
+  type ArticleSummary,
+  type Page,
+} from "./shared";
 export default function WorkDocumentation({
   kind,
   id,
@@ -18,17 +29,21 @@ export default function WorkDocumentation({
     <section aria-label="Documentation" className={card}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Documentation</h2>
-        <Link
-          className={button}
-          href={`/knowledge/new?${kind === "task" ? "taskId" : "projectId"}=${id}&title=${encodeURIComponent(title)}`}
-        >
-          Create article
-        </Link>
+        <Can capability="knowledge.create">
+          <Link
+            className={button}
+            href={`/knowledge/new?${kind === "task" ? "taskId" : "projectId"}=${id}&title=${encodeURIComponent(title)}`}
+          >
+            Create article
+          </Link>
+        </Can>
       </div>
       <WorkArticles kind={kind} id={id} />
       {kind === "project" && (
         <div className="mt-4 border-t border-card-border pt-3">
-          <h3 className="mb-3 text-sm font-medium text-gray-400">From project tasks</h3>
+          <h3 className="mb-3 text-sm font-medium text-gray-400">
+            From project tasks
+          </h3>
           <WorkArticles kind={kind} id={id} indirect />
         </div>
       )}
@@ -73,11 +88,19 @@ function WorkArticles({
     setBusy(true);
     setError("");
     try {
-      await writer.current(`/api/knowledge/${article.id}/links`, "POST", { kind, id, linked });
+      await writer.current(`/api/knowledge/${article.id}/links`, "POST", {
+        kind,
+        id,
+        linked,
+      });
       setPicker(false);
       setRefresh((value) => value + 1);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to change documentation links.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to change documentation links.",
+      );
     } finally {
       setBusy(false);
     }
@@ -85,12 +108,19 @@ function WorkArticles({
   return (
     <div className="space-y-3">
       {!indirect && (
-        <button className={button} disabled={busy} onClick={() => setPicker(true)}>
+        <button
+          className={button}
+          disabled={busy}
+          onClick={() => setPicker(true)}
+        >
           Link article
         </button>
       )}
       {!data ? (
-        <ReadState error={error} retry={() => setRefresh((value) => value + 1)} />
+        <ReadState
+          error={error}
+          retry={() => setRefresh((value) => value + 1)}
+        />
       ) : (
         <>
           {error && (
@@ -100,8 +130,14 @@ function WorkArticles({
           )}
           <ul className="space-y-3">
             {data.items.map((article) => (
-              <li key={article.id} className="flex items-start justify-between gap-3">
-                <Link href={`/knowledge/${article.id}`} className="text-blue-300">
+              <li
+                key={article.id}
+                className="flex items-start justify-between gap-3"
+              >
+                <Link
+                  href={`/knowledge/${article.id}`}
+                  className="text-blue-300"
+                >
                   {article.title}
                   {article.archivedAt ? " · Archived" : ""}
                 </Link>
@@ -118,7 +154,9 @@ function WorkArticles({
               </li>
             ))}
           </ul>
-          {!data.total && <p className="text-sm text-gray-400">No linked articles.</p>}
+          {!data.total && (
+            <p className="text-sm text-gray-400">No linked articles.</p>
+          )}
           <Paging {...data} onPage={setPage} />
         </>
       )}

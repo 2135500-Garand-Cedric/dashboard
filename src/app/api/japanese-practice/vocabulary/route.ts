@@ -1,3 +1,4 @@
+import { assertWriteAccess, AccessError } from "@/lib/accounts/policy";
 import {
   practiceCategorySelection,
   VERB_DICTIONARY_CATEGORY,
@@ -9,8 +10,14 @@ import { requirePermission } from "@/lib/accounts/access";
 import { currentUserId } from "@/lib/accounts/context.mjs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getKnownKanji, isKanjiWritingEligible } from "@/lib/japanese/kanji-writing";
-import { vocabularyProgress, readJapaneseVocabulary } from "@/lib/japanese/vocabulary-progress";
+import {
+  getKnownKanji,
+  isKanjiWritingEligible,
+} from "@/lib/japanese/kanji-writing";
+import {
+  vocabularyProgress,
+  readJapaneseVocabulary,
+} from "@/lib/japanese/vocabulary-progress";
 import { selectPracticeWords } from "@/lib/japanese/practice-selection";
 import { recordJapaneseProgress } from "@/lib/japanese/progress-history";
 
@@ -64,7 +71,10 @@ export async function PATCH(req: Request) {
       const data: UpdateRequestBody = await req.json();
 
       if (!Array.isArray(data.updates) || !data.updates.length) {
-        return NextResponse.json({ success: false, error: "Invalid data" }, { status: 400 });
+        return NextResponse.json(
+          { success: false, error: "Invalid data" },
+          { status: 400 },
+        );
       }
 
       const activityId = data.activity;
@@ -79,10 +89,14 @@ export async function PATCH(req: Request) {
             item.activityVocabId < 1 ||
             !["WEAK", "GOOD", "PERFECT"].includes(item.status),
         ) ||
-        new Set(data.updates.map((item) => item.activityVocabId)).size !== data.updates.length
+        new Set(data.updates.map((item) => item.activityVocabId)).size !==
+          data.updates.length
       ) {
         return NextResponse.json(
-          { success: false, error: "Choose valid words and ratings for this activity." },
+          {
+            success: false,
+            error: "Choose valid words and ratings for this activity.",
+          },
           { status: 400 },
         );
       }
@@ -96,6 +110,7 @@ export async function PATCH(req: Request) {
       };
 
       await prisma.$transaction(async (tx) => {
+        await assertWriteAccess(tx, "japanese.practice");
         for (const item of data.updates) {
           // 1. Update status
           const updated = await tx.activityVocab.update({
@@ -143,7 +158,10 @@ export async function PATCH(req: Request) {
             userId: currentUserId(),
             activityId,
             id: { in: data.updates.map((item) => item.activityVocabId) },
-            OR: [{ lastPracticed: null }, { lastPracticed: { lt: practicedAt } }],
+            OR: [
+              { lastPracticed: null },
+              { lastPracticed: { lt: practicedAt } },
+            ],
           },
           data: { lastPracticed: practicedAt },
         });
@@ -181,6 +199,11 @@ export async function PATCH(req: Request) {
         message: "Statuses updated successfully",
       });
     } catch (error: unknown) {
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
       console.error("Japanese operation failed.");
       return NextResponse.json(
         {
@@ -212,7 +235,9 @@ export async function POST(req: Request) {
       if (
         !Array.isArray(categories) ||
         categories.some(
-          (id) => !Number.isInteger(id) || (id < 1 && id !== VERB_DICTIONARY_CATEGORY),
+          (id) =>
+            !Number.isInteger(id) ||
+            (id < 1 && id !== VERB_DICTIONARY_CATEGORY),
         )
       )
         return NextResponse.json(
@@ -227,7 +252,10 @@ export async function POST(req: Request) {
         : null;
       if (categories.includes(VERB_DICTIONARY_CATEGORY) && !verb)
         return NextResponse.json(
-          { success: false, error: "The default Verb category is unavailable." },
+          {
+            success: false,
+            error: "The default Verb category is unavailable.",
+          },
           { status: 400 },
         );
       const selection = practiceCategorySelection(categories, verb?.id ?? null);
@@ -242,21 +270,25 @@ export async function POST(req: Request) {
           .filter(
             (word) =>
               (!selection.filtered ||
-                (word.categoryId !== null && selection.baseIds.includes(word.categoryId))) &&
+                (word.categoryId !== null &&
+                  selection.baseIds.includes(word.categoryId))) &&
               (!starredOnly || word.starred) &&
               isKanjiWritingEligible(word.japanese, knownKanji),
           )
           .map((word) => word.id);
         // Older vocabulary may lack a writing link; add only missing records.
         if (eligibleIds.length)
-          await prisma.activityVocab.createMany({
-            data: eligibleIds.map((vocabId) => ({
-              userId: currentUserId(),
-              activityId,
-              vocabId,
-              status: "WEAK",
-            })),
-            skipDuplicates: true,
+          await prisma.$transaction(async (tx) => {
+            await assertWriteAccess(tx, "japanese.practice");
+            await tx.activityVocab.createMany({
+              data: (eligibleIds || []).map((vocabId) => ({
+                userId: currentUserId(),
+                activityId,
+                vocabId,
+                status: "WEAK",
+              })),
+              skipDuplicates: true,
+            });
           });
       }
 
@@ -264,12 +296,16 @@ export async function POST(req: Request) {
       const activityVocabs = await prisma.activityVocab.findMany({
         where: {
           activityId,
-          ...(eligibleIds ? { vocabId: { in: eligibleIds }, verbFormId: null } : {}),
+          ...(eligibleIds
+            ? { vocabId: { in: eligibleIds }, verbFormId: null }
+            : {}),
           OR: [
             {
               vocab: {
                 userId,
-                ...(selection.filtered ? { categoryId: { in: selection.baseIds } } : {}),
+                ...(selection.filtered
+                  ? { categoryId: { in: selection.baseIds } }
+                  : {}),
                 ...(starredOnly ? { starred: true } : {}),
               },
             },
@@ -277,7 +313,9 @@ export async function POST(req: Request) {
               verbForm: {
                 baseVocab: {
                   userId,
-                  ...(selection.filtered ? { categoryId: { in: selection.formIds } } : {}),
+                  ...(selection.filtered
+                    ? { categoryId: { in: selection.formIds } }
+                    : {}),
                   ...(starredOnly ? { starred: true } : {}),
                 },
               },
@@ -318,7 +356,11 @@ export async function POST(req: Request) {
           if (av.verbForm) {
             return {
               id: av.id,
-              english: av.verbForm.baseVocab.english + " (" + av.verbForm.formType.name + ")",
+              english:
+                av.verbForm.baseVocab.english +
+                " (" +
+                av.verbForm.formType.name +
+                ")",
               japanese: av.verbForm.form,
               hiragana: av.verbForm.reading,
               readings: [av.verbForm.reading],
@@ -353,6 +395,11 @@ export async function POST(req: Request) {
 
       return NextResponse.json({ success: true, words: selectedWords });
     } catch (error: unknown) {
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
       console.error("Japanese operation failed.");
       return NextResponse.json(
         {

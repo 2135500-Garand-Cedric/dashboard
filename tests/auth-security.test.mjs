@@ -10,7 +10,10 @@ const modules = accountModules({});
 const policy = modules.load("src/lib/owner-policy.ts");
 test("owner identity is a mapped internal account, not client provider/email claims", () => {
   assert.equal(policy.isOwnerGithubId("89470930"), true);
-  assert.equal(policy.isOwnerSession({ authUserId: 1, role: "OWNER", ownerAccess: true }), true);
+  assert.equal(
+    policy.isOwnerSession({ authUserId: 1, role: "OWNER", ownerAccess: true }),
+    true,
+  );
   for (const session of [
     null,
     { githubId: "89470930", ownerAccess: true },
@@ -45,7 +48,11 @@ test("owner guards deny anonymous/members and cross-site writes before domain ac
 function files(dir) {
   return fs
     .readdirSync(dir, { withFileTypes: true })
-    .flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+    .flatMap((e) =>
+      e.isDirectory()
+        ? files(path.join(dir, e.name))
+        : [path.join(dir, e.name)],
+    );
 }
 test("all private API methods deny access before input parsing or data/external calls", async () => {
   const publicPaths = ["/api/auth/", "/api/registration/invite/"];
@@ -61,7 +68,10 @@ test("all private API methods deny access before input parsing or data/external 
         ["GET", "POST", "PATCH", "PUT", "DELETE"].includes(n.name?.text),
     )) {
       if (file.endsWith("/api/email/process/route.ts")) {
-        assert.match(fn.body.statements[0].getText(ast), /authorizedEmailWorker/);
+        assert.match(
+          fn.body.statements[0].getText(ast),
+          /authorizedEmailWorker/,
+        );
         continue;
       }
       assert.match(
@@ -76,15 +86,23 @@ test("all private API methods deny access before input parsing or data/external 
         }).outputText;
         new Function("exports", "require", compiled)(result, (name) => {
           if (name === "@/lib/require-owner")
-            return { requireOwner: async () => Response.json({ error: "denied" }, { status }) };
+            return {
+              requireOwner: async () =>
+                Response.json({ error: "denied" }, { status }),
+            };
           if (name === "@/lib/accounts/access")
             return {
               getActor: async () => null,
-              requirePermission: async () => Response.json({ error: "denied" }, { status }),
+              requirePermission: async () =>
+                Response.json({ error: "denied" }, { status }),
             };
           if (name === "@/generated/prisma") return { PrismaClient: class {} };
           if (name === "next/server")
-            return { NextResponse: { json: (value, options) => Response.json(value, options) } };
+            return {
+              NextResponse: {
+                json: (value, options) => Response.json(value, options),
+              },
+            };
           return {};
         });
         const response = await result[fn.name.text](
@@ -102,17 +120,27 @@ test("all private API methods deny access before input parsing or data/external 
   }
   assert.ok(checked > 100);
 });
-test("member pages are guarded and owner pages do not mount a member shell with owner providers", () => {
-  const layout = fs.readFileSync(new URL("../src/app/layout.tsx", import.meta.url), "utf8");
-  assert.match(layout, /actor\?\.role === "OWNER"/);
-  assert.match(layout, /<MemberShell/);
-  const member = fs.readFileSync(
-    new URL("../src/components/MemberShell.tsx", import.meta.url),
+test("shared shell gates providers and members receive only their explicit permissions", () => {
+  const layout = fs.readFileSync(
+    new URL("../src/app/layout.tsx", import.meta.url),
     "utf8",
   );
-  assert.doesNotMatch(member, /InboxProvider|SearchProvider|MusicPlayerProvider|QuickAdd/);
+  assert.match(layout, /actor.id === 1/);
+  assert.match(layout, /: actor.permissions/);
+  for (const file of [
+    "src/components/notifications/InboxProvider.tsx",
+    "src/context/MusicPlayerContext.tsx",
+    "src/components/search/SearchProvider.tsx",
+  ])
+    assert.match(
+      fs.readFileSync(new URL("../" + file, import.meta.url), "utf8"),
+      /useCapability/,
+    );
   assert.match(
-    fs.readFileSync(new URL("../src/app/japanese/layout.tsx", import.meta.url), "utf8"),
+    fs.readFileSync(
+      new URL("../src/app/japanese/layout.tsx", import.meta.url),
+      "utf8",
+    ),
     /JapaneseAccess/,
   );
 });

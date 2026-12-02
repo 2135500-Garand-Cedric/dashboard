@@ -1,1 +1,6 @@
-export { default } from "@/components/ProtectedLayout";
+import ProtectedLayout from "@/components/ProtectedLayout";
+export default function Layout({ children }: { children: React.ReactNode }) {
+  return (
+    <ProtectedLayout capability="projects.read">{children}</ProtectedLayout>
+  );
+}

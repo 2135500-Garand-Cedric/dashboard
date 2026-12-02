@@ -1,7 +1,11 @@
+import { assertWriteAccess, AccessError } from "@/lib/accounts/policy";
 import { categoryKind } from "@/lib/japanese/category-kind";
 import { auditedCommand } from "@/lib/audit/command";
 import { withUserTimeZone } from "@/lib/user-settings";
-import { validateReadings, VocabularyReadingError } from "@/lib/japanese/readings";
+import {
+  validateReadings,
+  VocabularyReadingError,
+} from "@/lib/japanese/readings";
 import { requirePermission } from "@/lib/accounts/access";
 import { currentUserId } from "@/lib/accounts/context.mjs";
 import { NextResponse } from "next/server";
@@ -9,11 +13,17 @@ import { prisma } from "@/lib/prisma";
 import { torontoDayRange } from "@/lib/japanese/dates";
 import { recordJapaneseProgress } from "@/lib/japanese/progress-history";
 import { ActivityVocabStatus } from "@/generated/prisma";
-import { conjugateVerb, VerbConjugationError } from "@/lib/japanese/conjugation";
+import {
+  conjugateVerb,
+  VerbConjugationError,
+} from "@/lib/japanese/conjugation";
 
 // POST /api/japanese-practice/vocabulary/add
 export async function POST(req: Request) {
-  const accessError = await requirePermission("japanese.vocabulary.manage", req);
+  const accessError = await requirePermission(
+    "japanese.vocabulary.manage",
+    req,
+  );
   if (accessError) return accessError;
   return withUserTimeZone(async () => {
     try {
@@ -23,7 +33,12 @@ export async function POST(req: Request) {
 
       const userId = currentUserId();
 
-      if (!english || !japanese || !(hiragana || body.readings) || !categoryId) {
+      if (
+        !english ||
+        !japanese ||
+        !(hiragana || body.readings) ||
+        !categoryId
+      ) {
         return NextResponse.json(
           { success: false, error: "All fields are required" },
           { status: 400 },
@@ -31,6 +46,7 @@ export async function POST(req: Request) {
       }
 
       const result = await prisma.$transaction(async (tx) => {
+        await assertWriteAccess(tx, "japanese.vocabulary.manage");
         return auditedCommand(
           tx,
           {
@@ -66,7 +82,9 @@ export async function POST(req: Request) {
             });
 
             // 2️⃣ ActivityVocab init
-            const activities = await tx.activity.findMany({ select: { id: true } });
+            const activities = await tx.activity.findMany({
+              select: { id: true },
+            });
             await tx.activityVocab.createMany({
               data: activities.map((a) => ({
                 userId: currentUserId(),
@@ -106,7 +124,9 @@ export async function POST(req: Request) {
               });
 
               // Link each verb form to all activities in activityVocab
-              const activities = await tx.activity.findMany({ select: { id: true } });
+              const activities = await tx.activity.findMany({
+                select: { id: true },
+              });
 
               await tx.activityVocab.createMany({
                 data: activities.flatMap((a) =>
@@ -128,11 +148,25 @@ export async function POST(req: Request) {
 
       return NextResponse.json({ success: true, vocabulary: result });
     } catch (error: unknown) {
-      if (error instanceof VerbConjugationError || error instanceof VocabularyReadingError) {
-        return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
+      if (
+        error instanceof VerbConjugationError ||
+        error instanceof VocabularyReadingError
+      ) {
+        return NextResponse.json(
+          { success: false, error: error.message },
+          { status: 400 },
+        );
       }
       console.error("Japanese operation failed.");
-      const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? error.code
+          : null;
       if (code === "P2002") {
         return NextResponse.json(
           {
@@ -193,6 +227,11 @@ export async function GET() {
         count,
       });
     } catch (error: unknown) {
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
       console.error("Japanese operation failed.");
       return NextResponse.json(
         {

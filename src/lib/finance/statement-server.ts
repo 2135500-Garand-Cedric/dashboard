@@ -9,11 +9,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
 import { FinanceValidationError, financeId } from "./validation";
-import { FINANCE_USER_ID, accountSelect, categorySelect } from "./server";
+import { financeUserId, accountSelect, categorySelect } from "./server";
 import { calendarDate, decimalAmount, transactionInput } from "./transactions";
 import { saveTransactionInDb } from "./transaction-server";
 import { writeMatch } from "./matching-ledger";
-import { storeReceiptFile, removeReceiptFile, type PreparedReceiptFile } from "./receipt-files";
+import {
+  storeReceiptFile,
+  removeReceiptFile,
+  type PreparedReceiptFile,
+} from "./receipt-files";
 import { type ParsedStatement, MAX_CSV_ROWS } from "./statement-csv";
 import {
   strictObject,
@@ -33,34 +37,47 @@ import {
 } from "./statement-imports";
 
 type DB = Prisma.TransactionClient;
-const include = {
-  account: { select: accountSelect },
-  entries: { orderBy: { id: "asc" as const } },
-  documents: {
-    where: {
-      userId: FINANCE_USER_ID,
-      type: { in: ["BANK_STATEMENT" as const, "CREDIT_CARD_STATEMENT" as const] },
+const include = () =>
+  ({
+    account: { select: accountSelect },
+    entries: { orderBy: { id: "asc" as const } },
+    documents: {
+      where: {
+        userId: financeUserId(),
+        type: {
+          in: ["BANK_STATEMENT" as const, "CREDIT_CARD_STATEMENT" as const],
+        },
+      },
+      orderBy: { id: "desc" as const },
     },
-    orderBy: { id: "desc" as const },
-  },
-} satisfies Prisma.FinancialImportInclude;
-type Batch = Prisma.FinancialImportGetPayload<{ include: typeof include }>;
+  }) satisfies Prisma.FinancialImportInclude;
+type Batch = Prisma.FinancialImportGetPayload<{
+  include: ReturnType<typeof include>;
+}>;
 type Entry = Batch["entries"][number];
-const candidateInclude = {
-  importEntries: {
-    where: { import: { userId: FINANCE_USER_ID, status: "COMPLETED" as const } },
-    select: { sourceIdentifier: true },
-  },
-  transfer: {
-    include: {
-      transactions: {
-        where: { userId: FINANCE_USER_ID, account: { userId: FINANCE_USER_ID } },
-        include: { account: { select: accountSelect } },
+const candidateInclude = () =>
+  ({
+    importEntries: {
+      where: {
+        import: { userId: financeUserId(), status: "COMPLETED" as const },
+      },
+      select: { sourceIdentifier: true },
+    },
+    transfer: {
+      include: {
+        transactions: {
+          where: {
+            userId: financeUserId(),
+            account: { userId: financeUserId() },
+          },
+          include: { account: { select: accountSelect } },
+        },
       },
     },
-  },
-} satisfies Prisma.FinancialTransactionInclude;
-type CandidateRow = Prisma.FinancialTransactionGetPayload<{ include: typeof candidateInclude }>;
+  }) satisfies Prisma.FinancialTransactionInclude;
+type CandidateRow = Prisma.FinancialTransactionGetPayload<{
+  include: ReturnType<typeof candidateInclude>;
+}>;
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 const fingerprint = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -69,10 +86,21 @@ const financialKey = (row: ImportReview) => {
   try {
     amount = decimalAmount(amount, true);
   } catch {}
-  return fingerprint([row.date, normalizedText(row.description), amount, row.currency]);
+  return fingerprint([
+    row.date,
+    normalizedText(row.description),
+    amount,
+    row.currency,
+  ]);
 };
 const sourceFingerprint = (row: ImportReview) =>
-  fingerprint([row.date, normalizedText(row.description), row.amount, row.currency, row.reference]);
+  fingerprint([
+    row.date,
+    normalizedText(row.description),
+    row.amount,
+    row.currency,
+    row.reference,
+  ]);
 function original(entry: Entry) {
   const value = entry.originalData as { cells?: unknown; line?: unknown };
   return {
@@ -82,25 +110,34 @@ function original(entry: Entry) {
 }
 async function findBatch(db: DB, id: number) {
   const batch = await db.financialImport.findFirst({
-    where: { id, userId: FINANCE_USER_ID, account: { userId: FINANCE_USER_ID } },
-    include,
+    where: {
+      id,
+      userId: financeUserId(),
+      account: { userId: financeUserId() },
+    },
+    include: include(),
   });
-  if (!batch) throw new FinanceValidationError("Statement import not found.", 404);
+  if (!batch)
+    throw new FinanceValidationError("Statement import not found.", 404);
   return batch;
 }
 async function references(db: DB) {
   const accounts = await db.financialAccount.findMany({
-    where: { userId: FINANCE_USER_ID },
+    where: { userId: financeUserId() },
     select: accountSelect,
   });
   const categories = await db.financeCategory.findMany({
-    where: { userId: FINANCE_USER_ID },
+    where: { userId: financeUserId() },
     select: categorySelect,
   });
   return { accounts, categories };
 }
 function checkRevision(batch: Batch, value: unknown) {
-  if (typeof value !== "number" || !Number.isInteger(value) || value !== batch.revision)
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value !== batch.revision
+  )
     throw new FinanceValidationError(
       "This import changed since you opened it. Reload it before saving or importing.",
       409,
@@ -122,7 +159,7 @@ async function candidates(
   const priorScope = {
     id: { not: entry.id },
     import: {
-      userId: FINANCE_USER_ID,
+      userId: financeUserId(),
       accountId: batch.accountId,
       OR: [{ status: "COMPLETED" as const }, { id: batch.id }],
     },
@@ -133,14 +170,14 @@ async function candidates(
     row.reference && row.reference.length <= 200
       ? await db.financialImportEntry.findMany({
           where: { ...priorScope, sourceIdentifier: row.reference },
-          include: { transaction: { include: candidateInclude } },
+          include: { transaction: { include: candidateInclude() } },
           take: 21,
         })
       : [];
   const byFingerprint = entry.rowFingerprint
     ? await db.financialImportEntry.findMany({
         where: { ...priorScope, rowFingerprint: entry.rowFingerprint },
-        include: { transaction: { include: candidateInclude } },
+        include: { transaction: { include: candidateInclude() } },
         take: batch.matchingOnly ? 200 : 21,
       })
     : [];
@@ -160,7 +197,7 @@ async function candidates(
   const nearby = conditions.length
     ? await db.financialTransaction.findMany({
         where: {
-          userId: FINANCE_USER_ID,
+          userId: financeUserId(),
           accountId: batch.accountId,
           excludedAmount: 0,
           amount,
@@ -175,7 +212,7 @@ async function candidates(
               }
             : { OR: conditions }),
         },
-        include: candidateInclude,
+        include: candidateInclude(),
         orderBy: [{ occurredOn: "desc" }, { id: "desc" }],
         take: batch.matchingOnly ? 1000 : 21,
       })
@@ -185,43 +222,54 @@ async function candidates(
     const selected = await db.financialTransaction.findFirst({
       where: {
         id: row.matchId,
-        userId: FINANCE_USER_ID,
+        userId: financeUserId(),
         accountId: batch.accountId,
         excludedAmount: 0,
         amount,
         currency: row.currency,
       },
-      include: candidateInclude,
+      include: candidateInclude(),
     });
     if (selected) nearby.push(selected);
   }
   const sourceIds: number[] = [],
-    rows = new Map<number, { row: CandidateRow; confidence: ImportCandidate["confidence"] }>();
+    rows = new Map<
+      number,
+      { row: CandidateRow; confidence: ImportCandidate["confidence"] }
+    >();
   for (const item of prior) {
     const transaction = item.transaction;
     if (
       !transaction ||
-      transaction.userId !== FINANCE_USER_ID ||
+      transaction.userId !== financeUserId() ||
       transaction.accountId !== batch.accountId
     )
       continue;
     const sameId = !!row.reference && item.sourceIdentifier === row.reference;
     if (sameId) sourceIds.push(transaction.id);
-    rows.set(transaction.id, { row: transaction, confidence: sameId ? "SOURCE_ID" : "EXACT" });
+    rows.set(transaction.id, {
+      row: transaction,
+      confidence: sameId ? "SOURCE_ID" : "EXACT",
+    });
   }
   for (const transaction of nearby) {
     if (rows.has(transaction.id)) continue;
     const differentReference =
       !!row.reference &&
       transaction.importEntries.some(
-        (item) => item.sourceIdentifier && item.sourceIdentifier !== row.reference,
+        (item) =>
+          item.sourceIdentifier && item.sourceIdentifier !== row.reference,
       );
     const exact =
       !differentReference &&
       transaction.occurredOn.toISOString().slice(0, 10) === row.date &&
-      normalizedText(transaction.description) === normalizedText(row.description) &&
+      normalizedText(transaction.description) ===
+        normalizedText(row.description) &&
       (!row.type || row.type === transaction.type);
-    rows.set(transaction.id, { row: transaction, confidence: exact ? "EXACT" : "POSSIBLE" });
+    rows.set(transaction.id, {
+      row: transaction,
+      confidence: exact ? "EXACT" : "POSSIBLE",
+    });
   }
   if (batch.matchingOnly) {
     for (const [id, item] of rows)
@@ -229,7 +277,9 @@ async function candidates(
         item.row.amount.toFixed(4) !== amount ||
         item.row.currency !== row.currency ||
         !(
-          amount.startsWith("-") ? ["EXPENSE", "TRANSFER"] : ["INCOME", "REFUND", "TRANSFER"]
+          amount.startsWith("-")
+            ? ["EXPENSE", "TRANSFER"]
+            : ["INCOME", "REFUND", "TRANSFER"]
         ).includes(item.row.type)
       )
         rows.delete(id);
@@ -237,7 +287,8 @@ async function candidates(
   const ordered = [...rows.values()].sort(
     (a, b) =>
       Number(b.row.id === row.matchId) - Number(a.row.id === row.matchId) ||
-      Number(b.confidence === "SOURCE_ID") - Number(a.confidence === "SOURCE_ID") ||
+      Number(b.confidence === "SOURCE_ID") -
+        Number(a.confidence === "SOURCE_ID") ||
       (batch.matchingOnly
         ? Math.abs(a.row.occurredOn.getTime() - Date.parse(row.date)) -
           Math.abs(b.row.occurredOn.getTime() - Date.parse(row.date))
@@ -245,21 +296,24 @@ async function candidates(
   );
   return {
     sourceIds,
-    items: ordered.slice(0, batch.matchingOnly ? 1000 : 40).map(({ row: item, confidence }) => ({
-      id: item.id,
-      date: item.occurredOn.toISOString().slice(0, 10),
-      description: item.description,
-      amount: item.amount.toFixed(4),
-      currency: item.currency,
-      type: item.type,
-      source: item.source,
-      confidence,
-      otherAccount:
-        item.transfer?.userId === FINANCE_USER_ID
-          ? (item.transfer.transactions.find((leg) => leg.accountId !== batch.accountId)?.account
-              .name ?? null)
-          : null,
-    })),
+    items: ordered
+      .slice(0, batch.matchingOnly ? 1000 : 40)
+      .map(({ row: item, confidence }) => ({
+        id: item.id,
+        date: item.occurredOn.toISOString().slice(0, 10),
+        description: item.description,
+        amount: item.amount.toFixed(4),
+        currency: item.currency,
+        type: item.type,
+        source: item.source,
+        confidence,
+        otherAccount:
+          item.transfer?.userId === financeUserId()
+            ? (item.transfer.transactions.find(
+                (leg) => leg.accountId !== batch.accountId,
+              )?.account.name ?? null)
+            : null,
+      })),
   };
 }
 function compatible(row: ImportReview, candidate: ImportCandidate) {
@@ -299,7 +353,14 @@ async function analyze(
     };
   const row = reviewInput(entry.normalized);
   if (batch.status === "COMPLETED" && !batch.matchingOnly)
-    return { ...base, review: row, errors: [], warnings: [], candidates: [], duplicateOf: null };
+    return {
+      ...base,
+      review: row,
+      errors: [],
+      warnings: [],
+      candidates: [],
+      duplicateOf: null,
+    };
   const errors: string[] = [],
     warnings: string[] = [];
   if (batch.matchingOnly) {
@@ -313,10 +374,14 @@ async function analyze(
         row,
       );
     } catch (error) {
-      errors.push(error instanceof Error ? error.message : "Invalid statement row.");
+      errors.push(
+        error instanceof Error ? error.message : "Invalid statement row.",
+      );
     }
     if (base.action !== "MATCH")
-      errors.push("Every statement row must be matched; rows cannot be created or skipped.");
+      errors.push(
+        "Every statement row must be matched; rows cannot be created or skipped.",
+      );
     if (
       batch.periodStart &&
       batch.periodEnd &&
@@ -340,9 +405,17 @@ async function analyze(
   if (!row.description || row.description.length > 300)
     errors.push("Description must contain 1 to 300 characters.");
   if (!validCurrency(row.currency) || row.currency !== batch.account.currency)
-    errors.push(`Use the settled amount in this account's currency (${batch.account.currency}).`);
-  if (row.counterparty.length > 200 || row.notes.length > 2000 || row.reference.length > 200)
-    errors.push("Counterparty/reference must be at most 200 characters and notes at most 2,000.");
+    errors.push(
+      `Use the settled amount in this account's currency (${batch.account.currency}).`,
+    );
+  if (
+    row.counterparty.length > 200 ||
+    row.notes.length > 2000 ||
+    row.reference.length > 200
+  )
+    errors.push(
+      "Counterparty/reference must be at most 200 characters and notes at most 2,000.",
+    );
   const found = await candidates(db, batch, entry, row);
   if (found.items.length)
     warnings.push(
@@ -352,15 +425,22 @@ async function analyze(
     warnings.push(
       `This resembles another row in this CSV (row ${duplicateOf}). Skip a duplicate or confirm a separate movement.`,
     );
-  const possibleTransfer = /\b(payment|paiement|transfer|virement|interac|etransfer)\b/i.test(
-    row.description,
-  );
+  const possibleTransfer =
+    /\b(payment|paiement|transfer|virement|interac|etransfer)\b/i.test(
+      row.description,
+    );
   if (possibleTransfer && row.type !== "TRANSFER")
     warnings.push(
       "This may be a transfer or bill payment. Confirm the type before creating a transaction.",
     );
-  if (batch.account.type === "CREDIT_CARD" && !row.amount.startsWith("-") && row.type === "INCOME")
-    warnings.push("A card inflow may be a payment or refund rather than income. Confirm its type.");
+  if (
+    batch.account.type === "CREDIT_CARD" &&
+    !row.amount.startsWith("-") &&
+    row.type === "INCOME"
+  )
+    warnings.push(
+      "A card inflow may be a payment or refund rather than income. Confirm its type.",
+    );
   let action = base.action;
   if (defaults) {
     const exact = found.items.filter(
@@ -371,8 +451,11 @@ async function analyze(
       action = "MATCH";
       row.matchId = exact[0].id;
       row.type = exact[0].type;
-      if (row.type === "TRANSFER" || row.type === "ADJUSTMENT") row.categoryId = null;
-    } else action = !errors.length && row.type && !warnings.length ? "CREATE" : "REVIEW";
+      if (row.type === "TRANSFER" || row.type === "ADJUSTMENT")
+        row.categoryId = null;
+    } else
+      action =
+        !errors.length && row.type && !warnings.length ? "CREATE" : "REVIEW";
   }
   if (!row.type)
     errors.push(
@@ -380,36 +463,57 @@ async function analyze(
     );
   if (row.type === "EXPENSE" && !row.amount.startsWith("-"))
     errors.push("Expenses must reduce the account balance (negative amount).");
-  if ((row.type === "INCOME" || row.type === "REFUND") && row.amount.startsWith("-"))
-    errors.push("Income and refunds must increase the account balance (positive amount).");
-  if (row.categoryId !== null && !refs.categories.some((item) => item.id === row.categoryId))
+  if (
+    (row.type === "INCOME" || row.type === "REFUND") &&
+    row.amount.startsWith("-")
+  )
+    errors.push(
+      "Income and refunds must increase the account balance (positive amount).",
+    );
+  if (
+    row.categoryId !== null &&
+    !refs.categories.some((item) => item.id === row.categoryId)
+  )
     errors.push("Choose a category belonging to you.");
   if (action === "CREATE") {
     if (row.type && ["INCOME", "EXPENSE", "REFUND"].includes(row.type)) {
       const kind = row.type === "INCOME" ? "INCOME" : "EXPENSE";
       if (
         !refs.categories.some(
-          (item) => item.id === row.categoryId && item.active && item.type === kind,
+          (item) =>
+            item.id === row.categoryId && item.active && item.type === kind,
         )
       )
         errors.push(`Choose an active ${kind.toLowerCase()} category.`);
     } else if (row.categoryId !== null)
-      errors.push("Transfers and adjustments do not use income/expense categories.");
+      errors.push(
+        "Transfers and adjustments do not use income/expense categories.",
+      );
     if (row.type === "TRANSFER") {
       const other = refs.accounts.find(
-        (item) => item.id === row.otherAccountId && item.active && item.id !== batch.accountId,
+        (item) =>
+          item.id === row.otherAccountId &&
+          item.active &&
+          item.id !== batch.accountId,
       );
       if (!other)
-        errors.push("Choose a different active owned account for the other side of the transfer.");
+        errors.push(
+          "Choose a different active owned account for the other side of the transfer.",
+        );
       if (other && (other.currency !== row.currency || row.otherAmount)) {
         try {
           const otherAmount = decimalAmount(row.otherAmount);
-          if (other.currency === row.currency && otherAmount !== row.amount.replace(/^-/, ""))
+          if (
+            other.currency === row.currency &&
+            otherAmount !== row.amount.replace(/^-/, "")
+          )
             errors.push(
               "A same-currency transfer must move the same amount on both sides. Record fees separately.",
             );
         } catch {
-          errors.push("Enter the positive amount on the other account, in its currency.");
+          errors.push(
+            "Enter the positive amount on the other account, in its currency.",
+          );
         }
       }
     } else if (row.otherAccountId !== null || row.otherAmount)
@@ -418,24 +522,36 @@ async function analyze(
       errors.push(
         "This source identifier was already imported. Match its transaction or skip; do not create another movement with the same identifier.",
       );
-    else if ((found.items.length || duplicateOf !== null) && !row.allowDuplicate)
+    else if (
+      (found.items.length || duplicateOf !== null) &&
+      !row.allowDuplicate
+    )
       errors.push(
         "Resolve the possible duplicate: match, skip, or confirm that this is a separate transaction.",
       );
   }
   if (action === "MATCH") {
     const selected = found.items.find((item) => item.id === row.matchId);
-    if ((!batch.matchingOnly || row.matchId) && (!selected || !compatible(row, selected)))
+    if (
+      (!batch.matchingOnly || row.matchId) &&
+      (!selected || !compatible(row, selected))
+    )
       errors.push(
         "Select an owned transaction on this account with the same signed amount, currency and type.",
       );
-    if (row.matchId && found.sourceIds.length && !found.sourceIds.includes(row.matchId))
+    if (
+      row.matchId &&
+      found.sourceIds.length &&
+      !found.sourceIds.includes(row.matchId)
+    )
       errors.push(
         "This source identifier already refers to another transaction. Use that transaction or skip the row.",
       );
   }
   if (action === "REVIEW")
-    errors.push("Choose create, link existing, or skip after reviewing this row.");
+    errors.push(
+      "Choose create, link existing, or skip after reviewing this row.",
+    );
   return {
     ...base,
     action,
@@ -449,7 +565,11 @@ async function analyze(
     duplicateOf,
   };
 }
-async function serialize(db: DB, batch: Batch, defaults = false): Promise<ImportBatch> {
+async function serialize(
+  db: DB,
+  batch: Batch,
+  defaults = false,
+): Promise<ImportBatch> {
   const refs = await references(db),
     rows: ImportRow[] = [],
     first = new Map<string, number>(),
@@ -458,13 +578,19 @@ async function serialize(db: DB, batch: Batch, defaults = false): Promise<Import
     const review = entry.normalized as unknown as ImportReview | null;
     const key = review ? financialKey(review) : null,
       duplicateOf = review?.reference
-        ? (identifiers.get(review.reference) ?? (key ? (first.get(key) ?? null) : null))
+        ? (identifiers.get(review.reference) ??
+          (key ? (first.get(key) ?? null) : null))
         : key
           ? (first.get(key) ?? null)
           : null;
-    if (review?.reference && entry.action !== "SKIP" && !identifiers.has(review.reference))
+    if (
+      review?.reference &&
+      entry.action !== "SKIP" &&
+      !identifiers.has(review.reference)
+    )
       identifiers.set(review.reference, entry.rowNumber ?? 0);
-    if (key && entry.action !== "SKIP" && !first.has(key)) first.set(key, entry.rowNumber ?? 0);
+    if (key && entry.action !== "SKIP" && !first.has(key))
+      first.set(key, entry.rowNumber ?? 0);
     rows.push(await analyze(db, batch, entry, refs, duplicateOf, defaults));
   }
   return {
@@ -487,10 +613,13 @@ async function serialize(db: DB, batch: Batch, defaults = false): Promise<Import
   };
 }
 export async function getStatement(id: number) {
-  return prisma.$transaction(async (db) => serialize(db, await findBatch(db, id)), {
-    isolationLevel: "RepeatableRead",
-    timeout: 60000,
-  });
+  return prisma.$transaction(
+    async (db) => serialize(db, await findBatch(db, id)),
+    {
+      isolationLevel: "RepeatableRead",
+      timeout: 60000,
+    },
+  );
 }
 export async function createStatement(
   accountId: number,
@@ -517,22 +646,32 @@ export async function createStatement(
               },
               async () => {
                 const account = await db.financialAccount.findFirst({
-                  where: { id: accountId, userId: FINANCE_USER_ID, active: true },
+                  where: {
+                    id: accountId,
+                    userId: financeUserId(),
+                    active: true,
+                  },
                 });
                 if (!account)
                   throw new FinanceValidationError(
                     "Choose an active statement account belonging to you.",
                   );
                 const existing = await db.financialImport.findFirst({
-                  where: { userId: FINANCE_USER_ID, accountId, fingerprint: file.contentHash },
-                  include,
+                  where: {
+                    userId: financeUserId(),
+                    accountId,
+                    fingerprint: file.contentHash,
+                  },
+                  include: include(),
                 });
                 if (existing) {
                   if (
                     period &&
                     existing.periodStart &&
-                    (existing.periodStart.toISOString().slice(0, 10) !== period.periodStart ||
-                      existing.periodEnd?.toISOString().slice(0, 10) !== period.periodEnd)
+                    (existing.periodStart.toISOString().slice(0, 10) !==
+                      period.periodStart ||
+                      existing.periodEnd?.toISOString().slice(0, 10) !==
+                        period.periodEnd)
                   )
                     throw new FinanceValidationError(
                       "This file was already uploaded for a different statement period.",
@@ -542,12 +681,14 @@ export async function createStatement(
                 }
                 const batch = await db.financialImport.create({
                   data: {
-                    userId: FINANCE_USER_ID,
+                    userId: financeUserId(),
                     accountId,
                     fingerprint: file.contentHash,
                     ...(period
                       ? {
-                          periodStart: new Date(`${period.periodStart}T00:00:00Z`),
+                          periodStart: new Date(
+                            `${period.periodStart}T00:00:00Z`,
+                          ),
                           periodEnd: new Date(`${period.periodEnd}T00:00:00Z`),
                           matchingOnly: true,
                           mapping: json(FIXED_STATEMENT_MAPPING),
@@ -565,7 +706,9 @@ export async function createStatement(
                         ...(period
                           ? {
                               action: "MATCH",
-                              normalized: json(fixedReview(row.cells, account.currency)),
+                              normalized: json(
+                                fixedReview(row.cells, account.currency),
+                              ),
                             }
                           : {}),
                       })),
@@ -574,18 +717,23 @@ export async function createStatement(
                 });
                 await db.financialDocument.create({
                   data: {
-                    userId: FINANCE_USER_ID,
+                    userId: financeUserId(),
                     accountId,
                     importId: batch.id,
                     type:
-                      account.type === "CREDIT_CARD" ? "CREDIT_CARD_STATEMENT" : "BANK_STATEMENT",
+                      account.type === "CREDIT_CARD"
+                        ? "CREDIT_CARD_STATEMENT"
+                        : "BANK_STATEMENT",
                     storageKey: key!,
                     originalName: file.originalName,
                     mimeType: file.mimeType,
                     byteSize: file.buffer.length,
                   },
                 });
-                return { batch: await serialize(db, await findBatch(db, batch.id)), reused: false };
+                return {
+                  batch: await serialize(db, await findBatch(db, batch.id)),
+                  reused: false,
+                };
               },
             );
           },
@@ -594,12 +742,18 @@ export async function createStatement(
         adopted = !result.reused;
         return result;
       } catch (error) {
-        const code = error && typeof error === "object" && "code" in error ? error.code : null;
+        const code =
+          error && typeof error === "object" && "code" in error
+            ? error.code
+            : null;
         if (attempt < 2 && (code === "P2034" || code === "P2002")) continue;
         throw error;
       }
     }
-    throw new FinanceValidationError("Could not create the import. Please retry.", 503);
+    throw new FinanceValidationError(
+      "Could not create the import. Please retry.",
+      503,
+    );
   } finally {
     if (key && !adopted) await removeReceiptFile(key);
   }
@@ -612,7 +766,10 @@ async function saveStatementMatches(db: DB, batch: Batch) {
   for (const entry of batch.entries) {
     const checked = await analyze(db, batch, entry, refs, null);
     if (checked.errors.length)
-      throw new FinanceValidationError(`Row ${entry.rowNumber}: ${checked.errors.join(" ")}`, 409);
+      throw new FinanceValidationError(
+        `Row ${entry.rowNumber}: ${checked.errors.join(" ")}`,
+        409,
+      );
     const row = checked.review!;
     if (row.matchId && selectedIds.has(row.matchId))
       throw new FinanceValidationError(
@@ -626,7 +783,7 @@ async function saveStatementMatches(db: DB, batch: Batch) {
   for (const { entry, row } of checkedRows) {
     const links = await db.financialMatch.findMany({
       where: {
-        userId: FINANCE_USER_ID,
+        userId: financeUserId(),
         importEntryId: entry.id,
         kind: "STATEMENT",
         status: "CONFIRMED",
@@ -647,7 +804,10 @@ async function saveStatementMatches(db: DB, batch: Batch) {
       });
       changed = true;
     }
-    if (row.matchId && !links.some((link) => link.transactionId === row.matchId)) {
+    if (
+      row.matchId &&
+      !links.some((link) => link.transactionId === row.matchId)
+    ) {
       await writeMatch(db, {
         kind: "STATEMENT",
         sourceId: entry.id,
@@ -670,7 +830,10 @@ async function saveStatementMatches(db: DB, batch: Batch) {
     if (entry.transactionId !== row.matchId) {
       await db.financialImportEntry.update({
         where: { id: entry.id },
-        data: { transactionId: row.matchId, sourceIdentifier: row.reference || null },
+        data: {
+          transactionId: row.matchId,
+          sourceIdentifier: row.reference || null,
+        },
       });
       changed = true;
     }
@@ -687,7 +850,9 @@ async function saveStatementMatches(db: DB, batch: Batch) {
 export async function updateStatement(id: number, value: unknown) {
   const body = strictObject(value, ["expectedRevision", "mapping", "rows"]);
   if ((body.mapping === undefined) === (body.rows === undefined))
-    throw new FinanceValidationError("Save either column mapping or reviewed rows.");
+    throw new FinanceValidationError(
+      "Save either column mapping or reviewed rows.",
+    );
   return prisma.$transaction(
     async (db) => {
       return auditedCommand(
@@ -704,13 +869,18 @@ export async function updateStatement(id: number, value: unknown) {
           let batch = await findBatch(db, id);
           checkRevision(batch, body.expectedRevision);
           if (batch.status !== "DRAFT" && !batch.matchingOnly)
-            throw new FinanceValidationError("Completed imports are read-only.", 409);
+            throw new FinanceValidationError(
+              "Completed imports are read-only.",
+              409,
+            );
           if (batch.matchingOnly && body.mapping !== undefined)
             throw new FinanceValidationError(
               "The four statement columns are fixed; select the matching records instead.",
             );
           if (body.mapping !== undefined) {
-            const width = Array.isArray(batch.headers) ? batch.headers.length : 0,
+            const width = Array.isArray(batch.headers)
+                ? batch.headers.length
+                : 0,
               mapping = mappingInput(body.mapping, width),
               refs = await references(db);
             for (const [categoryId, kind] of [
@@ -720,25 +890,34 @@ export async function updateStatement(id: number, value: unknown) {
               if (
                 categoryId !== null &&
                 !refs.categories.some(
-                  (item) => item.id === categoryId && item.type === kind && item.active,
+                  (item) =>
+                    item.id === categoryId && item.type === kind && item.active,
                 )
               )
                 throw new FinanceValidationError(
                   "Choose active default categories belonging to you.",
                 );
             for (const entry of batch.entries) {
-              const review = mappedReview(original(entry).cells, mapping, batch.account.currency);
+              const review = mappedReview(
+                original(entry).cells,
+                mapping,
+                batch.account.currency,
+              );
               if (
                 mapping.categoryColumn !== null &&
                 review.type &&
                 ["INCOME", "EXPENSE", "REFUND"].includes(review.type)
               ) {
-                const name = normalizedText(original(entry).cells[mapping.categoryColumn] ?? ""),
+                const name = normalizedText(
+                    original(entry).cells[mapping.categoryColumn] ?? "",
+                  ),
                   kind = review.type === "INCOME" ? "INCOME" : "EXPENSE";
                 review.categoryId =
                   refs.categories.find(
                     (item) =>
-                      item.type === kind && item.active && normalizedText(item.name) === name,
+                      item.type === kind &&
+                      item.active &&
+                      normalizedText(item.name) === name,
                   )?.id ?? null;
               }
               await db.financialImportEntry.update({
@@ -752,7 +931,7 @@ export async function updateStatement(id: number, value: unknown) {
               });
             }
             await db.financialImport.update({
-              where: { id, userId: FINANCE_USER_ID },
+              where: { id, userId: financeUserId() },
               data: { mapping: json(mapping), revision: { increment: 1 } },
             });
             batch = await findBatch(db, id);
@@ -764,18 +943,30 @@ export async function updateStatement(id: number, value: unknown) {
               });
             return preview;
           }
-          if (!Array.isArray(body.rows) || !body.rows.length || body.rows.length > MAX_CSV_ROWS)
-            throw new FinanceValidationError("Provide 1 to 1,000 reviewed rows.");
+          if (
+            !Array.isArray(body.rows) ||
+            !body.rows.length ||
+            body.rows.length > MAX_CSV_ROWS
+          )
+            throw new FinanceValidationError(
+              "Provide 1 to 1,000 reviewed rows.",
+            );
           const seen = new Set<number>();
           for (const value of body.rows) {
             const item = strictObject(value, ["id", "action", "review"]),
               rowId = statementId(item.id);
-            if (seen.has(rowId) || !batch.entries.some((entry) => entry.id === rowId))
+            if (
+              seen.has(rowId) ||
+              !batch.entries.some((entry) => entry.id === rowId)
+            )
               throw new FinanceValidationError(
                 "A reviewed row is repeated or does not belong to this import.",
               );
             seen.add(rowId);
-            if (typeof item.action !== "string" || !Object.hasOwn(IMPORT_ACTIONS, item.action))
+            if (
+              typeof item.action !== "string" ||
+              !Object.hasOwn(IMPORT_ACTIONS, item.action)
+            )
               throw new FinanceValidationError("Choose a valid import action.");
             const review = reviewInput(item.review);
             if (batch.matchingOnly) {
@@ -801,10 +992,11 @@ export async function updateStatement(id: number, value: unknown) {
             });
           }
           await db.financialImport.update({
-            where: { id, userId: FINANCE_USER_ID },
+            where: { id, userId: financeUserId() },
             data: { revision: { increment: 1 } },
           });
-          if (batch.matchingOnly) await saveStatementMatches(db, await findBatch(db, id));
+          if (batch.matchingOnly)
+            await saveStatementMatches(db, await findBatch(db, id));
           return serialize(db, await findBatch(db, id));
         },
       );
@@ -818,7 +1010,11 @@ async function createMovement(db: DB, batch: Batch, row: ImportReview) {
   const other =
     row.type === "TRANSFER"
       ? await db.financialAccount.findFirst({
-          where: { id: row.otherAccountId!, userId: FINANCE_USER_ID, active: true },
+          where: {
+            id: row.otherAccountId!,
+            userId: financeUserId(),
+            active: true,
+          },
         })
       : null;
   const incomingTransfer = row.type === "TRANSFER" && !negative;
@@ -836,11 +1032,18 @@ async function createMovement(db: DB, batch: Batch, row: ImportReview) {
             : absolute,
       currency: incomingTransfer ? other!.currency : row.currency,
       accountId: incomingTransfer ? other!.id : batch.accountId,
-      categoryId: row.type === "TRANSFER" || row.type === "ADJUSTMENT" ? null : row.categoryId,
+      categoryId:
+        row.type === "TRANSFER" || row.type === "ADJUSTMENT"
+          ? null
+          : row.categoryId,
       counterparty: row.counterparty || null,
       notes: row.notes || null,
       destinationAccountId:
-        row.type === "TRANSFER" ? (incomingTransfer ? batch.accountId : other!.id) : null,
+        row.type === "TRANSFER"
+          ? incomingTransfer
+            ? batch.accountId
+            : other!.id
+          : null,
       destinationAmount:
         row.type === "TRANSFER"
           ? incomingTransfer
@@ -853,13 +1056,17 @@ async function createMovement(db: DB, batch: Batch, row: ImportReview) {
   );
   const ids = [
     result.transaction.id,
-    ...(result.transaction.transfer ? [result.transaction.transfer.transactionId] : []),
+    ...(result.transaction.transfer
+      ? [result.transaction.transfer.transactionId]
+      : []),
   ];
   await db.financialTransaction.updateMany({
-    where: { id: { in: ids }, userId: FINANCE_USER_ID },
+    where: { id: { in: ids }, userId: financeUserId() },
     data: { source: "IMPORTED" },
   });
-  return incomingTransfer ? result.transaction.transfer!.transactionId : result.transaction.id;
+  return incomingTransfer
+    ? result.transaction.transfer!.transactionId
+    : result.transaction.id;
 }
 export async function commitStatement(id: number, value: unknown) {
   const body = strictObject(value, ["expectedRevision"]);
@@ -885,7 +1092,8 @@ export async function commitStatement(id: number, value: unknown) {
               if (batch.matchingOnly) {
                 if (
                   !batch.entries.some(
-                    (entry) => (entry.normalized as unknown as ImportReview)?.matchId,
+                    (entry) =>
+                      (entry.normalized as unknown as ImportReview)?.matchId,
                   )
                 )
                   throw new FinanceValidationError(
@@ -897,18 +1105,27 @@ export async function commitStatement(id: number, value: unknown) {
                     where: { id },
                     data: { revision: { increment: 1 } },
                   });
-                return { batch: await serialize(db, await findBatch(db, id)), replayed: !changed };
+                return {
+                  batch: await serialize(db, await findBatch(db, id)),
+                  replayed: !changed,
+                };
               }
               if (!batch.account.active)
-                throw new FinanceValidationError("Reactivate this account before importing.", 409);
+                throw new FinanceValidationError(
+                  "Reactivate this account before importing.",
+                  409,
+                );
               if (!batch.mapping)
-                throw new FinanceValidationError("Map and review the CSV before importing.");
+                throw new FinanceValidationError(
+                  "Map and review the CSV before importing.",
+                );
               const refs = await references(db),
                 first = new Map<string, number>();
               // Recheck row-by-row inside the same transaction, including earlier rows just created.
               for (const entry of batch.entries) {
                 if (entry.action === "SKIP") continue;
-                const review = entry.normalized as unknown as ImportReview | null;
+                const review =
+                  entry.normalized as unknown as ImportReview | null;
                 if (!review)
                   throw new FinanceValidationError(
                     `Row ${entry.rowNumber}: map columns before importing.`,
@@ -916,7 +1133,13 @@ export async function commitStatement(id: number, value: unknown) {
                 const key = financialKey(review),
                   duplicateOf = first.get(key) ?? null;
                 if (!first.has(key)) first.set(key, entry.rowNumber ?? 0);
-                const checked = await analyze(db, batch, entry, refs, duplicateOf);
+                const checked = await analyze(
+                  db,
+                  batch,
+                  entry,
+                  refs,
+                  duplicateOf,
+                );
                 if (checked.errors.length)
                   throw new FinanceValidationError(
                     `Row ${entry.rowNumber}: ${checked.errors.join(" ")}`,
@@ -924,7 +1147,9 @@ export async function commitStatement(id: number, value: unknown) {
                   );
                 const row = checked.review!;
                 const transactionId =
-                  checked.action === "MATCH" ? row.matchId! : await createMovement(db, batch, row);
+                  checked.action === "MATCH"
+                    ? row.matchId!
+                    : await createMovement(db, batch, row);
                 await db.financialImportEntry.update({
                   where: { id: entry.id },
                   data: {
@@ -953,24 +1178,41 @@ export async function commitStatement(id: number, value: unknown) {
                   });
               }
               await db.financialImport.update({
-                where: { id, userId: FINANCE_USER_ID },
-                data: { status: "COMPLETED", completedAt: new Date(), revision: { increment: 1 } },
+                where: { id, userId: financeUserId() },
+                data: {
+                  status: "COMPLETED",
+                  completedAt: new Date(),
+                  revision: { increment: 1 },
+                },
               });
-              return { batch: await serialize(db, await findBatch(db, id)), replayed: false };
+              return {
+                batch: await serialize(db, await findBatch(db, id)),
+                replayed: false,
+              };
             },
           );
         },
         { isolationLevel: "Serializable", timeout: 60000 },
       );
     } catch (error) {
-      const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? error.code
+          : null;
       if (attempt < 2 && (code === "P2034" || code === "P2002")) continue;
       throw error;
     }
   }
-  throw new FinanceValidationError("The statement could not be imported. Retry this batch.", 503);
+  throw new FinanceValidationError(
+    "The statement could not be imported. Retry this batch.",
+    503,
+  );
 }
-export async function deleteStatement(id: number, revision: unknown, documentOnly = false) {
+export async function deleteStatement(
+  id: number,
+  revision: unknown,
+  documentOnly = false,
+) {
   const keys = await prisma.$transaction(
     async (db) => {
       return auditedCommand(
@@ -981,7 +1223,9 @@ export async function deleteStatement(id: number, revision: unknown, documentOnl
           entityType: "statement",
           label: "Statement",
           id: id,
-          action: documentOnly ? "statement.document_removed" : "statement.deleted",
+          action: documentOnly
+            ? "statement.document_removed"
+            : "statement.deleted",
         },
         async () => {
           const batch = await findBatch(db, id);
@@ -993,17 +1237,20 @@ export async function deleteStatement(id: number, revision: unknown, documentOnl
             );
           await db.financialDocument.deleteMany({
             where: {
-              userId: FINANCE_USER_ID,
+              userId: financeUserId(),
               importId: id,
               type: { in: ["BANK_STATEMENT", "CREDIT_CARD_STATEMENT"] },
             },
           });
           if (documentOnly)
             await db.financialImport.update({
-              where: { id, userId: FINANCE_USER_ID },
+              where: { id, userId: financeUserId() },
               data: { revision: { increment: 1 } },
             });
-          else await db.financialImport.delete({ where: { id, userId: FINANCE_USER_ID } });
+          else
+            await db.financialImport.delete({
+              where: { id, userId: financeUserId() },
+            });
           return batch.documents.map((document) => document.storageKey);
         },
       );
@@ -1016,20 +1263,22 @@ export async function getStatementDocument(id: number) {
   const document = await prisma.financialDocument.findFirst({
     where: {
       importId: id,
-      userId: FINANCE_USER_ID,
-      import: { userId: FINANCE_USER_ID },
+      userId: financeUserId(),
+      import: { userId: financeUserId() },
       type: { in: ["BANK_STATEMENT", "CREDIT_CARD_STATEMENT"] },
     },
   });
-  if (!document) throw new FinanceValidationError("Original CSV not found.", 404);
+  if (!document)
+    throw new FinanceValidationError("Original CSV not found.", 404);
   return document;
 }
 export async function listStatements(params: URLSearchParams) {
   const where: Prisma.FinancialImportWhereInput = {
-    userId: FINANCE_USER_ID,
-    account: { userId: FINANCE_USER_ID },
+    userId: financeUserId(),
+    account: { userId: financeUserId() },
   };
-  if (params.get("account")) where.accountId = financeId(params.get("account")!);
+  if (params.get("account"))
+    where.accountId = financeId(params.get("account")!);
   if (params.get("status")) {
     if (!["DRAFT", "COMPLETED"].includes(params.get("status")!))
       throw new FinanceValidationError("Invalid import status.");
@@ -1045,7 +1294,9 @@ export async function listStatements(params: URLSearchParams) {
         where,
         include: {
           account: { select: accountSelect },
-          entries: { select: { action: true, transactionId: true, normalized: true } },
+          entries: {
+            select: { action: true, transactionId: true, normalized: true },
+          },
         },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: 20,
@@ -1061,7 +1312,9 @@ export async function listStatements(params: URLSearchParams) {
           completedAt: batch.completedAt?.toISOString() ?? null,
           periodStart: batch.periodStart?.toISOString().slice(0, 10) ?? null,
           periodEnd: batch.periodEnd?.toISOString().slice(0, 10) ?? null,
-          matchedCount: batch.entries.filter((row) => row.transactionId !== null).length,
+          matchedCount: batch.entries.filter(
+            (row) => row.transactionId !== null,
+          ).length,
           remainingCount: batch.entries.filter(
             (row) =>
               row.transactionId === null &&
@@ -1070,7 +1323,8 @@ export async function listStatements(params: URLSearchParams) {
           ).length,
           selectedCount: batch.entries.filter(
             (row) =>
-              row.transactionId !== null || !!(row.normalized as unknown as ImportReview)?.matchId,
+              row.transactionId !== null ||
+              !!(row.normalized as unknown as ImportReview)?.matchId,
           ).length,
           counts: batch.entries.reduce(
             (counts, row) => {

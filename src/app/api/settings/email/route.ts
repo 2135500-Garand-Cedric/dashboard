@@ -1,6 +1,8 @@
-import { requireOwner } from "@/lib/require-owner";
+import { currentUserId } from "@/lib/accounts/context.mjs";
+import { requirePermission } from "@/lib/accounts/access";
+import { moduleRequest } from "@/lib/accounts/module-request";
 import { prisma } from "@/lib/prisma";
-import { OWNER_DATABASE_USER_ID } from "@/lib/owner-policy";
+
 import { emailConfiguration } from "@/lib/email/resend.mjs";
 import {
   readEmailPreferences,
@@ -10,7 +12,11 @@ import {
 
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "private, no-store" };
-function result(settings: { enabled: boolean; recipient: string; revision: number }) {
+function result(settings: {
+  enabled: boolean;
+  recipient: string;
+  revision: number;
+}) {
   let configured = false;
   try {
     configured = !!emailConfiguration(process.env, {
@@ -44,20 +50,30 @@ function failure(error: unknown) {
   );
 }
 export async function GET(request: Request) {
-  const denied = await requireOwner(request);
+  const denied = await requirePermission("email.manage", request);
   if (denied) return denied;
-  try {
-    return result(await readEmailPreferences(prisma, OWNER_DATABASE_USER_ID));
-  } catch (error) {
-    return failure(error);
-  }
+  return moduleRequest(request, "email.manage", async () => {
+    try {
+      return result(await readEmailPreferences(prisma, currentUserId()));
+    } catch (error) {
+      return failure(error);
+    }
+  });
 }
 export async function PATCH(request: Request) {
-  const denied = await requireOwner(request);
+  const denied = await requirePermission("email.manage", request);
   if (denied) return denied;
-  try {
-    return result(await saveEmailPreferences(prisma, OWNER_DATABASE_USER_ID, await request.json()));
-  } catch (error) {
-    return failure(error);
-  }
+  return moduleRequest(request, "email.manage", async () => {
+    try {
+      return result(
+        await saveEmailPreferences(
+          prisma,
+          currentUserId(),
+          await request.json(),
+        ),
+      );
+    } catch (error) {
+      return failure(error);
+    }
+  });
 }

@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 
 import Link from "next/link";
 import { PlusIcon } from "@heroicons/react/24/outline";
@@ -13,7 +14,10 @@ import {
   type FinanceAccount,
   type FinanceCategory,
 } from "@/lib/finance/validation";
-import { TRANSACTION_TYPES, type TransactionPage } from "@/lib/finance/transactions";
+import {
+  TRANSACTION_TYPES,
+  type TransactionPage,
+} from "@/lib/finance/transactions";
 import {
   fieldClass,
   FinanceLoadError,
@@ -37,14 +41,34 @@ export default function TransactionHistory({
   view: "expenses" | "income" | "transfers";
 }) {
   const title =
-    view === "expenses" ? "Expenses" : view === "income" ? "Income history" : "Transfers";
+    view === "expenses"
+      ? "Expenses"
+      : view === "income"
+        ? "Income history"
+        : "Transfers";
   const singular =
-    view === "expenses" ? "expense" : view === "income" ? "income record" : "transfer";
+    view === "expenses"
+      ? "expense"
+      : view === "income"
+        ? "income record"
+        : "transfer";
   const base = `/finance/${view}`;
-  const { draft, setDraft, filters, setFilters, page, setPage, filtersOpen, setFiltersOpen } =
-    useHistoryFilters(emptyFilters);
-  const accounts = useFinanceData<{ accounts: FinanceAccount[] }>("/api/finance/accounts");
-  const categories = useFinanceData<{ categories: FinanceCategory[] }>("/api/finance/categories");
+  const {
+    draft,
+    setDraft,
+    filters,
+    setFilters,
+    page,
+    setPage,
+    filtersOpen,
+    setFiltersOpen,
+  } = useHistoryFilters(emptyFilters);
+  const accounts = useFinanceData<{ accounts: FinanceAccount[] }>(
+    "/api/finance/accounts",
+  );
+  const categories = useFinanceData<{ categories: FinanceCategory[] }>(
+    "/api/finance/categories",
+  );
   const params = new URLSearchParams({ page: String(page) });
   Object.entries(filters).forEach(([key, value]) => {
     if (value) params.set(key, value);
@@ -54,7 +78,9 @@ export default function TransactionHistory({
     params.delete("type");
     params.delete("category");
   }
-  const history = useFinanceData<TransactionPage>(`/api/finance/transactions?${params}`);
+  const history = useFinanceData<TransactionPage>(
+    `/api/finance/transactions?${params}`,
+  );
   const update = (key: keyof typeof draft, value: string) =>
     setDraft((previous) => ({ ...previous, [key]: value }));
   function apply(event: FormEvent) {
@@ -73,30 +99,40 @@ export default function TransactionHistory({
             filters={filters}
           />
           {view === "expenses" && (
-            <Link href="/finance/expenses/refunds/new" className={secondaryButton}>
-              Refund / reimbursement
-            </Link>
+            <Can capability="finance.create">
+              <Link
+                href="/finance/expenses/refunds/new"
+                className={secondaryButton}
+              >
+                Refund / reimbursement
+              </Link>
+            </Can>
           )}
-          <Link
-            href={`${base}/new`}
-            className={
-              view === "income" || view === "expenses"
-                ? `${secondaryButton} gap-2 ${view === "income" ? "!border-emerald-500/30" : "!border-rose-500/30"}`
-                : primaryButton
-            }
-          >
-            {(view === "income" || view === "expenses") && (
-              <PlusIcon
-                className={`h-4 w-4 ${view === "income" ? "text-emerald-400" : "text-rose-400"}`}
-                aria-hidden="true"
-              />
-            )}
-            Add {view === "income" ? "income" : singular}
-          </Link>
+          <Can capability="finance.create">
+            <Link
+              href={`${base}/new`}
+              className={
+                view === "income" || view === "expenses"
+                  ? `${secondaryButton} gap-2 ${view === "income" ? "!border-emerald-500/30" : "!border-rose-500/30"}`
+                  : primaryButton
+              }
+            >
+              {(view === "income" || view === "expenses") && (
+                <PlusIcon
+                  className={`h-4 w-4 ${view === "income" ? "text-emerald-400" : "text-rose-400"}`}
+                  aria-hidden="true"
+                />
+              )}
+              Add {view === "income" ? "income" : singular}
+            </Link>
+          </Can>
         </div>
       </div>
       <HistoryFilters open={filtersOpen}>
-        <form onSubmit={apply} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <form
+          onSubmit={apply}
+          className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
+        >
           <label className="space-y-1 sm:col-span-2">
             Search
             <input
@@ -139,7 +175,8 @@ export default function TransactionHistory({
                   .filter((category) => category.type === "EXPENSE")
                   .map((category) => (
                     <option key={category.id} value={category.id}>
-                      {category.name} ({category.type === "INCOME" ? "Income" : "Expense"})
+                      {category.name} (
+                      {category.type === "INCOME" ? "Income" : "Expense"})
                       {!category.active ? " (inactive)" : ""}
                     </option>
                   ))}
@@ -227,9 +264,15 @@ export default function TransactionHistory({
           }}
         />
       </HistoryFilters>
-      {accounts.error && <FinanceLoadError error={accounts.error} retry={accounts.retry} />}
-      {categories.error && <FinanceLoadError error={categories.error} retry={categories.retry} />}
-      {history.error && <FinanceLoadError error={history.error} retry={history.retry} />}
+      {accounts.error && (
+        <FinanceLoadError error={accounts.error} retry={accounts.retry} />
+      )}
+      {categories.error && (
+        <FinanceLoadError error={categories.error} retry={categories.retry} />
+      )}
+      {history.error && (
+        <FinanceLoadError error={history.error} retry={history.retry} />
+      )}
       {history.loading ? (
         <p role="status">Loading {view}…</p>
       ) : (
@@ -238,7 +281,11 @@ export default function TransactionHistory({
           <>
             <p className="text-sm text-gray-500">
               {history.data.total}{" "}
-              {history.data.total === 1 ? singular : view === "income" ? "income records" : view}
+              {history.data.total === 1
+                ? singular
+                : view === "income"
+                  ? "income records"
+                  : view}
             </p>
             {!history.data.transactions.length ? (
               <div className="card py-10 text-center">No {view} found.</div>
@@ -253,7 +300,11 @@ export default function TransactionHistory({
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm">
-                Page {page} of {Math.max(1, Math.ceil(history.data.total / history.data.pageSize))}
+                Page {page} of{" "}
+                {Math.max(
+                  1,
+                  Math.ceil(history.data.total / history.data.pageSize),
+                )}
               </p>
               <div className="flex gap-2">
                 <button

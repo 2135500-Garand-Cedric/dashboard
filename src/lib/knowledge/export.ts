@@ -1,9 +1,15 @@
+import { actorCan } from "@/lib/accounts/module-access.mjs";
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { folderRows } from "./folders";
 import { folderPath } from "./folder-tree";
 import { zipSync, strToU8 } from "fflate";
 import { prisma } from "@/lib/prisma";
-import { OWNER_DATABASE_USER_ID as owner } from "@/lib/owner-policy";
-import { workFileStore, documentHash, fileOperation } from "@/lib/work-management/files";
+
+import {
+  workFileStore,
+  documentHash,
+  fileOperation,
+} from "@/lib/work-management/files";
 import { WorkValidationError } from "@/lib/work-management/validation";
 import MarkdownIt from "markdown-it";
 import { markdown, articleIdFromHref } from "./markdown";
@@ -19,32 +25,44 @@ export function exportMarkdown(
   const mapped = (href: string) => {
     const id = articleIdFromHref(href),
       name = id ? names.get(id) : attachments.get(href);
-    return name ? name + (id ? href.replace(/^\/knowledge\/\d+/, "") : "") : null;
+    return name
+      ? name + (id ? href.replace(/^\/knowledge\/\d+/, "") : "")
+      : null;
   };
   let replacements: { start: number; end: number; value: string }[] = [];
   for (const name of ["link", "image"]) {
-    const original = parser.inline.ruler.getRules("").find((rule) => rule.name === name)!;
+    const original = parser.inline.ruler
+      .getRules("")
+      .find((rule) => rule.name === name)!;
     parser.inline.ruler.at(name, (state, silent) => {
       const start = state.pos;
       const matched = original(state, silent);
       if (!matched || silent) return matched;
       const source = state.src.slice(start, state.pos);
       const destinations = [
-        ...source.matchAll(/\]\(\s*<?(\/(?:knowledge|api\/knowledge)\/[^\s)>]+)>?(?:\s|\))/g),
+        ...source.matchAll(
+          /\]\(\s*<?(\/(?:knowledge|api\/knowledge)\/[^\s)>]+)>?(?:\s|\))/g,
+        ),
       ];
       const destination = destinations[destinations.length - 1];
       if (destination) {
         const href = destination[1],
           value = mapped(href);
         if (value) {
-          const position = start + destination.index! + destination[0].indexOf(href);
-          replacements.push({ start: position, end: position + href.length, value });
+          const position =
+            start + destination.index! + destination[0].indexOf(href);
+          replacements.push({
+            start: position,
+            end: position + href.length,
+            value,
+          });
         }
       }
       return matched;
     });
   }
-  const env: { references?: Record<string, { href: string; title: string }> } = {};
+  const env: { references?: Record<string, { href: string; title: string }> } =
+    {};
   const tokens = markdown.parse(body, env),
     excluded = new Set<number>();
   for (const token of tokens) {
@@ -60,12 +78,16 @@ export function exportMarkdown(
       for (const replacement of [
         ...new Map(replacements.map((row) => [row.start, row])).values(),
       ].sort((a, b) => b.start - a.start))
-        line = line.slice(0, replacement.start) + replacement.value + line.slice(replacement.end);
+        line =
+          line.slice(0, replacement.start) +
+          replacement.value +
+          line.slice(replacement.end);
       // Markdown reference-style definitions carry destinations outside inline links.
       return line.replace(
         /^( {0,3}\[([^\]]+)\]:\s*)(<?)(\S+?)(>?)(\s.*)?$/,
         (full, prefix, label, open, href, close, rest) => {
-          const reference = env.references?.[label.trim().replace(/\s+/g, " ").toUpperCase()];
+          const reference =
+            env.references?.[label.trim().replace(/\s+/g, " ").toUpperCase()];
           const value = reference && mapped(href);
           return value ? `${prefix}${open}${value}${close}${rest || ""}` : full;
         },
@@ -79,7 +101,7 @@ export async function exportKnowledge(id?: number) {
   return prisma.$transaction(
     async (db) => {
       const articles = await db.knowledgeArticle.findMany({
-        where: { userId: owner, ...(id ? { id } : {}) },
+        where: { userId: currentUserId(), ...(id ? { id } : {}) },
         include: {
           tags: { include: { tag: true } },
           tasks: { select: { todoId: true } },
@@ -88,7 +110,8 @@ export async function exportKnowledge(id?: number) {
         },
         orderBy: { id: "asc" },
       });
-      if (id && !articles.length) throw new WorkValidationError("Article not found.", 404);
+      if (id && !articles.length)
+        throw new WorkValidationError("Article not found.", 404);
       const size = articles.reduce(
         (total, row) =>
           total +
@@ -103,12 +126,16 @@ export async function exportKnowledge(id?: number) {
         );
       const folders = await folderRows(db);
       const includedFolderIds = new Set(
-        articles.flatMap((row) => folderPath(folders, row.folderId).map((folder) => folder.id)),
+        articles.flatMap((row) =>
+          folderPath(folders, row.folderId).map((folder) => folder.id),
+        ),
       );
       const manifestFolders = id
         ? folders.filter((folder) => includedFolderIds.has(folder.id))
         : folders;
-      const names = new Map(articles.map((row) => [row.id, `article-${row.id}.md`]));
+      const names = new Map(
+        articles.map((row) => [row.id, `article-${row.id}.md`]),
+      );
       const files: Record<string, Uint8Array> = {},
         manifest: unknown[] = [];
       const attachments = new Map(
@@ -124,8 +151,13 @@ export async function exportKnowledge(id?: number) {
       for (const row of articles) {
         for (const file of row.attachments) {
           const name = `attachments/${file.id}-${file.storageKey}`;
-          const bytes = await fileOperation(() => workFileStore().read(file.storageKey));
-          if (bytes.length !== file.byteSize || documentHash(bytes) !== file.contentHash)
+          const bytes = await fileOperation(() =>
+            workFileStore().read(file.storageKey),
+          );
+          if (
+            bytes.length !== file.byteSize ||
+            documentHash(bytes) !== file.contentHash
+          )
             throw new WorkValidationError(
               "An attachment differs from its saved original. Restore or replace it before exporting.",
               409,
@@ -144,7 +176,9 @@ export async function exportKnowledge(id?: number) {
         manifest.push({
           id: row.id,
           folderId: row.folderId,
-          folderPath: folderPath(folders, row.folderId).map((folder) => folder.name),
+          folderPath: folderPath(folders, row.folderId).map(
+            (folder) => folder.name,
+          ),
           filename: names.get(row.id),
           taskIds: row.tasks.map((entry) => entry.todoId),
           projectIds: row.projects.map((entry) => entry.projectId),
@@ -166,14 +200,16 @@ export async function exportKnowledge(id?: number) {
           {
             version: 1,
             exportedAt: new Date().toISOString(),
-            folders: manifestFolders.map(({ id, parentId, name, color, icon, archivedAt }) => ({
-              id,
-              parentId,
-              name,
-              color,
-              icon,
-              archivedAt,
-            })),
+            folders: manifestFolders.map(
+              ({ id, parentId, name, color, icon, archivedAt }) => ({
+                id,
+                parentId,
+                name,
+                color,
+                icon,
+                archivedAt,
+              }),
+            ),
             articles: manifest,
           },
           null,

@@ -1,11 +1,11 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import { Suspense } from "react";
 import ProtectedLayout from "@/components/ProtectedLayout";
 import WeeklyReportView from "@/components/weekly-report/WeeklyReportView";
 export default async function WeeklyReportPage() {
-  await requireOwnerPage();
+  await requirePagePermission("reports.read");
   return (
-    <ProtectedLayout>
+    <ProtectedLayout capability="reports.read">
       <Suspense fallback={<p role="status">Loading weekly report…</p>}>
         <WeeklyReportView />
       </Suspense>

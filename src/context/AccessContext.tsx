@@ -10,6 +10,9 @@ export function AccessProvider({
 }) {
   return <Context.Provider value={permissions}>{children}</Context.Provider>;
 }
+export function usePermissions() {
+  return useContext(Context);
+}
 export function useCapability(capability: string) {
   return useContext(Context).includes(capability);
 }

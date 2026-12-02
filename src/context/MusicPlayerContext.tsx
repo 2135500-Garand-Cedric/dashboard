@@ -1,6 +1,14 @@
 "use client";
 
-import { createContext, useContext, useState, ReactNode, useRef, useEffect } from "react";
+import { useCapability } from "@/context/AccessContext";
+import {
+  createContext,
+  useContext,
+  useState,
+  ReactNode,
+  useRef,
+  useEffect,
+} from "react";
 import { loadYouTubeAPI, type YouTubePlayer } from "@/lib/youtube-api";
 
 interface Video {
@@ -23,9 +31,12 @@ interface MusicPlayerContextType {
   setVideo: (video: Video) => void;
 }
 
-const MusicPlayerContext = createContext<MusicPlayerContextType | undefined>(undefined);
+const MusicPlayerContext = createContext<MusicPlayerContextType | undefined>(
+  undefined,
+);
 
 export const MusicPlayerProvider = ({ children }: { children: ReactNode }) => {
+  const enabled = useCapability("music.read");
   const [video, setVideo] = useState<Video | null>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -50,7 +61,7 @@ export const MusicPlayerProvider = ({ children }: { children: ReactNode }) => {
     } catch {
       // Playback still works if browser storage is unavailable.
     }
-  }, []);
+  }, [enabled]);
 
   const playerRef = useRef<YouTubePlayer | null>(null);
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
@@ -59,16 +70,19 @@ export const MusicPlayerProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     const container = playerContainerRef.current;
-    if (!container) return;
+    if (!enabled || !container) return;
     let disposed = false;
     let player: YouTubePlayer | null = null;
     const controller = new AbortController();
 
     const fetchVideo = async (random = false) => {
       try {
-        const res = await fetch(random ? "/api/youtube/random" : "/api/youtube", {
-          signal: controller.signal,
-        });
+        const res = await fetch(
+          random ? "/api/youtube/random" : "/api/youtube",
+          {
+            signal: controller.signal,
+          },
+        );
         if (!res.ok) return;
         const data = await res.json();
         if (disposed || !data.items?.length) return;
@@ -81,7 +95,8 @@ export const MusicPlayerProvider = ({ children }: { children: ReactNode }) => {
         setVideo(nextVideo);
         // Cue the initial video without playing. If Pause was pressed while
         // fetching the next track, that track must also remain paused.
-        if (playbackRequestedRef.current) player?.loadVideoById(nextVideo.videoId);
+        if (playbackRequestedRef.current)
+          player?.loadVideoById(nextVideo.videoId);
         else player?.cueVideoById(nextVideo.videoId);
         setProgress(0);
       } catch (err) {
@@ -113,17 +128,27 @@ export const MusicPlayerProvider = ({ children }: { children: ReactNode }) => {
                   return;
                 }
                 setPlaying(true);
-              } else if (event.data === YT.PlayerState.PAUSED) setPlaying(false);
-              else if (event.data === YT.PlayerState.ENDED && playbackRequestedRef.current)
+              } else if (event.data === YT.PlayerState.PAUSED)
+                setPlaying(false);
+              else if (
+                event.data === YT.PlayerState.ENDED &&
+                playbackRequestedRef.current
+              )
                 void fetchVideo(true);
             },
           },
-          playerVars: { controls: 0, modestbranding: 1, autoplay: 0, playsinline: 1 },
+          playerVars: {
+            controls: 0,
+            modestbranding: 1,
+            autoplay: 0,
+            playsinline: 1,
+          },
         });
         playerRef.current = player;
       })
       .catch((err) => {
-        if (!disposed) console.error("Failed to initialize YouTube player", err);
+        if (!disposed)
+          console.error("Failed to initialize YouTube player", err);
       });
 
     return () => {
@@ -133,7 +158,7 @@ export const MusicPlayerProvider = ({ children }: { children: ReactNode }) => {
       player?.destroy();
       container.replaceChildren();
     };
-  }, []);
+  }, [enabled]);
 
   // Track progress
   useEffect(() => {
@@ -192,7 +217,10 @@ export const MusicPlayerProvider = ({ children }: { children: ReactNode }) => {
   };
   const skipBack = () => {
     if (!playerRef.current) return;
-    playerRef.current.seekTo(Math.max(playerRef.current.getCurrentTime() - 10, 0), true);
+    playerRef.current.seekTo(
+      Math.max(playerRef.current.getCurrentTime() - 10, 0),
+      true,
+    );
   };
 
   return (
@@ -219,6 +247,7 @@ export const MusicPlayerProvider = ({ children }: { children: ReactNode }) => {
 
 export const usePlayer = () => {
   const context = useContext(MusicPlayerContext);
-  if (!context) throw new Error("usePlayer must be used within MusicPlayerProvider");
+  if (!context)
+    throw new Error("usePlayer must be used within MusicPlayerProvider");
   return context;
 };

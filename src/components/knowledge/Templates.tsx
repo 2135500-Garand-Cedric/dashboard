@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import TaskModal from "@/components/shared/TaskModal";
@@ -84,9 +85,15 @@ function TemplateChoices({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
-        <button className={button} disabled={!body.trim()} onClick={() => setSaving(true)}>
-          Save current text as template
-        </button>
+        <Can capability="knowledge.update">
+          <button
+            className={button}
+            disabled={!body.trim()}
+            onClick={() => setSaving(true)}
+          >
+            Save current text as template
+          </button>
+        </Can>
         <Link className={button} href="/knowledge/templates">
           Manage templates
         </Link>
@@ -104,15 +111,23 @@ function TemplateChoices({
         placeholder="Search templates…"
       />
       <div className="space-y-2">
-        <h3 className="text-sm font-semibold text-gray-400">Built-in templates</h3>
+        <h3 className="text-sm font-semibold text-gray-400">
+          Built-in templates
+        </h3>
         {Object.entries(templates)
-          .filter(([key]) => typeName(key).toLowerCase().includes(q.toLowerCase()))
+          .filter(([key]) =>
+            typeName(key).toLowerCase().includes(q.toLowerCase()),
+          )
           .map(([key, text]) => (
             <button
               className={`${button} w-full justify-start ${selected?.name === `${typeName(key)} template` ? "border-blue-500/60" : ""}`}
               key={key}
               onClick={() =>
-                setSelected({ name: `${typeName(key)} template`, type: key, body: text })
+                setSelected({
+                  name: `${typeName(key)} template`,
+                  type: key,
+                  body: text,
+                })
               }
             >
               {typeName(key)} template
@@ -134,9 +149,17 @@ function TemplateChoices({
                   setBusy(true);
                   setError("");
                   try {
-                    setSelected(await workRead<Template>(`/api/knowledge/templates/${row.id}`));
+                    setSelected(
+                      await workRead<Template>(
+                        `/api/knowledge/templates/${row.id}`,
+                      ),
+                    );
                   } catch (err) {
-                    setError(err instanceof Error ? err.message : "Could not load template.");
+                    setError(
+                      err instanceof Error
+                        ? err.message
+                        : "Could not load template.",
+                    );
                   } finally {
                     setBusy(false);
                   }
@@ -145,7 +168,9 @@ function TemplateChoices({
                 {row.name}
               </button>
             ))}
-            {!data.total && <p className="text-sm text-gray-400">No custom templates yet.</p>}
+            {!data.total && (
+              <p className="text-sm text-gray-400">No custom templates yet.</p>
+            )}
             <Paging {...data} onPage={setPage} />
           </>
         )}
@@ -159,13 +184,19 @@ function TemplateChoices({
         <section className="space-y-3 border-t border-card-border pt-4">
           <h3 className="font-semibold">{selected.name}</h3>
           <div className="flex flex-wrap gap-2">
-            <button className={primary} onClick={() => onApply(selected.body, false)}>
+            <button
+              className={primary}
+              onClick={() => onApply(selected.body, false)}
+            >
               Insert at cursor
             </button>
             <button
               className={button}
               onClick={() => {
-                if (!body || window.confirm("Replace the article text with this template?"))
+                if (
+                  !body ||
+                  window.confirm("Replace the article text with this template?")
+                )
                   onApply(selected.body, true);
               }}
             >
@@ -173,7 +204,9 @@ function TemplateChoices({
             </button>
           </div>
           <details>
-            <summary className="cursor-pointer text-sm text-blue-300">Preview template</summary>
+            <summary className="cursor-pointer text-sm text-blue-300">
+              Preview template
+            </summary>
             <Markdown body={selected.body} />
           </details>
         </section>
@@ -204,15 +237,17 @@ export function TemplatesPage() {
           </Link>
           <h1 className="text-3xl font-bold">Templates</h1>
         </div>
-        <button
-          className={primary}
-          onClick={() => {
-            setEditing(null);
-            setOpen(true);
-          }}
-        >
-          New template
-        </button>
+        <Can capability="knowledge.update">
+          <button
+            className={primary}
+            onClick={() => {
+              setEditing(null);
+              setOpen(true);
+            }}
+          >
+            New template
+          </button>
+        </Can>
       </header>
       <div className="flex flex-wrap items-center gap-3">
         <input
@@ -261,20 +296,30 @@ export function TemplatesPage() {
                   {row.archivedAt ? " · Archived" : ""}
                 </p>
                 <h2 className="mt-2 text-lg font-semibold">{row.name}</h2>
-                <button
-                  className={`${button} mt-4`}
-                  onClick={async () => {
-                    setError("");
-                    try {
-                      setEditing(await workRead<Template>(`/api/knowledge/templates/${row.id}`));
-                      setOpen(true);
-                    } catch (err) {
-                      setError(err instanceof Error ? err.message : "Unable to load template.");
-                    }
-                  }}
-                >
-                  Edit template
-                </button>
+                <Can capability="knowledge.update">
+                  <button
+                    className={`${button} mt-4`}
+                    onClick={async () => {
+                      setError("");
+                      try {
+                        setEditing(
+                          await workRead<Template>(
+                            `/api/knowledge/templates/${row.id}`,
+                          ),
+                        );
+                        setOpen(true);
+                      } catch (err) {
+                        setError(
+                          err instanceof Error
+                            ? err.message
+                            : "Unable to load template.",
+                        );
+                      }
+                    }}
+                  >
+                    Edit template
+                  </button>
+                </Can>
               </div>
             ))}
           </div>
@@ -321,7 +366,9 @@ function TemplateForm({
     setError("");
     try {
       await writer.current(
-        existing ? `/api/knowledge/templates/${existing.id}` : "/api/knowledge/templates",
+        existing
+          ? `/api/knowledge/templates/${existing.id}`
+          : "/api/knowledge/templates",
         existing ? "PATCH" : "POST",
         { name, body, type, archived },
         existing?.revision,
@@ -368,7 +415,11 @@ function TemplateForm({
             ))}
           </select>
         </label>
-        <button type="button" className={button} onClick={() => setPreview(!preview)}>
+        <button
+          type="button"
+          className={button}
+          onClick={() => setPreview(!preview)}
+        >
           {preview ? "Write template" : "Preview template"}
         </button>
         {preview ? (
@@ -383,11 +434,19 @@ function TemplateForm({
           />
         )}
         <div className="flex flex-wrap gap-2">
-          <button className={primary} type="submit" disabled={!name.trim() || !body.trim() || busy}>
+          <button
+            className={primary}
+            type="submit"
+            disabled={!name.trim() || !body.trim() || busy}
+          >
             {busy ? "Saving…" : "Save template"}
           </button>
           {existing && (
-            <button className={button} type="button" onClick={() => save(!existing.archivedAt)}>
+            <button
+              className={button}
+              type="button"
+              onClick={() => save(!existing.archivedAt)}
+            >
               {existing.archivedAt ? "Restore template" : "Archive template"}
             </button>
           )}

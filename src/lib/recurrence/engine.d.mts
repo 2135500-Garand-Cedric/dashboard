@@ -6,7 +6,7 @@ export function generateSeries(
 ): Promise<void>;
 export function ensureOccurrences(
   db: PrismaClient,
-  userId?: number,
+  userId: number,
   now?: Date,
   through?: string | null,
 ): Promise<void>;

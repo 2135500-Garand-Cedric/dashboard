@@ -1,9 +1,24 @@
+import {
+  jobActor,
+  actorCan,
+  withJobAuthority,
+} from "../accounts/module-access.mjs";
 import { updateDelivery } from "../audit/delivery.mjs";
 import { reminderSources, resolveReminder } from "./sources.mjs";
 export { reminderSources } from "./sources.mjs";
-import { materializeInbox, reconcileInbox, cleanupInbox, activeInboxWhere } from "./inbox.mjs";
+import {
+  materializeInbox,
+  reconcileInbox,
+  cleanupInbox,
+  activeInboxWhere,
+} from "./inbox.mjs";
 import * as webpush from "web-push";
-import { DEFAULTS, GRACE_MS, reminderCandidate, reminderPayload } from "./rules.mjs";
+import {
+  DEFAULTS,
+  GRACE_MS,
+  reminderCandidate,
+  reminderPayload,
+} from "./rules.mjs";
 
 export async function sendPush({ subscription, payload, config, ttl = 3600 }) {
   return webpush.sendNotification(
@@ -28,7 +43,10 @@ export async function sendPush({ subscription, payload, config, ttl = 3600 }) {
 /** @param {import('../../generated/prisma/index.js').PrismaClient} db */
 export async function reminderState(db, userId) {
   const [user, saved] = await Promise.all([
-    db.user.findUnique({ where: { id: userId, active: true }, select: { timeZone: true } }),
+    db.user.findUnique({
+      where: { id: userId, active: true },
+      select: { timeZone: true },
+    }),
     db.notificationSettings.findUnique({ where: { userId } }),
   ]);
   if (!user) return null;
@@ -41,13 +59,21 @@ export async function reminderState(db, userId) {
 /** @param {import('../../generated/prisma/index.js').PrismaClient} db */
 export async function runReminderPass(
   db,
-  { userId = 1, now = new Date(), config = null, send = sendPush } = {},
+  { userId, now = new Date(), config = null, send = sendPush } = {},
 ) {
-  if (!(await db.user.count({ where: { id: userId } }))) return { sent: 0 };
+  const actor = await jobActor(db, userId);
+  if (!actorCan("notifications.read", actor)) return { sent: 0 };
   await db.notificationSettings.upsert({
     where: { userId },
-    create: { userId, workerSeenAt: now, workerError: config ? null : "NOT_CONFIGURED" },
-    update: { workerSeenAt: now, workerError: config ? null : "NOT_CONFIGURED" },
+    create: {
+      userId,
+      workerSeenAt: now,
+      workerError: config ? null : "NOT_CONFIGURED",
+    },
+    update: {
+      workerSeenAt: now,
+      workerError: config ? null : "NOT_CONFIGURED",
+    },
   });
   const state = await reminderState(db, userId);
   await materializeInbox(db, userId, state, now);
@@ -115,7 +141,9 @@ export async function runReminderPass(
             data: {
               sendAt: candidate.sendAt,
               targetAt: candidate.targetAt,
-              nextAttemptAt: new Date(Math.max(now.getTime(), candidate.sendAt.getTime())),
+              nextAttemptAt: new Date(
+                Math.max(now.getTime(), candidate.sendAt.getTime()),
+              ),
             },
           });
         }
@@ -124,11 +152,17 @@ export async function runReminderPass(
       !candidate ||
       candidate.sendAt > now ||
       candidate.sendAt.getTime() < now.getTime() - GRACE_MS ||
-      candidate.sendAt < new Date(settings.categoryStartedAt?.[source.option] || 0)
+      candidate.sendAt <
+        new Date(settings.categoryStartedAt?.[source.option] || 0)
     )
       continue;
     const notification = await db.userNotification.findUnique({
-      where: { userId_occurrenceKey: { userId, occurrenceKey: candidate.occurrenceKey } },
+      where: {
+        userId_occurrenceKey: {
+          userId,
+          occurrenceKey: candidate.occurrenceKey,
+        },
+      },
     });
     if (
       notification &&
@@ -140,7 +174,11 @@ export async function runReminderPass(
       continue;
     for (const device of devices) {
       // Newly registered devices never get a backlog of old reminders.
-      if (candidate.sendAt < device.createdAt || candidate.sendAt < settings.enabledAt) continue;
+      if (
+        candidate.sendAt < device.createdAt ||
+        candidate.sendAt < settings.enabledAt
+      )
+        continue;
       await db.pushDelivery.createMany({
         skipDuplicates: true,
         data: {
@@ -165,7 +203,8 @@ export async function runReminderPass(
   });
   for (const item of cycles) {
     for (const device of devices) {
-      if (item.dueAt < device.createdAt || item.dueAt < settings.enabledAt) continue;
+      if (item.dueAt < device.createdAt || item.dueAt < settings.enabledAt)
+        continue;
       await db.pushDelivery.createMany({
         skipDuplicates: true,
         data: {
@@ -200,7 +239,10 @@ export async function runReminderPass(
         status: "PENDING",
         OR: [{ leaseUntil: null }, { leaseUntil: { lt: now } }],
       },
-      data: { leaseUntil: new Date(now.getTime() + 120000), attempts: { increment: 1 } },
+      data: {
+        leaseUntil: new Date(now.getTime() + 120000),
+        attempts: { increment: 1 },
+      },
     });
     if (!claimed.count) continue;
     // Re-read current state after claiming, so edits/deletion/completion revoke jobs.
@@ -234,7 +276,8 @@ export async function runReminderPass(
         notification.generation !== job.generation
       )
         candidate = null;
-      else if (candidate && job.generation > 0) candidate.sendAt = notification.dueAt;
+      else if (candidate && job.generation > 0)
+        candidate.sendAt = notification.dueAt;
       // Drain compatible legacy null-FK jobs without inventing historical inbox rows.
       if (!job.notificationId)
         await updateDelivery(db, "pushDelivery", {
@@ -265,7 +308,8 @@ export async function runReminderPass(
       candidate.occurrenceKey !== job.occurrenceKey ||
       candidate.sendAt > now ||
       candidate.sendAt.getTime() < now.getTime() - GRACE_MS ||
-      candidate.sendAt < new Date(current.settings.categoryStartedAt?.[source.option] || 0) ||
+      candidate.sendAt <
+        new Date(current.settings.categoryStartedAt?.[source.option] || 0) ||
       candidate.sendAt < current.settings.enabledAt ||
       candidate.sendAt < device.createdAt
     ) {
@@ -276,31 +320,56 @@ export async function runReminderPass(
       continue;
     }
     try {
-      await send({
-        subscription: device,
-        payload: {
-          ...reminderPayload(candidate, current.settings, current.zone),
-          ...(notification
-            ? {
-                url: `/notifications/${notification.id}`,
-                tag: `dashboard-${candidate.occurrenceKey}-${job.generation}`,
-              }
-            : {}),
-        },
-        config,
-        ttl: Math.max(
-          1,
-          Math.min(
-            3600,
-            Math.ceil(
-              ((job.generation > 0 ? candidate.sendAt : candidate.targetAt).getTime() +
-                GRACE_MS -
-                now.getTime()) /
-                1000,
+      const delivered = await withJobAuthority(
+        db,
+        userId,
+        "notifications.read",
+        async (tx) => {
+          const latest = await resolveReminder(
+            tx,
+            userId,
+            job.sourceKind,
+            job.sourceId,
+            now,
+          );
+          if (latest.reason) throw new Error("Notification access changed.");
+          await send({
+            subscription: device,
+            payload: {
+              ...reminderPayload(candidate, current.settings, current.zone),
+              ...(notification
+                ? {
+                    url: `/notifications/${notification.id}`,
+                    tag: `dashboard-${candidate.occurrenceKey}-${job.generation}`,
+                  }
+                : {}),
+            },
+            config,
+            ttl: Math.max(
+              1,
+              Math.min(
+                3600,
+                Math.ceil(
+                  ((job.generation > 0
+                    ? candidate.sendAt
+                    : candidate.targetAt
+                  ).getTime() +
+                    GRACE_MS -
+                    now.getTime()) /
+                    1000,
+                ),
+              ),
             ),
-          ),
-        ),
-      });
+          });
+        },
+      );
+      if (!delivered) {
+        await updateDelivery(db, "pushDelivery", {
+          where: { id: job.id },
+          data: { status: "SKIPPED", errorCode: "DISABLED", leaseUntil: null },
+        });
+        continue;
+      }
       await updateDelivery(db, "pushDelivery", {
         where: { id: job.id },
         data: {
@@ -312,20 +381,30 @@ export async function runReminderPass(
           errorCode: null,
         },
       });
-      await db.pushSubscription.update({ where: { id: device.id }, data: { lastSuccessAt: now } });
+      await db.pushSubscription.update({
+        where: { id: device.id },
+        data: { lastSuccessAt: now },
+      });
       sent++;
     } catch (error) {
       const status = Number(error?.statusCode) || 0;
-      const permanent = [400, 401, 403, 404, 410, 413].includes(status) || job.attempts + 1 >= 4;
+      const permanent =
+        [400, 401, 403, 404, 410, 413].includes(status) ||
+        job.attempts + 1 >= 4;
       if ([404, 410].includes(status))
-        await db.pushSubscription.update({ where: { id: device.id }, data: { active: false } });
+        await db.pushSubscription.update({
+          where: { id: device.id },
+          data: { active: false },
+        });
       await updateDelivery(db, "pushDelivery", {
         where: { id: job.id },
         data: {
           status: permanent ? "FAILED" : "PENDING",
           leaseUntil: null,
           errorCode: status ? `PUSH_${status}` : "NETWORK",
-          nextAttemptAt: new Date(now.getTime() + Math.min(300, 15 * 2 ** job.attempts) * 1000),
+          nextAttemptAt: new Date(
+            now.getTime() + Math.min(300, 15 * 2 ** job.attempts) * 1000,
+          ),
         },
       });
     }

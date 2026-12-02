@@ -1,8 +1,12 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { workRead } from "@/lib/work-management/client";
-import type { WorkProject, WorkActivityType } from "@/lib/work-management/types";
+import type {
+  WorkProject,
+  WorkActivityType,
+} from "@/lib/work-management/types";
 export default function ProjectList() {
   const [q, setQ] = useState(""),
     [view, setView] = useState("active"),
@@ -54,9 +58,14 @@ export default function ProjectList() {
     <div className="min-w-0 space-y-5 pb-8 pt-12 md:pt-2">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">Projects</h1>
-        <Link href="/projects/new" className="rounded bg-blue-600 px-4 py-2 text-sm text-white">
-          New project
-        </Link>
+        <Can capability="projects.create">
+          <Link
+            href="/projects/new"
+            className="rounded bg-blue-600 px-4 py-2 text-sm text-white"
+          >
+            New project
+          </Link>
+        </Can>
       </header>
       <section
         aria-label="Project search and filters"
@@ -141,7 +150,9 @@ export default function ProjectList() {
                   {row.reference} · {row.status}
                   {row.archivedAt ? " · Archived" : ""}
                 </p>
-                <h2 className="break-words text-lg font-semibold">{row.name}</h2>
+                <h2 className="break-words text-lg font-semibold">
+                  {row.name}
+                </h2>
                 {row.activityType && (
                   <span className="inline-flex items-center gap-2 rounded-full border border-card-border px-2.5 py-1 text-xs">
                     <span
@@ -160,12 +171,15 @@ export default function ProjectList() {
                   {row.counts.unfinished} unfinished
                 </p>
                 <p className="text-xs text-gray-500">
-                  {row.counts.cancelled} cancelled · {row.counts.archived} archived
+                  {row.counts.cancelled} cancelled · {row.counts.archived}{" "}
+                  archived
                 </p>
               </Link>
             ))}
           </div>
-          {data.total === 0 && <p>No projects match. Ordinary tasks can stay standalone.</p>}
+          {data.total === 0 && (
+            <p>No projects match. Ordinary tasks can stay standalone.</p>
+          )}
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <button
               type="button"

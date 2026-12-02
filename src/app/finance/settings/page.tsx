@@ -1,4 +1,4 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import Link from "next/link";
 import {
   BanknotesIcon,
@@ -49,7 +49,7 @@ const sections = [
 ];
 
 export default async function FinanceSettingsPage() {
-  await requireOwnerPage();
+  await requirePagePermission("finance.settings");
   return (
     <section className="space-y-5">
       <h2 className="text-2xl font-semibold">Finance settings</h2>
@@ -64,7 +64,10 @@ export default async function FinanceSettingsPage() {
               <Icon className="h-6 w-6" aria-hidden="true" />
             </span>
             <span className="min-w-0 flex-1 font-semibold">{title}</span>
-            <ArrowRightIcon className="h-5 w-5 shrink-0 text-gray-500" aria-hidden="true" />
+            <ArrowRightIcon
+              className="h-5 w-5 shrink-0 text-gray-500"
+              aria-hidden="true"
+            />
           </Link>
         ))}
       </div>

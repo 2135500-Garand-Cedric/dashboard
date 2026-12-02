@@ -1,3 +1,4 @@
+import { grantFixtureModules } from "./helpers/module-grants.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -41,7 +42,10 @@ test(
         prisma.$transaction(
           async (tx) => {
             const db = { ...tx, $transaction: (read) => read(tx) };
-            const owner = await db.user.create({ data: { email: `${randomUUID()}@invalid.test` } });
+            const owner = await db.user.create({
+              data: { email: `${randomUUID()}@invalid.test` },
+            });
+            await grantFixtureModules(db, owner.id);
             const userId = owner.id;
             assert.deepEqual(await readEmailPreferences(db, userId), {
               enabled: false,
@@ -49,7 +53,13 @@ test(
               revision: 0,
             });
             await assert.rejects(
-              withEmailPermission(db, userId, message, () => assert.fail("Off must not send"), env),
+              withEmailPermission(
+                db,
+                userId,
+                message,
+                () => assert.fail("Off must not send"),
+                env,
+              ),
               /EMAIL_DISABLED/,
             );
             const saved = await saveEmailPreferences(db, userId, {
@@ -69,7 +79,10 @@ test(
               config,
               env,
               prepare: async () => {
-                await saveEmailPreferences(db, userId, { ...saved, enabled: false });
+                await saveEmailPreferences(db, userId, {
+                  ...saved,
+                  enabled: false,
+                });
                 return message;
               },
               send: async () => {
@@ -77,9 +90,17 @@ test(
                 return { id: "fake" };
               },
             });
-            assert.equal(sent, 0, "disabling during preparation prevents delivery");
             assert.equal(
-              (await db.emailDelivery.findUniqueOrThrow({ where: { id: job.id } })).status,
+              sent,
+              0,
+              "disabling during preparation prevents delivery",
+            );
+            assert.equal(
+              (
+                await db.emailDelivery.findUniqueOrThrow({
+                  where: { id: job.id },
+                })
+              ).status,
               "FAILED",
             );
             const off = await readEmailPreferences(db, userId);
@@ -98,7 +119,11 @@ test(
               revision: off.revision,
             });
             assert.equal(
-              (await db.emailDelivery.findUniqueOrThrow({ where: { id: old.id } })).status,
+              (
+                await db.emailDelivery.findUniqueOrThrow({
+                  where: { id: old.id },
+                })
+              ).status,
               "UNKNOWN",
             );
             await assert.rejects(
@@ -129,7 +154,10 @@ test(
               }),
               (error) => error.status === 409,
             );
-            assert.equal((await readEmailPreferences(db, userId)).enabled, true);
+            assert.equal(
+              (await readEmailPreferences(db, userId)).enabled,
+              true,
+            );
             throw rollback;
           },
           { timeout: 60000 },
@@ -152,7 +180,10 @@ test(
     const prisma = await database();
     let userId, release, sending;
     try {
-      const owner = await prisma.user.create({ data: { email: `${randomUUID()}@invalid.test` } });
+      const owner = await prisma.user.create({
+        data: { email: `${randomUUID()}@invalid.test` },
+      });
+      await grantFixtureModules(prisma, owner.id);
       userId = owner.id;
       const settings = await saveEmailPreferences(prisma, userId, {
         enabled: true,
@@ -187,21 +218,34 @@ test(
       });
       await started;
       let disabled = false;
-      const disabling = saveEmailPreferences(prisma, userId, { ...settings, enabled: false }).then(
-        () => {
-          disabled = true;
-        },
-      );
+      const disabling = saveEmailPreferences(prisma, userId, {
+        ...settings,
+        enabled: false,
+      }).then(() => {
+        disabled = true;
+      });
       await new Promise((resolve) => setTimeout(resolve, 50));
-      assert.equal(disabled, false, "disable waits for an already-started request to settle");
+      assert.equal(
+        disabled,
+        false,
+        "disable waits for an already-started request to settle",
+      );
       release();
       await Promise.all([sending, disabling]);
       assert.equal(
-        (await prisma.emailDelivery.findUniqueOrThrow({ where: { id: first.id } })).status,
+        (
+          await prisma.emailDelivery.findUniqueOrThrow({
+            where: { id: first.id },
+          })
+        ).status,
         "SENT",
       );
       assert.equal((await readEmailPreferences(prisma, userId)).enabled, false);
-      await enqueueEmail(prisma, userId, { kind: "test", key: "race:later", payload: {} });
+      await enqueueEmail(prisma, userId, {
+        kind: "test",
+        key: "race:later",
+        payload: {},
+      });
       await deliverEmails(prisma, {
         userId,
         config,
@@ -212,14 +256,18 @@ test(
           return { id: "must-not-send" };
         },
       });
-      assert.equal(sends, 1, "a stale worker configuration cannot bypass the saved off switch");
+      assert.equal(
+        sends,
+        1,
+        "a stale worker configuration cannot bypass the saved off switch",
+      );
     } finally {
       release?.();
       await sending?.catch(() => {});
       if (userId) {
         await prisma.emailDelivery.deleteMany({ where: { userId } });
         await prisma.emailSettings.deleteMany({ where: { userId } });
-        await prisma.auditEvent.deleteMany({where:{userId}});
+        await prisma.auditEvent.deleteMany({ where: { userId } });
         await prisma.user.delete({ where: { id: userId } });
       }
       await prisma.$disconnect();

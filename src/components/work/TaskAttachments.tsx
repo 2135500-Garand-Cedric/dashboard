@@ -1,8 +1,19 @@
 "use client";
-import { useInitialTaskLoad, useTaskRead } from "@/components/work/TaskInitialLoad";
+import Can from "@/components/accounts/Can";
+import {
+  useInitialTaskLoad,
+  useTaskRead,
+} from "@/components/work/TaskInitialLoad";
 import { DateTime } from "@/context/SettingsContext";
 /* eslint-disable @next/next/no-img-element */
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { createWorkWriter } from "@/lib/work-management/client";
 import type {
   SupportEditorHandle,
@@ -12,11 +23,20 @@ import type {
 import PrivatePdfPreview from "@/components/documents/PrivatePdfPreview";
 const buttonClass =
   "scroll-mt-24 rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50";
-const drafts = new Map<string, { file: File; replacement: WorkAttachment | null }>(),
+const drafts = new Map<
+    string,
+    { file: File; replacement: WorkAttachment | null }
+  >(),
   uploadKeys = new WeakMap<File, Map<string, string>>(),
   writer = createWorkWriter();
-async function upload(basePath: string, file: File, previous: WorkAttachment | null) {
-  const url = previous ? `${basePath}/attachments/${previous.id}` : `${basePath}/attachments`,
+async function upload(
+  basePath: string,
+  file: File,
+  previous: WorkAttachment | null,
+) {
+  const url = previous
+      ? `${basePath}/attachments/${previous.id}`
+      : `${basePath}/attachments`,
     identity = `${url}:${previous?.revision ?? "new"}`;
   let pending = uploadKeys.get(file);
   if (!pending) {
@@ -60,7 +80,9 @@ const TaskAttachments = forwardRef<
 ) {
   const cached = drafts.get(basePath),
     [file, setFile] = useState<File | null>(cached?.file ?? null),
-    [replacement, setReplacement] = useState<WorkAttachment | null>(cached?.replacement ?? null);
+    [replacement, setReplacement] = useState<WorkAttachment | null>(
+      cached?.replacement ?? null,
+    );
   const [data, setData] = useState<{
       items: WorkAttachment[];
       total: number;
@@ -77,7 +99,10 @@ const TaskAttachments = forwardRef<
     [imageError, setImageError] = useState(false);
   const selectionTarget = useRef<WorkAttachment | null>(null);
   const lock = useRef(false),
-    liveDraft = useRef<{ file: File; replacement: WorkAttachment | null } | null>(null),
+    liveDraft = useRef<{
+      file: File;
+      replacement: WorkAttachment | null;
+    } | null>(null),
     library = useRef<HTMLInputElement>(null),
     camera = useRef<HTMLInputElement>(null);
   liveDraft.current = file ? { file, replacement } : null;
@@ -88,10 +113,11 @@ const TaskAttachments = forwardRef<
     setFile(null);
     setReplacement(null);
   }, [basePath]);
-  useImperativeHandle(ref, () => ({ discard, isDirty: () => !!file, isBusy: () => lock.current }), [
-    discard,
-    file,
-  ]);
+  useImperativeHandle(
+    ref,
+    () => ({ discard, isDirty: () => !!file, isBusy: () => lock.current }),
+    [discard, file],
+  );
   const read = useTaskRead();
   useInitialTaskLoad(!data && !loadError);
   useEffect(() => {
@@ -113,7 +139,11 @@ const TaskAttachments = forwardRef<
       })
       .catch((error) => {
         if (active)
-          setLoadError(error instanceof Error ? error.message : "Unable to load attachments.");
+          setLoadError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load attachments.",
+          );
       });
     return () => {
       active = false;
@@ -173,11 +203,15 @@ const TaskAttachments = forwardRef<
     <section
       id={basePath.startsWith("/api/projects/") ? undefined : "task-files"}
       aria-label={
-        basePath.startsWith("/api/projects/") ? "Project attachments" : "Task attachments"
+        basePath.startsWith("/api/projects/")
+          ? "Project attachments"
+          : "Task attachments"
       }
       className="task-files space-y-4 rounded-xl border border-sky-500/25 bg-card-bg p-5"
     >
-      <h2 className="text-lg font-semibold text-sky-600 dark:text-sky-300">Files</h2>
+      <h2 className="text-lg font-semibold text-sky-600 dark:text-sky-300">
+        Files
+      </h2>
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
@@ -230,12 +264,15 @@ const TaskAttachments = forwardRef<
         }}
       />
       <p className="text-xs text-gray-500">
-        JPEG, PNG, WebP, single-frame GIF or PDF · Maximum 15 MB · Images up to 40 megapixels
+        JPEG, PNG, WebP, single-frame GIF or PDF · Maximum 15 MB · Images up to
+        40 megapixels
       </p>
       {file && (
         <div className="space-y-3 rounded-lg border border-card-border p-3">
           <p className="break-words text-sm">
-            {replacement ? `Replacing ${replacement.originalName} with ` : "Selected: "}
+            {replacement
+              ? `Replacing ${replacement.originalName} with `
+              : "Selected: "}
             {file.name} · {(file.size / 1024 / 1024).toFixed(2)} MB
           </p>
           <div className="flex flex-wrap gap-2">
@@ -257,9 +294,18 @@ const TaskAttachments = forwardRef<
               }
               className={`${buttonClass} bg-blue-600 text-white`}
             >
-              {busy ? "Uploading…" : replacement ? "Replace attachment" : "Upload attachment"}
+              {busy
+                ? "Uploading…"
+                : replacement
+                  ? "Replace attachment"
+                  : "Upload attachment"}
             </button>
-            <button type="button" disabled={busy} onClick={discard} className={buttonClass}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={discard}
+              className={buttonClass}
+            >
               Discard file selection
             </button>
           </div>
@@ -330,7 +376,10 @@ const TaskAttachments = forwardRef<
                         type="button"
                         disabled={busy}
                         onClick={() => {
-                          if (!file || window.confirm("Discard the selected file?")) {
+                          if (
+                            !file ||
+                            window.confirm("Discard the selected file?")
+                          ) {
                             selectionTarget.current = item;
                             library.current?.click();
                           }
@@ -339,35 +388,37 @@ const TaskAttachments = forwardRef<
                       >
                         Choose replacement {item.id}
                       </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              "Remove this attachment? The original file will be deleted; its metadata and activity record will be kept.",
+                      <Can capability="work.files.manage">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                "Remove this attachment? The original file will be deleted; its metadata and activity record will be kept.",
+                              )
                             )
-                          )
-                            void perform(async () => {
-                              const result = await writer<WorkAttachment>(
-                                `${basePath}/attachments/${item.id}`,
-                                "DELETE",
-                                undefined,
-                                item.revision,
-                              );
-                              if (preview?.id === item.id) setPreview(null);
-                              if (replacement?.id === item.id) discard();
-                              setNotice(
-                                result.cleanupPending
-                                  ? "Attachment removed; file cleanup is pending. Retry cleanup below."
-                                  : "Attachment removed.",
-                              );
-                            });
-                        }}
-                        className={`${buttonClass} text-rose-500`}
-                      >
-                        Remove attachment {item.id}
-                      </button>
+                              void perform(async () => {
+                                const result = await writer<WorkAttachment>(
+                                  `${basePath}/attachments/${item.id}`,
+                                  "DELETE",
+                                  undefined,
+                                  item.revision,
+                                );
+                                if (preview?.id === item.id) setPreview(null);
+                                if (replacement?.id === item.id) discard();
+                                setNotice(
+                                  result.cleanupPending
+                                    ? "Attachment removed; file cleanup is pending. Retry cleanup below."
+                                    : "Attachment removed.",
+                                );
+                              });
+                          }}
+                          className={`${buttonClass} text-rose-500`}
+                        >
+                          Remove attachment {item.id}
+                        </button>
+                      </Can>
                     </>
                   )}
                   {item.cleanupPending && (
@@ -376,7 +427,9 @@ const TaskAttachments = forwardRef<
                       disabled={busy}
                       onClick={() =>
                         void perform(async () => {
-                          const result = await writer<{ cleanupPending: boolean }>(
+                          const result = await writer<{
+                            cleanupPending: boolean;
+                          }>(
                             `${basePath}/attachments/${item.id}/cleanup`,
                             "POST",
                             undefined,
@@ -412,8 +465,8 @@ const TaskAttachments = forwardRef<
                         />
                         {imageError && (
                           <p role="alert" className="text-sm text-rose-500">
-                            Unable to preview this image. Try downloading the original or replacing
-                            it.
+                            Unable to preview this image. Try downloading the
+                            original or replacing it.
                           </p>
                         )}
                       </>

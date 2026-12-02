@@ -14,7 +14,12 @@ test(
     assert.equal(new URL(process.env.DATABASE_URL).hostname, "work-db");
     const { PrismaClient } = await import("../src/generated/prisma/index.js");
     const db = new PrismaClient();
-    const api = loadWorkServices(db);
+    const api = loadWorkServices(db, {
+      id: 1,
+      role: "OWNER",
+      permissions: [],
+      initialized: true,
+    });
     const prefix = `__project_types_${randomUUID()}`;
     const tasks = [],
       projects = [],
@@ -62,7 +67,9 @@ test(
                 await tx.$executeRawUnsafe(sql);
             }
             assert.deepEqual(
-              await tx.$queryRawUnsafe('SELECT id,name,"contextId" FROM "WorkProject" ORDER BY id'),
+              await tx.$queryRawUnsafe(
+                'SELECT id,name,"contextId" FROM "WorkProject" ORDER BY id',
+              ),
               before,
             );
             const rows = await tx.$queryRawUnsafe(
@@ -75,11 +82,20 @@ test(
           });
         },
       );
-      const a = await db.activityType.create({ data: { name: `${prefix} A`, color: "#15803d" } });
-      const b = await db.activityType.create({ data: { name: `${prefix} B`, color: "#7c3aed" } });
+      const a = await db.activityType.create({
+        data: { name: `${prefix} A`, color: "#15803d" },
+      });
+      const b = await db.activityType.create({
+        data: { name: `${prefix} B`, color: "#7c3aed" },
+      });
       types.push(a.id, b.id);
       let project = await api.projects.createProject(
-        { name: prefix, activityTypeId: a.id, startDate: "2026-11-16", targetDate: "2026-12-04" },
+        {
+          name: prefix,
+          activityTypeId: a.id,
+          startDate: "2026-11-16",
+          targetDate: "2026-12-04",
+        },
         command(),
       );
       projects.push(project.id);
@@ -107,7 +123,11 @@ test(
         (error) => error.status === 400,
       );
       await assert.rejects(
-        api.server.patchTodo(inherited.id, { course: "Retired" }, command(inherited.revision)),
+        api.server.patchTodo(
+          inherited.id,
+          { course: "Retired" },
+          command(inherited.revision),
+        ),
         (error) => error.status === 400,
       );
       await db.todo.update({
@@ -141,7 +161,11 @@ test(
       project = await api.projects.getProject(project.id);
       project = await api.projects.projectMilestoneCommand(
         project.id,
-        { action: "create", label: prefix, date: { kind: "DATE", date: "2026-11-20" } },
+        {
+          action: "create",
+          label: prefix,
+          date: { kind: "DATE", date: "2026-11-20" },
+        },
         command(project.revision),
       );
       const feed = await api.calendar.calendarFeed(
@@ -152,7 +176,9 @@ test(
           activityType: String(b.id),
         }),
       );
-      const milestone = feed.items.find((row) => row.extendedProps.layer === "milestones");
+      const milestone = feed.items.find(
+        (row) => row.extendedProps.layer === "milestones",
+      );
       assert.equal(milestone.borderColor, b.color);
       assert.equal(milestone.extendedProps.activityType, b.name);
       assert.equal(
@@ -171,30 +197,50 @@ test(
         ).items[0].id,
         project.id,
       );
-      await db.activityType.update({ where: { id: a.id }, data: { active: false } });
+      await db.activityType.update({
+        where: { id: a.id },
+        data: { active: false },
+      });
       await assert.rejects(
-        api.projects.patchProject(project.id, { activityTypeId: a.id }, command(project.revision)),
+        api.projects.patchProject(
+          project.id,
+          { activityTypeId: a.id },
+          command(project.revision),
+        ),
         /active calendar activity type/,
       );
-      foreignUser = await db.user.create({ data: { email: `${prefix}@example.invalid` } });
+      foreignUser = await db.user.create({
+        data: { email: `${prefix}@example.invalid` },
+      });
       const foreign = await db.workProject.create({
         data: { userId: foreignUser.id, name: prefix, activityTypeId: b.id },
       });
       projects.push(foreign.id);
       await assert.rejects(
-        api.server.createTodo({ title: prefix, projectId: foreign.id }, command()),
+        api.server.createTodo(
+          { title: prefix, projectId: foreign.id },
+          command(),
+        ),
         (error) => error.status === 404,
       );
     } finally {
       await db.workActivity.deleteMany({
-        where: { OR: [{ todoId: { in: tasks } }, { projectId: { in: projects } }] },
+        where: {
+          OR: [{ todoId: { in: tasks } }, { projectId: { in: projects } }],
+        },
       });
       await db.todo.deleteMany({ where: { id: { in: tasks } } });
-      await db.workKeyDate.deleteMany({ where: { projectId: { in: projects } } });
-      await db.workProjectStage.deleteMany({ where: { projectId: { in: projects } } });
+      await db.workKeyDate.deleteMany({
+        where: { projectId: { in: projects } },
+      });
+      await db.workProjectStage.deleteMany({
+        where: { projectId: { in: projects } },
+      });
       await db.workProject.deleteMany({ where: { id: { in: projects } } });
       await db.activityType.deleteMany({ where: { id: { in: types } } });
-      await db.workMutationReceipt.deleteMany({ where: { requestKey: { in: keys } } });
+      await db.workMutationReceipt.deleteMany({
+        where: { requestKey: { in: keys } },
+      });
       if (foreignUser) await db.user.delete({ where: { id: foreignUser.id } });
       await db.$disconnect();
     }

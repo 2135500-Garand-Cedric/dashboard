@@ -1,6 +1,6 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import ProjectList from "@/components/projects/ProjectList";
 export default async function ProjectsPage() {
-  await requireOwnerPage();
+  await requirePagePermission("projects.read");
   return <ProjectList />;
 }

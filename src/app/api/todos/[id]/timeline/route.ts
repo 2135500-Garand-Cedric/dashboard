@@ -1,14 +1,21 @@
-import { requireOwner } from "@/lib/require-owner";
+import { requirePermission } from "@/lib/accounts/access";
+import { moduleRequest } from "@/lib/accounts/module-request";
 import { workId, workResponse } from "@/lib/work-management/validation";
 import { taskTimeline } from "@/lib/work-management/supporting";
 export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
 export async function GET(request: Request, context: Context) {
-  const accessError = await requireOwner(request);
-  if (accessError) return accessError;
-  return workResponse(
-    async () => taskTimeline(workId((await context.params).id), new URL(request.url).searchParams),
-    200,
-    "load",
-  );
+  const denied = await requirePermission("work.read", request);
+  if (denied) return denied;
+  return moduleRequest(request, "work.read", async () => {
+    return workResponse(
+      async () =>
+        taskTimeline(
+          workId((await context.params).id),
+          new URL(request.url).searchParams,
+        ),
+      200,
+      "load",
+    );
+  });
 }

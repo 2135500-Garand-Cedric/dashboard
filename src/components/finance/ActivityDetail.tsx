@@ -1,5 +1,7 @@
 "use client";
+import Can from "@/components/accounts/Can";
 
+import { useCapability } from "@/context/AccessContext";
 import Link from "next/link";
 import TaskModal from "@/components/shared/TaskModal";
 import { useState } from "react";
@@ -11,7 +13,12 @@ import StatementBadge from "./StatementBadge";
 import Reimbursements from "./Reimbursements";
 import ExpenseEditor from "./ExpenseEditor";
 import TransactionEntry from "./TransactionEntry";
-import { financeRequest, FinanceLoadError, secondaryButton, useFinanceData } from "./shared";
+import {
+  financeRequest,
+  FinanceLoadError,
+  secondaryButton,
+  useFinanceData,
+} from "./shared";
 import { useSnackbar } from "@/context/SnackbarContext";
 import { useRouter } from "next/navigation";
 
@@ -24,6 +31,7 @@ export default function ActivityDetail({
   kind: "income" | "expenses" | "transfers";
   currencies: string[];
 }) {
+  const canDelete = useCapability("finance.delete");
   const result = useFinanceData<{ transaction: FinanceTransaction }>(
     `/api/finance/transactions/${id}`,
   );
@@ -33,8 +41,10 @@ export default function ActivityDetail({
     [tab, setTab] = useState<"details" | "reimbursements">("details");
   const router = useRouter(),
     { showMessage } = useSnackbar();
-  if (result.error) return <FinanceLoadError error={result.error} retry={result.retry} />;
-  if (result.loading || !result.data) return <p role="status">Loading financial record…</p>;
+  if (result.error)
+    return <FinanceLoadError error={result.error} retry={result.retry} />;
+  if (result.loading || !result.data)
+    return <p role="status">Loading financial record…</p>;
   const transaction = result.data.transaction;
   const allowed =
     kind === "income"
@@ -44,12 +54,16 @@ export default function ActivityDetail({
         : transaction.type === "TRANSFER";
   if (!allowed)
     return (
-      <Link href={activityHref(transaction.id, transaction.type)} className={secondaryButton}>
+      <Link
+        href={activityHref(transaction.id, transaction.type)}
+        className={secondaryButton}
+      >
         Open this record in its correct section
       </Link>
     );
   const locked = kind !== "transfers" && !!transaction.statementMatches?.length;
-  const records = kind === "income" ? transaction.incomeRecords : transaction.receipts;
+  const records =
+    kind === "income" ? transaction.incomeRecords : transaction.receipts;
   const recordId = records[selected]?.id ?? records[0]?.id;
   async function remove() {
     if (busy) return;
@@ -63,7 +77,10 @@ export default function ActivityDetail({
       router.push(`/finance/${kind}`);
     } catch (error) {
       setConfirmation(false);
-      const message = error instanceof Error ? error.message : "Unable to delete this record.";
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Unable to delete this record.";
       showMessage(message);
     } finally {
       setBusy(false);
@@ -86,13 +103,20 @@ export default function ActivityDetail({
           Reload
         </button>
       )}
-      {transaction.source === "MANUAL" && !locked && (
-        <button
-          className={`${secondaryButton} border-rose-500/40`}
-          onClick={() => setConfirmation(true)}
-        >
-          Delete {kind === "income" ? "income" : kind === "expenses" ? "expense" : "transfer"}
-        </button>
+      {canDelete && transaction.source === "MANUAL" && !locked && (
+        <Can capability="finance.delete">
+          <button
+            className={`${secondaryButton} border-rose-500/40`}
+            onClick={() => setConfirmation(true)}
+          >
+            Delete{" "}
+            {kind === "income"
+              ? "income"
+              : kind === "expenses"
+                ? "expense"
+                : "transfer"}
+          </button>
+        </Can>
       )}
     </>
   );
@@ -106,13 +130,18 @@ export default function ActivityDetail({
       >
         <section className="space-y-3">
           <p>
-            Delete this financial record, its supporting details, and attached files?{" "}
+            Delete this financial record, its supporting details, and attached
+            files?{" "}
             {kind === "transfers"
               ? "Both sides of the transfer will be removed."
               : "Its account movement will also be removed."}
           </p>
           <div className="flex gap-2">
-            <button disabled={busy} className={secondaryButton} onClick={remove}>
+            <button
+              disabled={busy}
+              className={secondaryButton}
+              onClick={remove}
+            >
               {busy ? "Deleting…" : "Confirm deletion"}
             </button>
             <button
@@ -148,31 +177,34 @@ export default function ActivityDetail({
         >
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <h2 className="text-2xl font-semibold">
-              {transaction.type === "REFUND" ? "Refund details" : "Expense details"}
+              {transaction.type === "REFUND"
+                ? "Refund details"
+                : "Expense details"}
             </h2>
             {headerMeta}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {transaction.type === "EXPENSE" && transaction.excludedAmount === "0.0000" && (
-              <div
-                role="tablist"
-                aria-label="Expense view"
-                className="hidden rounded-lg border border-card-border p-1 md:flex"
-              >
-                {(["details", "reimbursements"] as const).map((value) => (
-                  <button
-                    key={value}
-                    role="tab"
-                    aria-selected={tab === value}
-                    aria-controls={`expense-${value}`}
-                    className={`rounded-md px-4 py-2 text-sm ${tab === value ? "bg-blue-600 text-white" : "hover:bg-white/5"}`}
-                    onClick={() => setTab(value)}
-                  >
-                    {value === "details" ? "Details" : "Reimbursements"}
-                  </button>
-                ))}
-              </div>
-            )}
+            {transaction.type === "EXPENSE" &&
+              transaction.excludedAmount === "0.0000" && (
+                <div
+                  role="tablist"
+                  aria-label="Expense view"
+                  className="hidden rounded-lg border border-card-border p-1 md:flex"
+                >
+                  {(["details", "reimbursements"] as const).map((value) => (
+                    <button
+                      key={value}
+                      role="tab"
+                      aria-selected={tab === value}
+                      aria-controls={`expense-${value}`}
+                      className={`rounded-md px-4 py-2 text-sm ${tab === value ? "bg-blue-600 text-white" : "hover:bg-white/5"}`}
+                      onClick={() => setTab(value)}
+                    >
+                      {value === "details" ? "Details" : "Reimbursements"}
+                    </button>
+                  ))}
+                </div>
+              )}
             {headerActions}
             <Link href="/finance/expenses" className={secondaryButton}>
               ← Expenses

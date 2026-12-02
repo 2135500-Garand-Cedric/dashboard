@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 /* eslint-disable @next/next/no-img-element -- Authenticated originals bypass the public image optimizer. */
 import { useRef, useState } from "react";
 import TaskModal from "@/components/shared/TaskModal";
@@ -42,7 +43,11 @@ export function InlineImages({
     [file, setFile] = useState<File | null>(null);
   const writer = useRef(createWorkWriter()),
     proposedDraft = useRef<string | null>(null);
-  const scope = articleId ? `articleId=${articleId}` : draftId ? `draftId=${draftId}` : null;
+  const scope = articleId
+    ? `articleId=${articleId}`
+    : draftId
+      ? `draftId=${draftId}`
+      : null;
   async function upload() {
     if (!file) return;
     setBusy(true);
@@ -77,13 +82,17 @@ export function InlineImages({
       const result = await response.json().catch(() => null);
       if (!response.ok) {
         if (response.status < 500) keys.delete(identity);
-        throw new Error(result?.error || "Upload could not be confirmed. Retry safely.");
+        throw new Error(
+          result?.error || "Upload could not be confirmed. Retry safely.",
+        );
       }
       keys.delete(identity);
       if (result.articleRevision) onRevision(result.articleRevision);
       setFile(null);
       setRefresh((value) => value + 1);
-      onInsert(`\n![${linkLabel(file.name)}](/api/knowledge/images/${result.id}/file)\n`);
+      onInsert(
+        `\n![${linkLabel(file.name)}](/api/knowledge/images/${result.id}/file)\n`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to upload image.");
     } finally {
@@ -154,7 +163,8 @@ export function InlineImages({
             </button>
           )}
           <p className="text-sm text-gray-400">
-            Images appear inside the article. PDFs and other supporting files stay in attachments.
+            Images appear inside the article. PDFs and other supporting files
+            stay in attachments.
           </p>
           {scope && (
             <ImageGallery
@@ -178,7 +188,9 @@ export function InlineImages({
                       )
                         return;
                       if (draftId)
-                        await fetch(`/api/knowledge/drafts/${draftId}`, { method: "DELETE" });
+                        await fetch(`/api/knowledge/drafts/${draftId}`, {
+                          method: "DELETE",
+                        });
                       proposedDraft.current = null;
                       onDraft(null);
                       setError("");
@@ -213,7 +225,9 @@ function ImageGallery({
   onRemove: (image: ImageRecord) => void;
   onReset?: () => void;
 }) {
-  const { data, error, reload } = useKnowledgeRead<ImageRecord[]>(`/api/knowledge/images?${scope}`),
+  const { data, error, reload } = useKnowledgeRead<ImageRecord[]>(
+      `/api/knowledge/images?${scope}`,
+    ),
     used = new Set(inlineImageIds(body));
   return !data ? (
     <div>
@@ -227,7 +241,10 @@ function ImageGallery({
   ) : (
     <div className="grid gap-3 sm:grid-cols-2">
       {data.map((image) => (
-        <div key={image.id} className="min-w-0 rounded-lg border border-card-border p-3">
+        <div
+          key={image.id}
+          className="min-w-0 rounded-lg border border-card-border p-3"
+        >
           <img
             src={`/api/knowledge/images/${image.id}/file`}
             alt={image.originalName}
@@ -235,21 +252,27 @@ function ImageGallery({
           />
           <p className="mt-2 break-words text-sm">{image.originalName}</p>
           <div className="mt-2 flex flex-wrap gap-2">
-            <button className={button} disabled={busy} onClick={() => onInsert(image)}>
-              Insert
-            </button>
             <button
               className={button}
-              disabled={busy || used.has(image.id)}
-              title={
-                used.has(image.id)
-                  ? "Remove the image's Markdown from the article first."
-                  : undefined
-              }
-              onClick={() => onRemove(image)}
+              disabled={busy}
+              onClick={() => onInsert(image)}
             >
-              Remove original
+              Insert
             </button>
+            <Can capability="knowledge.files.manage">
+              <button
+                className={button}
+                disabled={busy || used.has(image.id)}
+                title={
+                  used.has(image.id)
+                    ? "Remove the image's Markdown from the article first."
+                    : undefined
+                }
+                onClick={() => onRemove(image)}
+              >
+                Remove original
+              </button>
+            </Can>
           </div>
         </div>
       ))}

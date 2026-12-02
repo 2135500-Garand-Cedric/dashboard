@@ -1,5 +1,5 @@
 import { Prisma } from "@/generated/prisma";
-import { FINANCE_USER_ID } from "./server";
+import { financeUserId } from "./server";
 import { FinanceValidationError } from "./validation";
 import { transactionInput } from "./transactions";
 import { saveTransactionInDb } from "./transaction-server";
@@ -24,16 +24,22 @@ export async function syncActivityMovement(
   },
 ) {
   const row = await db.financialTransaction.findFirst({
-    where: { id: transactionId, userId: FINANCE_USER_ID },
+    where: { id: transactionId, userId: financeUserId() },
     include: { importEntries: true, receipts: true, incomeRecords: true },
   });
   if (!row || row.type !== (kind === "INCOME" ? "INCOME" : "EXPENSE"))
-    throw new FinanceValidationError("Choose the corresponding income or expense.");
+    throw new FinanceValidationError(
+      "Choose the corresponding income or expense.",
+    );
   const sameMoney =
     row.accountId === next.accountId &&
     row.currency === next.currency &&
     row.amount.abs().equals(next.amount);
-  if (row.source !== "MANUAL" || row.importEntries.length || !row.excludedAmount.isZero()) {
+  if (
+    row.source !== "MANUAL" ||
+    row.importEntries.length ||
+    !row.excludedAmount.isZero()
+  ) {
     if (!sameMoney)
       throw new FinanceValidationError(
         "A statement-linked amount, currency or account cannot be changed here. Correct its matching decision instead.",
@@ -41,7 +47,7 @@ export async function syncActivityMovement(
       );
     if (kind === "RECEIPT" && row.categoryId !== next.categoryId) {
       await db.financialTransaction.update({
-        where: { id: row.id, userId: FINANCE_USER_ID },
+        where: { id: row.id, userId: financeUserId() },
         data: { categoryId: next.categoryId },
       });
     }
@@ -57,11 +63,13 @@ export async function syncActivityMovement(
   if (unchanged) return;
   const shared =
     kind === "INCOME"
-      ? row.incomeRecords.some((item) => item.id !== recordId) || row.receipts.length > 0
-      : row.receipts.some((item) => item.id !== recordId) || row.incomeRecords.length > 0;
+      ? row.incomeRecords.some((item) => item.id !== recordId) ||
+        row.receipts.length > 0
+      : row.receipts.some((item) => item.id !== recordId) ||
+        row.incomeRecords.length > 0;
   const links = await db.financialMatch.findMany({
     where: {
-      userId: FINANCE_USER_ID,
+      userId: financeUserId(),
       status: "CONFIRMED",
       OR: [{ transactionId }, { sourceTransactionId: transactionId }],
     },
@@ -71,7 +79,9 @@ export async function syncActivityMovement(
     links.some(
       (link) =>
         link.kind !== kind ||
-        (kind === "INCOME" ? link.incomeRecordId !== recordId : link.receiptId !== recordId),
+        (kind === "INCOME"
+          ? link.incomeRecordId !== recordId
+          : link.receiptId !== recordId),
     )
   ) {
     if (!sameMoney)

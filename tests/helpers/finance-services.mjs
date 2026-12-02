@@ -1,3 +1,4 @@
+import { timeZoneTestDependency } from "./time-zone.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -14,11 +15,20 @@ export function loadFinanceServices(db) {
     cache.set(file, unit);
     const native = createRequire(file);
     const require = (name) => {
+      const fixture = timeZoneTestDependency(name);
+      if (fixture) return fixture;
       if (name === "@/lib/prisma") return { prisma: db };
       if (name.startsWith("@/generated/prisma"))
         return native(path.join(root, "src/generated/prisma/index.js"));
-      if (name.startsWith("@/")) return load(`src/${name.slice(2)}${path.extname(name) ? "" : ".ts"}`);
-      if (name.startsWith(".")) return load(path.resolve(path.dirname(file), `${name}${path.extname(name) ? "" : ".ts"}`));
+      if (name.startsWith("@/"))
+        return load(`src/${name.slice(2)}${path.extname(name) ? "" : ".ts"}`);
+      if (name.startsWith("."))
+        return load(
+          path.resolve(
+            path.dirname(file),
+            `${name}${path.extname(name) ? "" : ".ts"}`,
+          ),
+        );
       return native(name);
     };
     const code = ts.transpileModule(fs.readFileSync(file, "utf8"), {

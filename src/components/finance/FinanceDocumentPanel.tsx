@@ -1,4 +1,7 @@
 "use client";
+import { usePathname } from "next/navigation";
+import { useCapability } from "@/context/AccessContext";
+import Can from "@/components/accounts/Can";
 /* eslint-disable @next/next/no-img-element -- Private originals must bypass the public image optimizer. */
 
 import { useEffect, useRef, useState } from "react";
@@ -19,6 +22,7 @@ export default function FinanceDocumentPanel({
   file,
   onFile,
   onDelete,
+  readOnly = false,
 }: {
   document: ReceiptDocument | null;
   baseUrl: string;
@@ -26,7 +30,13 @@ export default function FinanceDocumentPanel({
   file: File | null;
   onFile: (file: File | null) => void;
   onDelete: () => void;
+  readOnly?: boolean;
 }) {
+  const canRead = useCapability("finance.documents");
+  const creating = usePathname().endsWith("/new");
+  const allowed = useCapability(creating ? "finance.create" : "finance.update");
+  const canWrite = !readOnly && allowed;
+  if (!canRead) document = null;
   const [fileError, setFileError] = useState("");
   const [originalOpen, setOriginalOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -38,12 +48,16 @@ export default function FinanceDocumentPanel({
     setDownloading(true);
     setDownloadMessage("");
     try {
-      let original = originalFile.current?.id === document.id ? originalFile.current.file : null;
+      let original =
+        originalFile.current?.id === document.id
+          ? originalFile.current.file
+          : null;
       if (!original) {
         const response = await fetch(`${baseUrl}?v=${document.id}&download=1`, {
           cache: "no-store",
         });
-        if (!response.ok) throw new Error("Could not download the document. Try again.");
+        if (!response.ok)
+          throw new Error("Could not download the document. Try again.");
         original = new File([await response.blob()], document.originalName, {
           type: document.mimeType,
         });
@@ -91,7 +105,9 @@ export default function FinanceDocumentPanel({
       !RECEIPT_FILE_ACCEPT.split(",").includes(selected.type) &&
       selected.type !== "application/octet-stream"
     ) {
-      setFileError("Choose JPEG, PNG, WebP, single-frame GIF or PDF. Export HEIC photos as JPEG.");
+      setFileError(
+        "Choose JPEG, PNG, WebP, single-frame GIF or PDF. Export HEIC photos as JPEG.",
+      );
       return;
     }
     setFileError("");
@@ -114,43 +130,47 @@ export default function FinanceDocumentPanel({
     setImageError(false);
   }, [previewUrl]);
   const mimeType = file?.type || document?.mimeType;
+  if (!canRead && !canWrite) return null;
   return (
     <section className="card order-first min-w-0 space-y-4 xl:order-none">
       <h3 className="text-lg font-semibold">{title} (optional)</h3>
       <p className="text-sm text-gray-400">
-        JPEG, PNG, WebP, single-frame GIF or PDF · up to 15 MB. Export HEIC photos as JPEG.
+        JPEG, PNG, WebP, single-frame GIF or PDF · up to 15 MB. Export HEIC
+        photos as JPEG.
       </p>
-      <div className="flex flex-wrap gap-2">
-        <label className={`${secondaryButton} relative overflow-hidden`}>
-          {document ? "Replace file" : "Choose photo or PDF"}
-          <input
-            aria-label={`Choose ${title.toLowerCase()} file`}
-            type="file"
-            accept={RECEIPT_FILE_ACCEPT}
-            className="absolute inset-0 cursor-pointer opacity-0"
-            onChange={(event) => {
-              const selected = event.target.files?.[0];
-              choose(selected);
-              event.target.value = "";
-            }}
-          />
-        </label>
-        <label className={`${secondaryButton} relative overflow-hidden`}>
-          Take photo
-          <input
-            aria-label={`Take ${title.toLowerCase()} photo`}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="absolute inset-0 cursor-pointer opacity-0"
-            onChange={(event) => {
-              const selected = event.target.files?.[0];
-              choose(selected);
-              event.target.value = "";
-            }}
-          />
-        </label>
-      </div>
+      {canWrite && (
+        <div className="flex flex-wrap gap-2">
+          <label className={`${secondaryButton} relative overflow-hidden`}>
+            {document ? "Replace file" : "Choose photo or PDF"}
+            <input
+              aria-label={`Choose ${title.toLowerCase()} file`}
+              type="file"
+              accept={RECEIPT_FILE_ACCEPT}
+              className="absolute inset-0 cursor-pointer opacity-0"
+              onChange={(event) => {
+                const selected = event.target.files?.[0];
+                choose(selected);
+                event.target.value = "";
+              }}
+            />
+          </label>
+          <label className={`${secondaryButton} relative overflow-hidden`}>
+            Take photo
+            <input
+              aria-label={`Take ${title.toLowerCase()} photo`}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="absolute inset-0 cursor-pointer opacity-0"
+              onChange={(event) => {
+                const selected = event.target.files?.[0];
+                choose(selected);
+                event.target.value = "";
+              }}
+            />
+          </label>
+        </div>
+      )}
       {fileError && (
         <p role="alert" className="text-sm text-rose-500">
           {fileError}
@@ -158,8 +178,14 @@ export default function FinanceDocumentPanel({
       )}
       {file && (
         <div className="space-y-2">
-          <p className="break-words text-sm">Selected: {file.name}. Uploads when you save.</p>
-          <button type="button" className={secondaryButton} onClick={() => onFile(null)}>
+          <p className="break-words text-sm">
+            Selected: {file.name}. Uploads when you save.
+          </p>
+          <button
+            type="button"
+            className={secondaryButton}
+            onClick={() => onFile(null)}
+          >
             Discard selected file
           </button>
         </div>
@@ -179,12 +205,14 @@ export default function FinanceDocumentPanel({
         </div>
       ) : (
         <div className="rounded-lg border border-dashed border-card-border p-8 text-center text-gray-400">
-          No document attached. You can save without a document and attach one later.
+          No document attached. You can save without a document and attach one
+          later.
         </div>
       )}
       {imageError && (
         <p role="alert" className="text-sm text-amber-500">
-          Could not load the image preview. Open the original or choose a valid replacement.
+          Could not load the image preview. Open the original or choose a valid
+          replacement.
         </p>
       )}
       {document && (
@@ -213,16 +241,28 @@ export default function FinanceDocumentPanel({
             >
               Download original
             </a>
-            <button type="button" className={`${secondaryButton} text-rose-500`} onClick={onDelete}>
-              Delete document
-            </button>
+            {canWrite && (
+              <Can capability="finance.update">
+                <button
+                  type="button"
+                  className={`${secondaryButton} text-rose-500`}
+                  onClick={onDelete}
+                >
+                  Delete document
+                </button>
+              </Can>
+            )}
           </div>
         </>
       )}
       {originalOpen &&
         document &&
         createPortal(
-          <TaskModal open title={`${title} original`} onClose={() => setOriginalOpen(false)}>
+          <TaskModal
+            open
+            title={`${title} original`}
+            onClose={() => setOriginalOpen(false)}
+          >
             <p className="mb-3 break-words text-sm">{document.originalName}</p>
             <div className="max-h-[60dvh] overflow-auto rounded-lg border border-card-border">
               {document.mimeType === "application/pdf" ? (

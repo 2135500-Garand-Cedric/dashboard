@@ -44,7 +44,12 @@ export async function generateSeries(db, series, through) {
     const delegate = series.kind === "TASK" ? db.todo : db.event;
     if (
       await delegate.findUnique({
-        where: { recurrenceId_recurrenceDate: { recurrenceId: series.id, recurrenceDate: date } },
+        where: {
+          recurrenceId_recurrenceDate: {
+            recurrenceId: series.id,
+            recurrenceDate: date,
+          },
+        },
       })
     )
       continue;
@@ -65,7 +70,11 @@ export async function generateSeries(db, series, through) {
       )
         data.stageId = null;
       const contacts = await db.workContact.findMany({
-        where: { id: { in: template.contacts || [] }, userId: series.userId, active: true },
+        where: {
+          id: { in: template.contacts || [] },
+          userId: series.userId,
+          active: true,
+        },
         select: { id: true },
       });
       if (
@@ -79,8 +88,12 @@ export async function generateSeries(db, series, through) {
         data: {
           ...data,
           status: "TODO",
-          subtasks: { create: (template.checklist || []).map((title) => ({ title })) },
-          affectedPeople: { create: contacts.map(({ id }) => ({ contactId: id })) },
+          subtasks: {
+            create: (template.checklist || []).map((title) => ({ title })),
+          },
+          affectedPeople: {
+            create: contacts.map(({ id }) => ({ contactId: id })),
+          },
         },
       });
       created++;
@@ -91,20 +104,27 @@ export async function generateSeries(db, series, through) {
           todoId: row.id,
           todoReference: `TASK-${String(row.id).padStart(4, "0")}`,
           action: "RECURRENCE_CREATED",
-          changes: { recurrence: { before: null, after: { id: series.id, date } } },
+          changes: {
+            recurrence: { before: null, after: { id: series.id, date } },
+          },
         },
       });
     } else {
       const links = template.links || [];
       const owned = await db.todo.count({
-        where: { id: { in: links.map((link) => link.todoId) }, userId: series.userId },
+        where: {
+          id: { in: links.map((link) => link.todoId) },
+          userId: series.userId,
+        },
       });
       if (owned !== links.length) continue;
       const row = await db.event.create({
         data: {
           ...data,
           linkedTodoId: links.length === 1 ? links[0].todoId : null,
-          taskLinks: { create: links.map((link) => ({ ...link, origin: "EXPLICIT" })) },
+          taskLinks: {
+            create: links.map((link) => ({ ...link, origin: "EXPLICIT" })),
+          },
         },
       });
       created++;
@@ -115,12 +135,17 @@ export async function generateSeries(db, series, through) {
           userId: series.userId,
           actorGithubId: "89470930",
           action: "RECURRENCE_CREATED",
-          changes: { recurrence: { before: null, after: { id: series.id, date } } },
+          changes: {
+            recurrence: { before: null, after: { id: series.id, date } },
+          },
         },
       });
     }
   }
-  await db.recurrenceSeries.update({ where: { id: series.id }, data: { generatedThrough: end } });
+  await db.recurrenceSeries.update({
+    where: { id: series.id },
+    data: { generatedThrough: end },
+  });
   if (created)
     await appendAudit(db, {
       userId: series.userId,
@@ -137,7 +162,12 @@ export async function generateSeries(db, series, through) {
 
 // Keep enough actual records for four upcoming unfinished occurrences, including
 // annual/leap-day schedules and after an occurrence is completed or skipped.
-export async function ensureSeriesWindow(db, series, now = new Date(), through = null) {
+export async function ensureSeriesWindow(
+  db,
+  series,
+  now = new Date(),
+  through = null,
+) {
   if (!series.active) return;
   const today = dateInZone(now, series.timeZone);
   const future =
@@ -147,14 +177,20 @@ export async function ensureSeriesWindow(db, series, now = new Date(), through =
           status: { notIn: ["DONE", "CANCELLED"] },
           OR: [{ deadlineDate: { gte: today } }, { deadlineAt: { gte: now } }],
         }
-      : { completed: false, OR: [{ allDayStart: { gte: today } }, { date: { gte: now } }] };
+      : {
+          completed: false,
+          OR: [{ allDayStart: { gte: today } }, { date: { gte: now } }],
+        };
   const delegate = series.kind === "TASK" ? db.todo : db.event;
   const count = await delegate.count({
     where: { recurrenceId: series.id, userId: series.userId, ...future },
   });
   let target = through || shiftDate(today, series.kind === "TASK" ? 42 : 366);
   if (count < 4) {
-    const from = series.generatedThrough >= today ? shiftDate(series.generatedThrough, 1) : today;
+    const from =
+      series.generatedThrough >= today
+        ? shiftDate(series.generatedThrough, 1)
+        : today;
     const skips = new Set(
       (
         await db.recurrenceSkip.findMany({
@@ -167,14 +203,20 @@ export async function ensureSeriesWindow(db, series, now = new Date(), through =
       where: { recurrenceId: series.id, recurrenceDate: { gte: from } },
       select: { recurrenceDate: true },
     });
-    const represented = new Set([...skips, ...existing.map((row) => row.recurrenceDate)]);
+    const represented = new Set([
+      ...skips,
+      ...existing.map((row) => row.recurrenceDate),
+    ]);
     const next = nextOccurrenceDates(
       series.anchor,
       series.frequency,
       from,
       4 - count + represented.size,
     )
-      .filter((date) => !represented.has(date) && (!series.until || date <= series.until))
+      .filter(
+        (date) =>
+          !represented.has(date) && (!series.until || date <= series.until),
+      )
       .slice(0, 4 - count);
     if (next.length && next.at(-1) > target) target = next.at(-1);
   }
@@ -193,13 +235,24 @@ export async function ensureSeriesWindow(db, series, now = new Date(), through =
 }
 
 // Same owner lock as ordinary work mutations. The unique keys also guard retries.
-export async function ensureOccurrences(db, userId = 1, now = new Date(), through = null) {
-  const candidates = await db.recurrenceSeries.findMany({ where: { userId, active: true } });
+export async function ensureOccurrences(
+  db,
+  userId,
+  now = new Date(),
+  through = null,
+) {
+  if (!Number.isSafeInteger(userId) || userId < 1)
+    throw new Error("Explicit recurrence user required.");
+  const candidates = await db.recurrenceSeries.findMany({
+    where: { userId, active: true },
+  });
   for (const candidate of candidates) {
     await db.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(62019, ${userId}::integer)`;
-        const series = await tx.recurrenceSeries.findFirst({ where: { id: candidate.id, userId } });
+        const series = await tx.recurrenceSeries.findFirst({
+          where: { id: candidate.id, userId },
+        });
         if (series) await ensureSeriesWindow(tx, series, now, through);
       },
       { timeout: 30000, maxWait: 15000 },

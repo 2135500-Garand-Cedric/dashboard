@@ -1,5 +1,6 @@
 "use client";
 
+import { useCapability } from "@/context/AccessContext";
 import {
   createContext,
   Suspense,
@@ -46,6 +47,7 @@ function NavigationObserver({ close }: { close: () => void }) {
 }
 
 export default function SearchProvider({ children }: { children: ReactNode }) {
+  const enabled = useCapability("search.read");
   const [open, setOpen] = useState(false),
     [query, updateQuery] = useState("");
   const [kind, updateKind] = useState<SearchKind | "all">("all");
@@ -55,10 +57,14 @@ export default function SearchProvider({ children }: { children: ReactNode }) {
   currentKind.current = kind;
   const close = useCallback(() => setOpen(false), []);
   const show = useCallback(() => {
-    if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+    if (!enabled) return;
+    if (
+      document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
+    )
+      return;
     window.dispatchEvent(new Event("dashboard:search-open"));
     setOpen(true);
-  }, []);
+  }, [enabled]);
   const setQuery = useCallback((value: string) => {
     updateQuery(value);
     setPage(1);
@@ -84,7 +90,9 @@ export default function SearchProvider({ children }: { children: ReactNode }) {
     updateKind("all");
     updateArchived(false);
     setPage(1);
-    window.location.assign(status === 403 ? "/access-denied" : "/api/auth/signin");
+    window.location.assign(
+      status === 403 ? "/access-denied" : "/api/auth/signin",
+    );
   }, []);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -99,8 +107,12 @@ export default function SearchProvider({ children }: { children: ReactNode }) {
         return;
       const target = event.target instanceof Element ? event.target : null;
       if (
-        target?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]') ||
-        document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
+        target?.closest(
+          'input, textarea, select, [contenteditable="true"], [role="textbox"]',
+        ) ||
+        document.querySelector(
+          'dialog[open], [role="dialog"][aria-modal="true"]',
+        )
       )
         return;
       event.preventDefault();

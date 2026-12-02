@@ -1,4 +1,7 @@
 "use client";
+import { usePathname } from "next/navigation";
+import { useCapability } from "@/context/AccessContext";
+import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import FinancialRecordLink from "./FinancialRecordLink";
 import type { ReactNode } from "react";
@@ -120,8 +123,10 @@ function ExistingIncome({
   const result = useFinanceData<{
     record: FinanceIncome;
   }>(`/api/finance/income/${id}`);
-  if (result.error) return <FinanceLoadError error={result.error} retry={result.retry} />;
-  if (result.loading || !result.data) return <p role="status">Loading income record…</p>;
+  if (result.error)
+    return <FinanceLoadError error={result.error} retry={result.retry} />;
+  if (result.loading || !result.data)
+    return <p role="status">Loading income record…</p>;
   return (
     <IncomeForm
       key={result.data.record.updatedAt}
@@ -161,6 +166,12 @@ function IncomeForm({
   headerActions?: ReactNode;
   notesTransaction?: FinanceTransaction;
 }) {
+  const creating = usePathname().endsWith("/new");
+  const changeAllowed = useCapability(
+    creating ? "finance.create" : "finance.update",
+  );
+  readOnly = readOnly || !changeAllowed;
+
   const accounts = useFinanceData<{
     accounts: FinanceAccount[];
   }>("/api/finance/accounts");
@@ -173,21 +184,34 @@ function IncomeForm({
   const [draft, setDraft] = useState(() => ({
     sourceId: String(existing?.source?.id ?? ""),
     description:
-      existing?.description ?? initialTransaction?.description ?? prefill?.description ?? "",
+      existing?.description ??
+      initialTransaction?.description ??
+      prefill?.description ??
+      "",
     date: initialTransaction?.date ?? prefill?.date ?? initialDate,
     periodStart: existing?.periodStart ?? "",
     periodEnd: existing?.periodEnd ?? "",
     accountId: String(
-      existing?.account?.id ?? initialTransaction?.account.id ?? prefill?.accountId ?? "",
+      existing?.account?.id ??
+        initialTransaction?.account.id ??
+        prefill?.accountId ??
+        "",
     ),
-    currency: existing?.currency ?? initialTransaction?.currency ?? prefill?.currency ?? "CAD",
+    currency:
+      existing?.currency ??
+      initialTransaction?.currency ??
+      prefill?.currency ??
+      "CAD",
     grossAmount: incomeInputAmount(existing?.grossAmount),
     netAmount: incomeInputAmount(
       existing?.netAmount ?? initialTransaction?.amount ?? prefill?.amount,
     ),
     notes: existing?.notes ?? initialTransaction?.notes ?? "",
-    transactionAction: existing?.transaction || initialTransaction ? "LINK" : "CREATE",
-    transactionId: String(existing?.transaction?.id ?? initialTransaction?.id ?? ""),
+    transactionAction:
+      existing?.transaction || initialTransaction ? "LINK" : "CREATE",
+    transactionId: String(
+      existing?.transaction?.id ?? initialTransaction?.id ?? "",
+    ),
   }));
   const [deductions, setDeductions] = useState(
     () =>
@@ -217,27 +241,37 @@ function IncomeForm({
     existing?.netAmount ?? initialTransaction?.amount,
   );
   const sourceOptions =
-    sources.data?.sources.filter((item) => item.active || item.id === existing?.source?.id) ?? [];
+    sources.data?.sources.filter(
+      (item) => item.active || item.id === existing?.source?.id,
+    ) ?? [];
   const accountOptions =
-    accounts.data?.accounts.filter((item) => item.active || item.id === existing?.account?.id) ??
-    [];
+    accounts.data?.accounts.filter(
+      (item) => item.active || item.id === existing?.account?.id,
+    ) ?? [];
   const currency =
-    accounts.data?.accounts.find((account) => account.id === Number(draft.accountId))?.currency ??
+    accounts.data?.accounts.find(
+      (account) => account.id === Number(draft.accountId),
+    )?.currency ??
     existing?.account?.currency ??
     initialTransaction?.account.currency ??
     draft.currency;
   const typeOptions =
     types.data?.types.filter(
-      (item) => item.active || existing?.deductions.some((line) => line.typeId === item.id),
+      (item) =>
+        item.active ||
+        existing?.deductions.some((line) => line.typeId === item.id),
     ) ?? [];
   const availableTypes = typeOptions.filter(
-    (type) => type.active && !deductions.some((line) => Number(line.typeId) === type.id),
+    (type) =>
+      type.active &&
+      !deductions.some((line) => Number(line.typeId) === type.id),
   );
   const normalizedDeductions = deductions.map((line) => ({
     ...line,
     amount: originalAmount(
       line.amount.trim() || "0",
-      existing?.deductions.find((saved) => saved.typeId === Number(line.typeId))?.amount,
+      existing?.deductions.find((saved) => saved.typeId === Number(line.typeId))
+        ?.amount,
     ),
   }));
   function addDeductions(all: boolean) {
@@ -256,13 +290,19 @@ function IncomeForm({
   }
   let amounts: ReturnType<typeof incomeAmounts> | null = null;
   try {
-    amounts = incomeAmounts(grossAmount || null, normalizedDeductions, netAmount);
+    amounts = incomeAmounts(
+      grossAmount || null,
+      normalizedDeductions,
+      netAmount,
+    );
   } catch {
     /* Wait for valid decimal fields. */
   }
-  const mismatch = amounts?.difference != null && amounts.difference !== "0.0000";
+  const mismatch =
+    amounts?.difference != null && amounts.difference !== "0.0000";
   const loads = [accounts, sources, types];
-  const disabled = busy || loads.some((result) => result.loading || !!result.error);
+  const disabled =
+    busy || loads.some((result) => result.loading || !!result.error);
   const showFailure = (error: unknown) => {
     const failure =
       error instanceof FinanceRequestError
@@ -294,7 +334,10 @@ function IncomeForm({
           typeId: Number(line.typeId),
           amount: line.amount,
         })),
-        transactionId: draft.transactionAction === "LINK" ? Number(draft.transactionId) : null,
+        transactionId:
+          draft.transactionAction === "LINK"
+            ? Number(draft.transactionId)
+            : null,
         acknowledgeMismatch: acknowledge,
         syncMovement: true,
         ...(existing
@@ -306,10 +349,13 @@ function IncomeForm({
       if (file) body.append("file", file);
       const result = await financeRequest<{
         record: FinanceIncome;
-      }>(existing ? `/api/finance/income/${existing.id}` : "/api/finance/income", {
-        method: existing ? "PATCH" : "POST",
-        body,
-      });
+      }>(
+        existing ? `/api/finance/income/${existing.id}` : "/api/finance/income",
+        {
+          method: existing ? "PATCH" : "POST",
+          body,
+        },
+      );
       showMessage("Income record saved successfully.");
       refresh?.();
       if (result.record.transaction)
@@ -407,7 +453,11 @@ function IncomeForm({
       {loads.map(
         (result, index) =>
           result.error && (
-            <FinanceLoadError key={index} error={result.error} retry={result.retry} />
+            <FinanceLoadError
+              key={index}
+              error={result.error}
+              retry={result.retry}
+            />
           ),
       )}
       {existing?.linkWarning && (
@@ -417,7 +467,11 @@ function IncomeForm({
       )}
       {confirmation && (
         <div role="alert" className="card space-y-3">
-          <p>{"Delete the pay stub? Income details and the linked bank deposit will remain."}</p>
+          <p>
+            {
+              "Delete the pay stub? Income details and the linked bank deposit will remain."
+            }
+          </p>
           <div className="flex gap-2">
             <button
               type="button"
@@ -458,16 +512,22 @@ function IncomeForm({
                   <option value="">Choose a source</option>
                   {sourceOptions.map((source) => (
                     <option key={source.id} value={source.id}>
-                      {source.name} · {source.type?.name ?? INCOME_KINDS[source.kind]}
+                      {source.name} ·{" "}
+                      {source.type?.name ?? INCOME_KINDS[source.kind]}
                       {source.active ? "" : " (inactive)"}
                     </option>
                   ))}
                 </select>
               </label>
               {!sources.loading && !sourceOptions.length && (
-                <Link href="/finance/settings/income-sources" className={secondaryButton}>
-                  Add an income source
-                </Link>
+                <Can capability="finance.settings">
+                  <Link
+                    href="/finance/settings/income-sources"
+                    className={secondaryButton}
+                  >
+                    Add an income source
+                  </Link>
+                </Can>
               )}
               <label className="block space-y-1">
                 Description
@@ -527,7 +587,9 @@ function IncomeForm({
                     required={!!draft.periodEnd}
                     value={draft.periodStart}
                     className={fieldClass}
-                    onChange={(event) => patch("periodStart", event.target.value)}
+                    onChange={(event) =>
+                      patch("periodStart", event.target.value)
+                    }
                   />
                 </label>
                 <label className="block space-y-1">
@@ -556,7 +618,10 @@ function IncomeForm({
                         patch("grossAmount", event.target.value);
                     }}
                     onBlur={() =>
-                      patch("grossAmount", incomeInputAmount(draft.grossAmount.replace(/\.$/, "")))
+                      patch(
+                        "grossAmount",
+                        incomeInputAmount(draft.grossAmount.replace(/\.$/, "")),
+                      )
                     }
                   />
                 </label>
@@ -575,7 +640,10 @@ function IncomeForm({
                         patch("netAmount", event.target.value);
                     }}
                     onBlur={() =>
-                      patch("netAmount", incomeInputAmount(draft.netAmount.replace(/\.$/, "")))
+                      patch(
+                        "netAmount",
+                        incomeInputAmount(draft.netAmount.replace(/\.$/, "")),
+                      )
                     }
                   />
                 </label>
@@ -587,7 +655,9 @@ function IncomeForm({
                     <button
                       type="button"
                       className={secondaryButton}
-                      disabled={deductions.length >= 30 || !availableTypes.length}
+                      disabled={
+                        deductions.length >= 30 || !availableTypes.length
+                      }
                       onClick={() => addDeductions(false)}
                     >
                       Add deduction
@@ -595,7 +665,9 @@ function IncomeForm({
                     <button
                       type="button"
                       className={secondaryButton}
-                      disabled={deductions.length >= 30 || !availableTypes.length}
+                      disabled={
+                        deductions.length >= 30 || !availableTypes.length
+                      }
                       onClick={() => addDeductions(true)}
                     >
                       Add all deductions
@@ -617,7 +689,9 @@ function IncomeForm({
                         onChange={(event) => {
                           setDeductions(
                             deductions.map((item, i) =>
-                              i === index ? { ...item, typeId: event.target.value } : item,
+                              i === index
+                                ? { ...item, typeId: event.target.value }
+                                : item,
                             ),
                           );
                           setAcknowledge(false);
@@ -628,7 +702,9 @@ function IncomeForm({
                           .filter(
                             (type) =>
                               String(type.id) === line.typeId ||
-                              !deductions.some((item) => Number(item.typeId) === type.id),
+                              !deductions.some(
+                                (item) => Number(item.typeId) === type.id,
+                              ),
                           )
                           .map((type) => (
                             <option key={type.id} value={type.id}>
@@ -648,10 +724,13 @@ function IncomeForm({
                         className={fieldClass}
                         value={line.amount}
                         onChange={(event) => {
-                          if (!/^\d*(?:\.\d{0,2})?$/.test(event.target.value)) return;
+                          if (!/^\d*(?:\.\d{0,2})?$/.test(event.target.value))
+                            return;
                           setDeductions(
                             deductions.map((item, i) =>
-                              i === index ? { ...item, amount: event.target.value } : item,
+                              i === index
+                                ? { ...item, amount: event.target.value }
+                                : item,
                             ),
                           );
                           setAcknowledge(false);
@@ -662,7 +741,9 @@ function IncomeForm({
                               i === index
                                 ? {
                                     ...item,
-                                    amount: incomeInputAmount(item.amount.replace(/\.$/, "")),
+                                    amount: incomeInputAmount(
+                                      item.amount.replace(/\.$/, ""),
+                                    ),
                                   }
                                 : item,
                             ),
@@ -684,12 +765,17 @@ function IncomeForm({
                   </div>
                 ))}
                 {!deductions.length && (
-                  <p className="text-sm text-gray-400">No deductions. Add lines when applicable.</p>
+                  <p className="text-sm text-gray-400">
+                    No deductions. Add lines when applicable.
+                  </p>
                 )}
                 {amounts && (
                   <p className="text-sm">
                     Total deductions:{" "}
-                    {displayAmount(amounts.deductionsTotal, currency).replace(/^\+/, "")}
+                    {displayAmount(amounts.deductionsTotal, currency).replace(
+                      /^\+/,
+                      "",
+                    )}
                   </p>
                 )}
                 {mismatch && (
@@ -706,7 +792,9 @@ function IncomeForm({
                         type="checkbox"
                         required
                         checked={acknowledge}
-                        onChange={(event) => setAcknowledge(event.target.checked)}
+                        onChange={(event) =>
+                          setAcknowledge(event.target.checked)
+                        }
                       />
                       Keep these amounts despite the difference
                     </label>
@@ -715,7 +803,11 @@ function IncomeForm({
               </section>
             </fieldset>
             {readOnly && notesTransaction ? (
-              <ActivityNotes inline transaction={notesTransaction} onSaved={() => refresh?.()} />
+              <ActivityNotes
+                inline
+                transaction={notesTransaction}
+                onSaved={() => refresh?.()}
+              />
             ) : (
               <label className="block space-y-1">
                 Notes (optional)
@@ -731,13 +823,22 @@ function IncomeForm({
             )}
             <fieldset disabled={readOnly} className="min-w-0 space-y-4">
               {!accounts.loading && !accountOptions.length && (
-                <Link href="/finance/settings/accounts" className={secondaryButton}>
-                  Add a deposit account
-                </Link>
+                <Can capability="finance.settings">
+                  <Link
+                    href="/finance/settings/accounts"
+                    className={secondaryButton}
+                  >
+                    Add a deposit account
+                  </Link>
+                </Can>
               )}
 
               <div className="flex flex-wrap gap-2 pt-3">
-                <button type="submit" hidden={readOnly} className={primaryButton}>
+                <button
+                  type="submit"
+                  hidden={readOnly}
+                  className={primaryButton}
+                >
                   {busy ? "Saving…" : "Save income record"}
                 </button>
                 <Link href="/finance/income" className={secondaryButton}>
@@ -746,15 +847,25 @@ function IncomeForm({
               </div>
             </fieldset>
           </section>
-          <fieldset disabled={readOnly} className="min-w-0">
+          <fieldset className="min-w-0">
             <FinanceDocumentPanel
+              readOnly={readOnly}
               document={existing?.document ?? null}
-              baseUrl={existing ? `/api/finance/income/${existing.id}/document` : ""}
+              baseUrl={
+                existing ? `/api/finance/income/${existing.id}/document` : ""
+              }
               title="Pay stub"
               file={file}
               onFile={(chosen) => {
-                if (chosen && (!chosen.size || chosen.size > MAX_RECEIPT_BYTES)) {
-                  showFailure(new FinanceRequestError("Choose an image or PDF up to 15 MB."));
+                if (
+                  chosen &&
+                  (!chosen.size || chosen.size > MAX_RECEIPT_BYTES)
+                ) {
+                  showFailure(
+                    new FinanceRequestError(
+                      "Choose an image or PDF up to 15 MB.",
+                    ),
+                  );
                   return;
                 }
                 setFile(chosen);

@@ -1,7 +1,7 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import CategoriesManager from "@/components/finance/CategoriesManager";
 
 export default async function CategoriesPage() {
-  await requireOwnerPage();
+  await requirePagePermission("finance.settings");
   return <CategoriesManager />;
 }

@@ -1,12 +1,21 @@
 import { createHash, randomUUID } from "node:crypto";
-import { Prisma, type FinancialMatchKind as MatchKind } from "@/generated/prisma";
+import {
+  Prisma,
+  type FinancialMatchKind as MatchKind,
+} from "@/generated/prisma";
 import { FinanceValidationError } from "./validation";
-import { FINANCE_USER_ID } from "./server";
+import { financeUserId } from "./server";
 
 type DB = Prisma.TransactionClient;
-export const matchKey = (kind: MatchKind, sourceId: number, transactionId: number) =>
-  `${kind}:${sourceId}:${transactionId}`;
-export const sourceWhere = (kind: MatchKind, id: number): Prisma.FinancialMatchWhereInput =>
+export const matchKey = (
+  kind: MatchKind,
+  sourceId: number,
+  transactionId: number,
+) => `${kind}:${sourceId}:${transactionId}`;
+export const sourceWhere = (
+  kind: MatchKind,
+  id: number,
+): Prisma.FinancialMatchWhereInput =>
   kind === "RECEIPT"
     ? { receiptId: id }
     : kind === "INCOME"
@@ -40,9 +49,9 @@ export async function writeMatch(
     sourceSnapshot: value.snapshot,
   };
   const match = await db.financialMatch.upsert({
-    where: { userId_pairKey: { userId: FINANCE_USER_ID, pairKey } },
+    where: { userId_pairKey: { userId: financeUserId(), pairKey } },
     create: {
-      userId: FINANCE_USER_ID,
+      userId: financeUserId(),
       kind,
       pairKey,
       transactionId,
@@ -59,11 +68,12 @@ export async function writeMatch(
   });
   await db.financialMatchEvent.create({
     data: {
-      userId: FINANCE_USER_ID,
+      userId: financeUserId(),
       matchId: match.id,
       requestKey: value.requestKey ?? randomUUID(),
       requestFingerprint:
-        value.fingerprint ?? createHash("sha256").update(JSON.stringify(value)).digest("hex"),
+        value.fingerprint ??
+        createHash("sha256").update(JSON.stringify(value)).digest("hex"),
       action: value.action,
       details: {
         kind,
@@ -98,16 +108,18 @@ export async function assertSupportingUnmatched(
   if (recordId) {
     related.push(
       kind === "INCOME"
-        ? { incomeRecords: { some: { id: recordId, userId: FINANCE_USER_ID } } }
-        : { receipts: { some: { id: recordId, userId: FINANCE_USER_ID } } },
+        ? { incomeRecords: { some: { id: recordId, userId: financeUserId() } } }
+        : { receipts: { some: { id: recordId, userId: financeUserId() } } },
     );
     related.push({
       matchTargets: {
         some: {
-          userId: FINANCE_USER_ID,
+          userId: financeUserId(),
           status: "CONFIRMED",
           kind,
-          ...(kind === "INCOME" ? { incomeRecordId: recordId } : { receiptId: recordId }),
+          ...(kind === "INCOME"
+            ? { incomeRecordId: recordId }
+            : { receiptId: recordId }),
         },
       },
     });
@@ -115,17 +127,25 @@ export async function assertSupportingUnmatched(
   if (!related.length) return;
   const matched = await db.financialTransaction.findFirst({
     where: {
-      userId: FINANCE_USER_ID,
+      userId: financeUserId(),
       AND: [
         { OR: related },
         {
           OR: [
             {
-              importEntries: { some: { import: { userId: FINANCE_USER_ID, status: "COMPLETED" } } },
+              importEntries: {
+                some: {
+                  import: { userId: financeUserId(), status: "COMPLETED" },
+                },
+              },
             },
             {
               matchTargets: {
-                some: { userId: FINANCE_USER_ID, kind: "STATEMENT", status: "CONFIRMED" },
+                some: {
+                  userId: financeUserId(),
+                  kind: "STATEMENT",
+                  status: "CONFIRMED",
+                },
               },
             },
           ],
@@ -156,16 +176,24 @@ export async function guardSupportingEdit(
 ) {
   if (!current) return;
   const links = await db.financialMatch.findMany({
-    where: { userId: FINANCE_USER_ID, kind, ...sourceWhere(kind, current.id), status: "CONFIRMED" },
+    where: {
+      userId: financeUserId(),
+      kind,
+      ...sourceWhere(kind, current.id),
+      status: "CONFIRMED",
+    },
   });
   const simple =
-    !links.length || (links.length === 1 && links[0].transactionId === current.transactionId);
+    !links.length ||
+    (links.length === 1 && links[0].transactionId === current.transactionId);
   if (
     !simple &&
     (next.transactionAction !== "UNMATCHED" ||
       next.accountId !== current.accountId ||
       next.currency !== current.currency ||
-      !(current.total ?? current.netAmount)!.equals(next.total ?? next.netAmount!))
+      !(current.total ?? current.netAmount)!.equals(
+        next.total ?? next.netAmount!,
+      ))
   )
     throw new FinanceValidationError(
       "This record has historical split-payment links. Its amount, currency, account or direct transaction link cannot be changed from this form.",
@@ -184,7 +212,12 @@ export async function syncSupportingMatch(
   previousTransactionId: number | null = null,
 ) {
   const links = await db.financialMatch.findMany({
-    where: { userId: FINANCE_USER_ID, kind, ...sourceWhere(kind, record.id), status: "CONFIRMED" },
+    where: {
+      userId: financeUserId(),
+      kind,
+      ...sourceWhere(kind, record.id),
+      status: "CONFIRMED",
+    },
   });
   // Preserve shared payment allocations when a supporting record has no unique direct movement.
   if (!record.transactionId && !previousTransactionId && links.length) return;
@@ -204,7 +237,9 @@ export async function syncSupportingMatch(
   if (record.transactionId) {
     const amount = (record.total ?? record.netAmount)!.toFixed(4),
       existing = links.find(
-        (link) => link.transactionId === record.transactionId && link.amount.equals(amount),
+        (link) =>
+          link.transactionId === record.transactionId &&
+          link.amount.equals(amount),
       );
     if (!existing)
       await writeMatch(db, {
@@ -217,7 +252,9 @@ export async function syncSupportingMatch(
         snapshot: {
           origin: "direct",
           label: record.merchant ?? record.description ?? kind,
-          date: (record.purchasedOn ?? record.paidOn)!.toISOString().slice(0, 10),
+          date: (record.purchasedOn ?? record.paidOn)!
+            .toISOString()
+            .slice(0, 10),
           accountId: record.accountId,
           amount,
           currency: record.currency,
@@ -227,9 +264,18 @@ export async function syncSupportingMatch(
       });
   }
 }
-export async function unlinkSupportingMatches(db: DB, kind: "RECEIPT" | "INCOME", id: number) {
+export async function unlinkSupportingMatches(
+  db: DB,
+  kind: "RECEIPT" | "INCOME",
+  id: number,
+) {
   const links = await db.financialMatch.findMany({
-    where: { userId: FINANCE_USER_ID, kind, ...sourceWhere(kind, id), status: "CONFIRMED" },
+    where: {
+      userId: financeUserId(),
+      kind,
+      ...sourceWhere(kind, id),
+      status: "CONFIRMED",
+    },
   });
   for (const link of links)
     if (link.transactionId)

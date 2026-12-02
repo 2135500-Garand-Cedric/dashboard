@@ -7,7 +7,8 @@ import * as identity from "../../src/lib/owner-identity.mjs";
 
 // Load actual audit code against the same injected database used by domain tests.
 export function auditTestDependency(name, dependencies = {}) {
-  if (["./owner-identity.mjs", "@/lib/owner-identity.mjs"].includes(name)) return identity;
+  if (["./owner-identity.mjs", "@/lib/owner-identity.mjs"].includes(name))
+    return identity;
   const match = /^(?:@\/lib\/audit\/|\.\/audit\/)([a-z-]+)$/.exec(name);
   if (!match) return undefined;
   const cache = { "./writer.mjs": writer, "./dates.mjs": dates };
@@ -17,7 +18,10 @@ export function auditTestDependency(name, dependencies = {}) {
     const exports = {};
     cache[key] = exports;
     const code = ts.transpileModule(
-      fs.readFileSync(new URL(`../../src/lib/audit/${file}.ts`, import.meta.url), "utf8"),
+      fs.readFileSync(
+        new URL(`../../src/lib/audit/${file}.ts`, import.meta.url),
+        "utf8",
+      ),
       {
         compilerOptions: {
           module: ts.ModuleKind.CommonJS,
@@ -27,7 +31,20 @@ export function auditTestDependency(name, dependencies = {}) {
       },
     ).outputText;
     new Function("exports", "require", code)(exports, (dep) => {
-      if (dep === "@/lib/accounts/context.mjs") return actorContext;
+      if (dep === "@/lib/accounts/module-access.mjs")
+        return { actorCan: () => true };
+      if (dep === "@/generated/prisma") return {};
+      if (dep === "@/lib/accounts/context.mjs")
+        return {
+          ...actorContext,
+          currentActor: () =>
+            actorContext.currentActor() ?? {
+              id: 1,
+              role: "OWNER",
+              permissions: [],
+            },
+          currentUserId: () => actorContext.currentActor()?.id ?? 1,
+        };
       if (dep === "@/lib/prisma") return dependencies[dep];
       if (dep === "@/lib/owner-policy") return identity;
       if (dep.startsWith("./")) return load(dep);

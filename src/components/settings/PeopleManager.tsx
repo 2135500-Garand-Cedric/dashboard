@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -24,7 +25,12 @@ import {
 } from "@/components/finance/shared";
 
 const blank = { name: "", company: "", email: "", phone: "", notes: "" };
-type Directory = { items: WorkContact[]; total: number; page: number; pageSize: number };
+type Directory = {
+  items: WorkContact[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
 
 export default function PeopleManager({ focusId }: { focusId?: string }) {
   const [focused, setFocused] = useState<WorkContact | null>(null);
@@ -87,13 +93,19 @@ export default function PeopleManager({ focusId }: { focusId?: string }) {
     setError("");
     const timer = setTimeout(
       () => {
-        void workRead<Directory>(`/api/work-contacts?q=${encodeURIComponent(query)}&page=${page}`)
+        void workRead<Directory>(
+          `/api/work-contacts?q=${encodeURIComponent(query)}&page=${page}`,
+        )
           .then((result) => {
             if (active) setData(result);
           })
           .catch((failure) => {
             if (active)
-              setError(failure instanceof Error ? failure.message : "Unable to load people.");
+              setError(
+                failure instanceof Error
+                  ? failure.message
+                  : "Unable to load people.",
+              );
           });
       },
       query ? 200 : 0,
@@ -153,7 +165,9 @@ export default function PeopleManager({ focusId }: { focusId?: string }) {
     } catch (failure) {
       setToggle(null);
       const message =
-        failure instanceof Error ? failure.message : "Unable to save person. Reload and try again.";
+        failure instanceof Error
+          ? failure.message
+          : "Unable to save person. Reload and try again.";
       setEditError(message);
       showMessage(message);
     } finally {
@@ -164,10 +178,15 @@ export default function PeopleManager({ focusId }: { focusId?: string }) {
   return (
     <section className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <button className={`${primaryButton} gap-2`} onClick={() => edit(null)}>
-          <PlusIcon className="h-5 w-5" />
-          New person
-        </button>
+        <Can capability="people.manage">
+          <button
+            className={`${primaryButton} gap-2`}
+            onClick={() => edit(null)}
+          >
+            <PlusIcon className="h-5 w-5" />
+            New person
+          </button>
+        </Can>
         <input
           aria-label="Search people"
           className={`${fieldClass} max-w-md`}
@@ -181,9 +200,15 @@ export default function PeopleManager({ focusId }: { focusId?: string }) {
         />
       </div>
       {error && (
-        <div role="alert" className="card flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="alert"
+          className="card flex flex-wrap items-center justify-between gap-3"
+        >
           <p className="text-rose-400">{error}</p>
-          <button className={secondaryButton} onClick={() => setRefresh((value) => value + 1)}>
+          <button
+            className={secondaryButton}
+            onClick={() => setRefresh((value) => value + 1)}
+          >
             Try again
           </button>
         </div>
@@ -198,7 +223,10 @@ export default function PeopleManager({ focusId }: { focusId?: string }) {
           <p>
             Selected person: <strong>{focused.name}</strong>
           </p>
-          <Link href="/settings/people" className="text-blue-400 hover:underline">
+          <Link
+            href="/settings/people"
+            className="text-blue-400 hover:underline"
+          >
             Clear selection
           </Link>
         </div>
@@ -227,7 +255,9 @@ export default function PeopleManager({ focusId }: { focusId?: string }) {
                     <UserIcon className="h-6 w-6 text-sky-400" />
                   </span>
                   <div className="min-w-0">
-                    <h2 className="break-words text-lg font-semibold">{person.name}</h2>
+                    <h2 className="break-words text-lg font-semibold">
+                      {person.name}
+                    </h2>
                     <span
                       className={`text-xs ${person.active ? "text-emerald-400" : "text-muted"}`}
                     >
@@ -270,19 +300,21 @@ export default function PeopleManager({ focusId }: { focusId?: string }) {
                     <PencilSquareIcon className="h-4 w-4 text-sky-400" />
                     Edit
                   </button>
-                  <button
-                    aria-label={`${person.active ? "Deactivate" : "Reactivate"} ${person.name}`}
-                    className={`${settingsButton} ${person.active ? "border-amber-500/40" : "border-emerald-500/40"}`}
-                    disabled={busy}
-                    onClick={() => setToggle(person)}
-                  >
-                    {person.active ? (
-                      <UserMinusIcon className="h-4 w-4 text-amber-400" />
-                    ) : (
-                      <UserPlusIcon className="h-4 w-4 text-emerald-400" />
-                    )}
-                    {person.active ? "Deactivate" : "Reactivate"}
-                  </button>
+                  <Can capability="people.manage">
+                    <button
+                      aria-label={`${person.active ? "Deactivate" : "Reactivate"} ${person.name}`}
+                      className={`${settingsButton} ${person.active ? "border-amber-500/40" : "border-emerald-500/40"}`}
+                      disabled={busy}
+                      onClick={() => setToggle(person)}
+                    >
+                      {person.active ? (
+                        <UserMinusIcon className="h-4 w-4 text-amber-400" />
+                      ) : (
+                        <UserPlusIcon className="h-4 w-4 text-emerald-400" />
+                      )}
+                      {person.active ? "Deactivate" : "Reactivate"}
+                    </button>
+                  </Can>
                 </div>
               </li>
             ))}
@@ -341,13 +373,18 @@ export default function PeopleManager({ focusId }: { focusId?: string }) {
               <input
                 aria-label={`Person ${key}`}
                 className={fieldClass}
-                type={key === "email" ? "email" : key === "phone" ? "tel" : "text"}
+                type={
+                  key === "email" ? "email" : key === "phone" ? "tel" : "text"
+                }
                 required={key === "name"}
                 maxLength={limit}
                 value={draft[key]}
                 disabled={busy}
                 onChange={(event) =>
-                  setDraft((previous) => ({ ...previous, [key]: event.target.value }))
+                  setDraft((previous) => ({
+                    ...previous,
+                    [key]: event.target.value,
+                  }))
                 }
               />
             </label>
@@ -362,7 +399,10 @@ export default function PeopleManager({ focusId }: { focusId?: string }) {
               disabled={busy}
               value={draft.notes}
               onChange={(event) =>
-                setDraft((previous) => ({ ...previous, notes: event.target.value }))
+                setDraft((previous) => ({
+                  ...previous,
+                  notes: event.target.value,
+                }))
               }
             />
           </label>
@@ -392,7 +432,11 @@ export default function PeopleManager({ focusId }: { focusId?: string }) {
             ? "Existing task and reimbursement links will be kept. This person will no longer be available for new assignments."
             : "Make this person available in tasks and reimbursements again?"}
         </p>
-        <button className={primaryButton} disabled={busy} onClick={() => save(true)}>
+        <button
+          className={primaryButton}
+          disabled={busy}
+          onClick={() => save(true)}
+        >
           Confirm
         </button>
       </TaskModal>

@@ -1,5 +1,7 @@
+import { actorCan } from "@/lib/accounts/module-access.mjs";
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { prisma } from "@/lib/prisma";
-import { OWNER_DATABASE_USER_ID } from "@/lib/owner-policy";
+
 import { getAppTimeZone } from "@/lib/time-zone-context";
 import { localToday } from "@/lib/work-management/date-format";
 import { displayAmount } from "@/lib/finance/transactions";
@@ -73,9 +75,12 @@ export function searchResult(
     href = `/${kind === "tasks" ? "todos" : "projects"}/${row.id}`;
     context = [row.reference, label(e.status), text(e.project)];
     if (text(e.date))
-      context.push(`${kind === "tasks" ? "Due" : "Target"} ${writtenDate(text(e.date))}`);
+      context.push(
+        `${kind === "tasks" ? "Due" : "Target"} ${writtenDate(text(e.date))}`,
+      );
     else if (text(e.at)) context.push(`Due ${writtenTime(text(e.at), zone)}`);
-    else if (text(e.occurrence)) context.push(`Occurrence ${writtenDate(text(e.occurrence))}`);
+    else if (text(e.occurrence))
+      context.push(`Occurrence ${writtenDate(text(e.occurrence))}`);
   } else if (kind === "knowledge") {
     href = `/knowledge/${row.id}`;
     context = [label(e.type), text(e.folder)];
@@ -84,12 +89,16 @@ export function searchResult(
     context = [text(e.company), text(e.email)];
   } else if (kind === "vocabulary") {
     href = `/japanese/vocabulary/${row.id}`;
-    const readings = [...new Set(text(e.reading).split(" / ").filter(Boolean))].join(" / ");
+    const readings = [
+      ...new Set(text(e.reading).split(" / ").filter(Boolean)),
+    ].join(" / ");
     context = [text(e.japanese), readings, text(e.category)];
   } else if (kind === "finance") {
     if (row.entity === "statement") {
       href = `/finance/imports/${row.id}`;
-      badges.push(e.type === "COMPLETED" ? "Saved statement" : "Draft statement");
+      badges.push(
+        e.type === "COMPLETED" ? "Saved statement" : "Draft statement",
+      );
       context = [
         text(e.account),
         text(e.date) ? writtenDate(text(e.date)) : "",
@@ -97,7 +106,8 @@ export function searchResult(
       ];
     } else {
       href = activityHref(row.id, text(e.type));
-      const typeLabel = e.type === "REFUND" ? "Refund / reimbursement" : label(e.type);
+      const typeLabel =
+        e.type === "REFUND" ? "Refund / reimbursement" : label(e.type);
       badges.push(typeLabel);
       context = [
         text(e.date) ? writtenDate(text(e.date)) : "",
@@ -112,7 +122,8 @@ export function searchResult(
     if (e.completed) badges.push("Completed");
     if (text(e.date)) {
       context = [writtenDate(text(e.date))];
-      if (text(e.through) ? text(e.through) <= today : text(e.date) < today) badges.push("Past");
+      if (text(e.through) ? text(e.through) <= today : text(e.date) < today)
+        badges.push("Past");
     } else if (text(e.at)) {
       context = [writtenTime(text(e.at), zone)];
       if (new Date(text(e.endAt) || text(e.at)) < now) badges.push("Past");
@@ -134,7 +145,11 @@ export function searchResult(
         today,
       );
       badges.push(
-        e.type === "bank" ? "Bank holiday" : e.type === "important" ? "Important date" : "Holiday",
+        e.type === "bank"
+          ? "Bank holiday"
+          : e.type === "important"
+            ? "Important date"
+            : "Holiday",
       );
     }
     href = date ? occasionHref(row.entity, row.id, date) : "/settings/holidays";
@@ -164,7 +179,18 @@ export async function searchDashboard(
   zone = getAppTimeZone(),
 ): Promise<SearchResponse> {
   if (!searchReady(input.query)) return { groups: [] };
-  const kinds = input.kind === "all" ? [...SEARCH_KINDS] : [input.kind];
+  const permission: Record<SearchKind, string> = {
+    tasks: "work.read",
+    projects: "projects.read",
+    calendar: "calendar.read",
+    finance: "finance.read",
+    knowledge: "knowledge.read",
+    people: "people.read",
+    vocabulary: "japanese.vocabulary.read",
+  };
+  const kinds = (
+    input.kind === "all" ? [...SEARCH_KINDS] : [input.kind]
+  ).filter((kind) => actorCan(permission[kind]));
   const groups: SearchGroup[] = new Array(kinds.length);
   const limit = input.view === "dialog" ? 3 : 25;
   const today = localToday(now, zone);
@@ -177,10 +203,12 @@ export async function searchDashboard(
         const rows = await db.$transaction(
           async (tx) => {
             await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
-            await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '1500ms'");
+            await tx.$executeRawUnsafe(
+              "SET LOCAL statement_timeout = '1500ms'",
+            );
             return tx.$queryRawUnsafe<SearchRow[]>(
               argumentsSQL + adapters[kind] + resultsSQL,
-              OWNER_DATABASE_USER_ID,
+              currentUserId(),
               canonicalQuery(input.query),
               input.includeArchived,
               limit + 1,
@@ -196,7 +224,9 @@ export async function searchDashboard(
           kind,
           page: input.page,
           hasMore: rows.length > limit,
-          items: rows.slice(0, limit).map((row) => searchResult(kind, row, today, now, zone)),
+          items: rows
+            .slice(0, limit)
+            .map((row) => searchResult(kind, row, today, now, zone)),
         };
       } catch {
         groups[index] = {
@@ -209,6 +239,8 @@ export async function searchDashboard(
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(3, kinds.length) }, () => worker()));
+  await Promise.all(
+    Array.from({ length: Math.min(3, kinds.length) }, () => worker()),
+  );
   return { groups };
 }

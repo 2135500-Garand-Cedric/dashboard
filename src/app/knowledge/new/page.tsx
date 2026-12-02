@@ -1,8 +1,8 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import { Suspense } from "react";
 import ArticleEditor from "@/components/knowledge/ArticleEditor";
 export default async function Page() {
-  await requireOwnerPage();
+  await requirePagePermission("knowledge.create");
   return (
     <Suspense fallback={<p>Loading editor…</p>}>
       <ArticleEditor />

@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import WorkDocumentation from "@/components/knowledge/WorkDocumentation";
 import {
   CalendarDaysIcon,
@@ -28,9 +29,11 @@ import ProjectMilestones from "./ProjectMilestones";
 const button =
   "inline-flex items-center justify-center gap-2 rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50";
 const actionStyle: Record<string, string> = {
-  complete: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  complete:
+    "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
   cancel: "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400",
-  archive: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+  archive:
+    "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
   reopen: "border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400",
   restore: "border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400",
 };
@@ -60,8 +63,14 @@ export default function ProjectWorkspace({ id }: { id: number }) {
     [review, setReview] = useState<Review | null>(null),
     [ack, setAck] = useState(false),
     [summary, setSummary] = useState("");
-  const [notesState, setNotesState] = useState<SupportEditorState>({ dirty: false, busy: false }),
-    [filesState, setFilesState] = useState<SupportEditorState>({ dirty: false, busy: false });
+  const [notesState, setNotesState] = useState<SupportEditorState>({
+      dirty: false,
+      busy: false,
+    }),
+    [filesState, setFilesState] = useState<SupportEditorState>({
+      dirty: false,
+      busy: false,
+    });
   const notes = useRef<SupportEditorHandle>(null),
     files = useRef<SupportEditorHandle>(null),
     dialog = useRef<HTMLDialogElement>(null),
@@ -115,7 +124,9 @@ export default function ProjectWorkspace({ id }: { id: number }) {
     try {
       await action();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to save project change.");
+      setError(
+        e instanceof Error ? e.message : "Unable to save project change.",
+      );
     } finally {
       lock.current = false;
       setBusy(false);
@@ -181,71 +192,78 @@ export default function ProjectWorkspace({ id }: { id: number }) {
               Reload project
             </button>
             {!project.archivedAt && (
-              <button
-                type="button"
-                disabled={busy || supportBusy || editing}
-                onClick={() => setEditing(true)}
-                className={`${button} border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400`}
-              >
-                <PencilSquareIcon className="h-4 w-4" />
-                Edit project
-              </button>
+              <Can capability="projects.update">
+                <button
+                  type="button"
+                  disabled={busy || supportBusy || editing}
+                  onClick={() => setEditing(true)}
+                  className={`${button} border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400`}
+                >
+                  <PencilSquareIcon className="h-4 w-4" />
+                  Edit project
+                </button>
+              </Can>
             )}
-            {(project.archivedAt
-              ? ["restore"]
-              : project.status === "ACTIVE"
-                ? ["complete", "cancel", "archive"]
-                : ["reopen", "archive"]
-            ).map((action) => (
-              <button
-                type="button"
-                key={action}
-                disabled={busy || supportBusy || editing}
-                onClick={() =>
-                  void perform(async () => {
-                    if (!leave()) return;
-                    if (["complete", "cancel", "archive"].includes(action)) {
-                      const preview = await workRead<Omit<Review, "action">>(
-                        `/api/projects/${id}/transition`,
-                      );
-                      setReview({ ...preview, action });
-                      setAck(false);
-                      setSummary("");
-                    } else if (
-                      window.confirm(
-                        `${action === "restore" ? "Restore" : "Reopen"} this project? Tasks and sessions keep their current state.`,
-                      )
-                    ) {
-                      setProject(
-                        await writer.current<WorkProject>(
+            <Can capability="projects.update">
+              {(project.archivedAt
+                ? ["restore"]
+                : project.status === "ACTIVE"
+                  ? ["complete", "cancel", "archive"]
+                  : ["reopen", "archive"]
+              ).map((action) => (
+                <button
+                  type="button"
+                  key={action}
+                  disabled={busy || supportBusy || editing}
+                  onClick={() =>
+                    void perform(async () => {
+                      if (!leave()) return;
+                      if (["complete", "cancel", "archive"].includes(action)) {
+                        const preview = await workRead<Omit<Review, "action">>(
                           `/api/projects/${id}/transition`,
-                          "POST",
-                          { action },
-                          project.revision,
-                        ),
-                      );
-                    }
-                  })
-                }
-                className={`${button} ${actionStyle[action]}`}
-              >
-                <ActionIcon action={action} />
-                {action === "complete"
-                  ? "Complete project"
-                  : action === "cancel"
-                    ? "Cancel project"
-                    : action === "archive"
-                      ? "Archive project"
-                      : action === "reopen"
-                        ? "Reopen project"
-                        : "Restore project"}
-              </button>
-            ))}
+                        );
+                        setReview({ ...preview, action });
+                        setAck(false);
+                        setSummary("");
+                      } else if (
+                        window.confirm(
+                          `${action === "restore" ? "Restore" : "Reopen"} this project? Tasks and sessions keep their current state.`,
+                        )
+                      ) {
+                        setProject(
+                          await writer.current<WorkProject>(
+                            `/api/projects/${id}/transition`,
+                            "POST",
+                            { action },
+                            project.revision,
+                          ),
+                        );
+                      }
+                    })
+                  }
+                  className={`${button} ${actionStyle[action]}`}
+                >
+                  <ActionIcon action={action} />
+                  {action === "complete"
+                    ? "Complete project"
+                    : action === "cancel"
+                      ? "Cancel project"
+                      : action === "archive"
+                        ? "Archive project"
+                        : action === "reopen"
+                          ? "Reopen project"
+                          : "Restore project"}
+                </button>
+              ))}
+            </Can>
           </div>
         </div>
       </header>
       {error && (
-        <p role="alert" className="rounded border border-rose-500/30 p-3 text-rose-500">
+        <p
+          role="alert"
+          className="rounded border border-rose-500/30 p-3 text-rose-500"
+        >
           {error}
         </p>
       )}
@@ -298,7 +316,9 @@ export default function ProjectWorkspace({ id }: { id: number }) {
       <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(300px,360px)]">
         <div className="min-w-0 space-y-5">
           <ProjectMilestones project={project} onChanged={setProject} />
-          <WorkDocumentation kind="project" id={id} title={project.name} />
+          <Can capability="knowledge.read">
+            <WorkDocumentation kind="project" id={id} title={project.name} />
+          </Can>
           <div className="rounded-xl border border-card-border bg-card-bg p-4">
             <TaskTimeline
               ref={notes}
@@ -310,15 +330,17 @@ export default function ProjectWorkspace({ id }: { id: number }) {
                 void load();
               }}
             />
-            <TaskAttachments
-              ref={files}
-              id={id}
-              basePath={`/api/projects/${id}`}
-              onStateChange={setFilesState}
-              onRecordsChanged={() => {
-                void load();
-              }}
-            />
+            <Can capability="work.files.read">
+              <TaskAttachments
+                ref={files}
+                id={id}
+                basePath={`/api/projects/${id}`}
+                onStateChange={setFilesState}
+                onRecordsChanged={() => {
+                  void load();
+                }}
+              />
+            </Can>
           </div>
         </div>
         <ProjectStages project={project} onChanged={setProject} />
@@ -351,7 +373,10 @@ export default function ProjectWorkspace({ id }: { id: number }) {
           <h2 className="text-lg font-semibold">
             Review {review.action}: {review.project.name}
           </h2>
-          <p>{review.openTaskCount} unfinished tasks, including archived work, will stay open.</p>
+          <p>
+            {review.openTaskCount} unfinished tasks, including archived work,
+            will stay open.
+          </p>
           <p className="text-sm text-gray-400">
             No task, child task, calendar event or work session will be changed.
           </p>

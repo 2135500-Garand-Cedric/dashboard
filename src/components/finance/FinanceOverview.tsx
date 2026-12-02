@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import { useMemo, useState, type FormEvent } from "react";
 import {
@@ -11,7 +12,11 @@ import {
   AdjustmentsHorizontalIcon,
   ChartBarIcon,
 } from "@heroicons/react/24/outline";
-import { currencyOptionLabel, CURRENCIES, type FinanceAccount } from "@/lib/finance/validation";
+import {
+  currencyOptionLabel,
+  CURRENCIES,
+  type FinanceAccount,
+} from "@/lib/finance/validation";
 import type { FinanceOverviewReport } from "@/lib/finance/overview";
 import { INCOME_KINDS, type IncomeKind } from "@/lib/finance/income";
 import { displayAmount } from "@/lib/finance/transactions";
@@ -44,7 +49,8 @@ function historyLink(view: string, report: FinanceOverviewReport) {
     to: report.filters.to,
     currency: report.filters.currency,
   });
-  if (report.filters.accountId) params.set("account", String(report.filters.accountId));
+  if (report.filters.accountId)
+    params.set("account", String(report.filters.accountId));
   return `/finance/${view}?${params}`;
 }
 
@@ -64,7 +70,9 @@ export default function FinanceOverview({ today }: { today: string }) {
   );
   const { draft, setDraft, filters, setFilters, filtersOpen, setFiltersOpen } =
     useHistoryFilters(initial);
-  const accounts = useFinanceData<{ accounts: FinanceAccount[] }>("/api/finance/accounts");
+  const accounts = useFinanceData<{ accounts: FinanceAccount[] }>(
+    "/api/finance/accounts",
+  );
   const result = useFinanceData<FinanceOverviewReport>(
     `/api/finance/reports?${new URLSearchParams(filters)}`,
   );
@@ -84,26 +92,34 @@ export default function FinanceOverview({ today }: { today: string }) {
     event.preventDefault();
     setFilters({ ...draft });
   }
-  const filterCount = Number(!!filters.account) + Number(filters.dataset !== "all");
+  const filterCount =
+    Number(!!filters.account) + Number(filters.dataset !== "all");
   return (
     <div className="w-full min-w-0 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-semibold">Financial overview</h2>
         <div className="flex flex-wrap gap-2">
-          <Link
-            href="/finance/income/new"
-            className={`${secondaryButton} gap-2 !border-emerald-500/30`}
-          >
-            <PlusIcon className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-            Add income
-          </Link>
-          <Link
-            href="/finance/expenses/new"
-            className={`${secondaryButton} gap-2 !border-rose-500/30`}
-          >
-            <PlusIcon className="h-4 w-4 text-rose-400" aria-hidden="true" />
-            Add expense
-          </Link>
+          <Can capability="finance.create">
+            <Link
+              href="/finance/income/new"
+              className={`${secondaryButton} gap-2 !border-emerald-500/30`}
+            >
+              <PlusIcon
+                className="h-4 w-4 text-emerald-400"
+                aria-hidden="true"
+              />
+              Add income
+            </Link>
+          </Can>
+          <Can capability="finance.create">
+            <Link
+              href="/finance/expenses/new"
+              className={`${secondaryButton} gap-2 !border-rose-500/30`}
+            >
+              <PlusIcon className="h-4 w-4 text-rose-400" aria-hidden="true" />
+              Add expense
+            </Link>
+          </Can>
         </div>
       </div>
       <section
@@ -172,7 +188,11 @@ export default function FinanceOverview({ today }: { today: string }) {
                   onChange={(event) => {
                     const value = event.target.value;
                     setDraft((previous) => ({ ...previous, year: value }));
-                    if (/^\d{4}$/.test(value) && Number(value) >= 1900 && Number(value) <= 9998)
+                    if (
+                      /^\d{4}$/.test(value) &&
+                      Number(value) >= 1900 &&
+                      Number(value) <= 9998
+                    )
                       update({ year: value });
                   }}
                 />
@@ -196,7 +216,9 @@ export default function FinanceOverview({ today }: { today: string }) {
             aria-label="Report currency"
             className={`${fieldClass} !w-auto sm:ml-auto`}
             value={draft.currency}
-            onChange={(event) => update({ currency: event.target.value, account: "" })}
+            onChange={(event) =>
+              update({ currency: event.target.value, account: "" })
+            }
           >
             {currencies.map((currency) => (
               <option key={currency} value={currency}>
@@ -230,7 +252,10 @@ export default function FinanceOverview({ today }: { today: string }) {
                 value={draft.from}
                 max={draft.to || undefined}
                 onChange={(event) =>
-                  setDraft((previous) => ({ ...previous, from: event.target.value }))
+                  setDraft((previous) => ({
+                    ...previous,
+                    from: event.target.value,
+                  }))
                 }
               />
             </label>
@@ -244,7 +269,10 @@ export default function FinanceOverview({ today }: { today: string }) {
                 value={draft.to}
                 min={draft.from || undefined}
                 onChange={(event) =>
-                  setDraft((previous) => ({ ...previous, to: event.target.value }))
+                  setDraft((previous) => ({
+                    ...previous,
+                    to: event.target.value,
+                  }))
                 }
               />
             </label>
@@ -303,29 +331,41 @@ export default function FinanceOverview({ today }: { today: string }) {
           </button>
         </div>
       </section>
-      {accounts.error && <FinanceLoadError error={accounts.error} retry={accounts.retry} />}
-      {result.error && <FinanceLoadError error={result.error} retry={result.retry} />}
+      {accounts.error && (
+        <FinanceLoadError error={accounts.error} retry={accounts.retry} />
+      )}
+      {result.error && (
+        <FinanceLoadError error={result.error} retry={result.retry} />
+      )}
       {result.loading ? (
         <div role="status" className="grid animate-pulse gap-4 sm:grid-cols-3">
           <span className="sr-only">Loading financial overview…</span>
           {[0, 1, 2].map((key) => (
-            <div key={key} className="h-40 rounded-xl border border-card-border bg-card-bg" />
+            <div
+              key={key}
+              className="h-40 rounded-xl border border-card-border bg-card-bg"
+            />
           ))}
         </div>
       ) : (
-        !result.error && result.data?.overview && <ReportContent report={result.data} />
+        !result.error &&
+        result.data?.overview && <ReportContent report={result.data} />
       )}
     </div>
   );
 }
 
 function ReportContent({ report }: { report: FinanceOverviewReport }) {
-  const [spendingView, setSpendingView] = useState<"category" | "account">("category");
+  const [spendingView, setSpendingView] = useState<"category" | "account">(
+    "category",
+  );
   const [trend, setTrend] = useState<"period" | "months">("period");
   const { totals, filters, previous, coverage, overview } = report;
   const currency = filters.currency;
-  const incomeCount = overview.groups.find((row) => row.key === "income")?.total ?? 0;
-  const expenseCount = overview.groups.find((row) => row.key === "expenses")?.total ?? 0;
+  const incomeCount =
+    overview.groups.find((row) => row.key === "income")?.total ?? 0;
+  const expenseCount =
+    overview.groups.find((row) => row.key === "expenses")?.total ?? 0;
   const scope =
     overview.accountCount === 1
       ? (coverage.accounts[0]?.name ?? "1 account")
@@ -338,23 +378,32 @@ function ReportContent({ report }: { report: FinanceOverviewReport }) {
       name: row.name,
       value: row.amount,
       detail:
-        overview.sources.find((source) => String(source.id) === row.key)?.typeName ??
+        overview.sources.find((source) => String(source.id) === row.key)
+          ?.typeName ??
         INCOME_KINDS[
-          overview.sources.find((source) => String(source.id) === row.key)?.kind as IncomeKind
+          overview.sources.find((source) => String(source.id) === row.key)
+            ?.kind as IncomeKind
         ],
     }))
     .sort((a, b) => {
       const left = BigInt(a.value.replace(".", "")),
         right = BigInt(b.value.replace(".", ""));
-      return left === right ? a.name.localeCompare(b.name) : left > right ? -1 : 1;
+      return left === right
+        ? a.name.localeCompare(b.name)
+        : left > right
+          ? -1
+          : 1;
     });
   const spendingRows =
-    spendingView === "category" ? report.spendingByCategory : report.spendingByAccount;
+    spendingView === "category"
+      ? report.spendingByCategory
+      : report.spendingByAccount;
   return (
     <div className="min-w-0 space-y-5" data-finance-report>
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-gray-400">
         <p>
-          {writtenDate(filters.from)} – {writtenDate(filters.to)} · {currency} · {scope}
+          {writtenDate(filters.from)} – {writtenDate(filters.to)} · {currency} ·{" "}
+          {scope}
         </p>
         <div className="flex flex-wrap gap-2">
           {coverage.inProgress && (
@@ -409,7 +458,8 @@ function ReportContent({ report }: { report: FinanceOverviewReport }) {
       </div>
       {coverage.futureDated > 0 && (
         <p className="rounded-lg border border-amber-500/20 p-3 text-sm text-amber-500">
-          {coverage.futureDated} future-dated records are included in this range.
+          {coverage.futureDated} future-dated records are included in this
+          range.
         </p>
       )}
       <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
@@ -442,7 +492,11 @@ function ReportContent({ report }: { report: FinanceOverviewReport }) {
       </div>
       <div className="grid min-w-0 gap-5 md:grid-cols-2">
         <div className="min-w-0 space-y-2">
-          <div className="flex gap-2 px-1" role="group" aria-label="Spending breakdown">
+          <div
+            className="flex gap-2 px-1"
+            role="group"
+            aria-label="Spending breakdown"
+          >
             {[
               ["category", "By category"],
               ["account", "By account"],
@@ -459,12 +513,18 @@ function ReportContent({ report }: { report: FinanceOverviewReport }) {
             ))}
           </div>
           <OverviewBreakdown
-            title={spendingView === "category" ? "Spending by category" : "Spending by account"}
+            title={
+              spendingView === "category"
+                ? "Spending by category"
+                : "Spending by account"
+            }
             rows={spendingRows.map((row) => ({
               key: row.key,
               name: row.name,
               value: row.net,
-              detail: row.net.startsWith("-") ? "Refunds exceed purchases" : undefined,
+              detail: row.net.startsWith("-")
+                ? "Refunds exceed purchases"
+                : undefined,
             }))}
             currency={currency}
             tone="expenses"
@@ -473,7 +533,8 @@ function ReportContent({ report }: { report: FinanceOverviewReport }) {
         </div>
         <div className="min-w-0 space-y-2">
           <div className="px-1 py-1 text-xs text-gray-400">
-            {incomeCount} income records · {expenseCount} expense / refund records
+            {incomeCount} income records · {expenseCount} expense / refund
+            records
           </div>
           <OverviewBreakdown
             title="Income by source"
@@ -518,7 +579,9 @@ function ReportContent({ report }: { report: FinanceOverviewReport }) {
               </li>
             ))}
             {!overview.awaitingReimbursements.count && (
-              <li className="py-3 text-sm text-muted">No reimbursements outstanding.</li>
+              <li className="py-3 text-sm text-muted">
+                No reimbursements outstanding.
+              </li>
             )}
           </ul>
         </section>
@@ -572,7 +635,8 @@ function Metric({
         : value.startsWith("-")
           ? "text-rose-400"
           : "text-blue-400";
-  const favorable = tone === "expenses" ? change.startsWith("-") : !change.startsWith("-");
+  const favorable =
+    tone === "expenses" ? change.startsWith("-") : !change.startsWith("-");
   return (
     <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-card-border bg-card-bg p-5">
       <div className="flex items-center justify-between gap-2">
@@ -599,7 +663,10 @@ function Metric({
         </p>
         <p className="mt-1 text-xs text-gray-500">vs {comparison}</p>
         {href && (
-          <Link href={href} className="mt-3 inline-block text-sm text-blue-400 hover:underline">
+          <Link
+            href={href}
+            className="mt-3 inline-block text-sm text-blue-400 hover:underline"
+          >
             View {tone === "income" ? "income" : "expenses"} →
           </Link>
         )}

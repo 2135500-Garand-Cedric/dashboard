@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import RepeatedTimeChoice from "@/components/shared/RepeatedTimeChoice";
 import { useDateTime } from "@/context/SettingsContext";
 import { useEffect, useRef, useState } from "react";
@@ -7,7 +8,11 @@ import { workRead, createWorkWriter } from "@/lib/work-management/client";
 import { type StoredWorkDate } from "@/lib/work-management/date-format";
 import { localParts } from "@/lib/work-management/date-format";
 import type { CalendarEvent } from "@/lib/work-management/calendar-types";
-import type { WorkActivityType, WorkResults, WorkTodo } from "@/lib/work-management/types";
+import type {
+  WorkActivityType,
+  WorkResults,
+  WorkTodo,
+} from "@/lib/work-management/types";
 const input =
     "scroll-mt-24 w-full min-w-0 rounded-lg border border-card-border bg-card-bg p-2 text-sm",
   button =
@@ -43,9 +48,13 @@ export default function EventConversion({
     [activityTypes, setActivityTypes] = useState<WorkActivityType[]>([]),
     [activityTypeId, setActivityTypeId] = useState("");
   const [changeDeadline, setChangeDeadline] = useState(false),
-    [kind, setKind] = useState(event.allDayStart ? "DATE" : event.date ? "TIME" : "NONE"),
+    [kind, setKind] = useState(
+      event.allDayStart ? "DATE" : event.date ? "TIME" : "NONE",
+    ),
     [date, setDate] = useState(event.allDayStart ?? ""),
-    [local, setLocal] = useState(event.date ? localParts(event.date, event.appTimeZone) : ""),
+    [local, setLocal] = useState(
+      event.date ? localParts(event.date, event.appTimeZone) : "",
+    ),
     [zone] = useState(event.appTimeZone),
     [occurrence, setOccurrence] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null),
@@ -64,7 +73,9 @@ export default function EventConversion({
         setActivityTypeId(
           String(
             data.find(
-              (item) => item.name.toLowerCase() === event.type?.toLowerCase() && item.active,
+              (item) =>
+                item.name.toLowerCase() === event.type?.toLowerCase() &&
+                item.active,
             )?.id ?? "",
           ),
         );
@@ -75,7 +86,9 @@ export default function EventConversion({
     if (!open) return;
     let active = true;
     const timer = setTimeout(() => {
-      void workRead<WorkResults>(`/api/work-items?view=all&q=${encodeURIComponent(q)}`)
+      void workRead<WorkResults>(
+        `/api/work-items?view=all&q=${encodeURIComponent(q)}`,
+      )
         .then((data) => {
           if (active) setChoices(data.items);
         })
@@ -96,7 +109,9 @@ export default function EventConversion({
     try {
       await action();
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Unable to save conversion.");
+      setError(
+        error instanceof Error ? error.message : "Unable to save conversion.",
+      );
     } finally {
       lock.current = false;
       setBusy(false);
@@ -148,7 +163,10 @@ export default function EventConversion({
                   const result = await writer.current<{ event: CalendarEvent }>(
                     `/api/events/${event.id}/conversion/undo`,
                     "POST",
-                    { conversionId: event.conversion!.id, restoreDeadline: restore },
+                    {
+                      conversionId: event.conversion!.id,
+                      restoreDeadline: restore,
+                    },
                     event.revision,
                   );
                   setUndo(false);
@@ -168,9 +186,9 @@ export default function EventConversion({
                 Restore the previous deadline if the task is still unchanged
               </label>
               <p className="text-sm text-gray-500">
-                Undo keeps the task and its related links. Later event fields are never overwritten.
-                If the task changed, restore event display only and review its current deadline
-                separately.
+                Undo keeps the task and its related links. Later event fields
+                are never overwritten. If the task changed, restore event
+                display only and review its current deadline separately.
               </p>
               <label className="flex gap-2 text-sm">
                 <input
@@ -224,17 +242,25 @@ export default function EventConversion({
                     mode,
                     taskId: taskId ? Number(taskId) : null,
                     title,
-                    activityTypeId: activityTypeId ? Number(activityTypeId) : null,
+                    activityTypeId: activityTypeId
+                      ? Number(activityTypeId)
+                      : null,
                     changeDeadline,
                     deadline: changeDeadline ? value : null,
                   };
-                  const response = await fetch(`/api/events/${event.id}/conversion/preview`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(body),
-                  });
+                  const response = await fetch(
+                    `/api/events/${event.id}/conversion/preview`,
+                    {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify(body),
+                    },
+                  );
                   const data = await response.json();
-                  if (!response.ok) throw new Error(data.error || "Unable to preview conversion.");
+                  if (!response.ok)
+                    throw new Error(
+                      data.error || "Unable to preview conversion.",
+                    );
                   previewBody.current = body;
                   setPreview(data);
                   setAck(false);
@@ -248,11 +274,14 @@ export default function EventConversion({
                   value={mode}
                   onChange={(e) => {
                     setMode(e.target.value);
-                    if (e.target.value === "PLACEHOLDER") setChangeDeadline(true);
+                    if (e.target.value === "PLACEHOLDER")
+                      setChangeDeadline(true);
                   }}
                   className={input}
                 >
-                  <option value="RELATED">Keep as a real event related to the task</option>
+                  <option value="RELATED">
+                    Keep as a real event related to the task
+                  </option>
                   <option value="PLACEHOLDER">
                     Legacy deadline placeholder — supersede display
                   </option>
@@ -277,9 +306,12 @@ export default function EventConversion({
                   className={input}
                 >
                   <option value="">Create a new task</option>
-                  {taskId && !choices.some((item) => String(item.id) === taskId) && (
-                    <option value={taskId}>TASK-{taskId} (selected linked task)</option>
-                  )}
+                  {taskId &&
+                    !choices.some((item) => String(item.id) === taskId) && (
+                      <option value={taskId}>
+                        TASK-{taskId} (selected linked task)
+                      </option>
+                    )}
                   {choices.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.reference} · {item.title}
@@ -336,7 +368,9 @@ export default function EventConversion({
                     onChange={(e) => setKind(e.target.value)}
                     className={input}
                   >
-                    <option value="NONE">No deadline / clear current deadline</option>
+                    <option value="NONE">
+                      No deadline / clear current deadline
+                    </option>
                     <option value="DATE">Calendar date only</option>
                     <option value="TIME">Exact date and time</option>
                   </select>
@@ -384,7 +418,11 @@ export default function EventConversion({
                   )}
                 </>
               )}
-              <button type="submit" disabled={busy} className={`${button} bg-blue-600 text-white`}>
+              <button
+                type="submit"
+                disabled={busy}
+                className={`${button} bg-blue-600 text-white`}
+              >
                 Preview conversion
               </button>
             </form>
@@ -395,23 +433,34 @@ export default function EventConversion({
               className="space-y-3 rounded-lg border border-blue-500/40 p-4 text-sm"
             >
               <p className="font-medium">
-                {preview.task ? "Reuse existing task" : "Create new task"}: {preview.title}
+                {preview.task ? "Reuse existing task" : "Create new task"}:{" "}
+                {preview.title}
               </p>
-              <p>Previous deadline: {describeWorkDate(preview.beforeDeadline)}</p>
-              <p>After confirmation: {describeWorkDate(preview.afterDeadline)}</p>
+              <p>
+                Previous deadline: {describeWorkDate(preview.beforeDeadline)}
+              </p>
+              <p>
+                After confirmation: {describeWorkDate(preview.afterDeadline)}
+              </p>
               <p>
                 {preview.mode === "PLACEHOLDER"
                   ? "Hide this explicitly identified placeholder; the task deadline is the calendar source."
                   : "Keep the event and its times unchanged. The task deadline is independent."}
               </p>
               <p>
-                The original event snapshot is retained. A new task starts New; event completion
-                does not complete it.
+                The original event snapshot is retained. A new task starts New;
+                event completion does not complete it.
               </p>
-              {preview.warning && <p className="text-amber-500">{preview.warning}</p>}
+              {preview.warning && (
+                <p className="text-amber-500">{preview.warning}</p>
+              )}
               <label className="flex gap-2">
-                <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />I
-                reviewed this task, deadline and event meaning.
+                <input
+                  type="checkbox"
+                  checked={ack}
+                  onChange={(e) => setAck(e.target.checked)}
+                />
+                I reviewed this task, deadline and event meaning.
               </label>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -419,7 +468,9 @@ export default function EventConversion({
                   disabled={busy || !ack}
                   onClick={() =>
                     void perform(async () => {
-                      const result = await writer.current<{ event: CalendarEvent }>(
+                      const result = await writer.current<{
+                        event: CalendarEvent;
+                      }>(
                         `/api/events/${event.id}/conversion`,
                         "POST",
                         { ...previewBody.current, previewToken: preview.token },
@@ -434,14 +485,16 @@ export default function EventConversion({
                 >
                   Confirm conversion
                 </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setPreview(null)}
-                  className={button}
-                >
-                  Edit choices / refresh preview
-                </button>
+                <Can capability="calendar.update">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPreview(null)}
+                    className={button}
+                  >
+                    Edit choices / refresh preview
+                  </button>
+                </Can>
               </div>
             </div>
           )}

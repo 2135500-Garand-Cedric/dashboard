@@ -6,6 +6,7 @@ import {
   ClockIcon,
   BanknotesIcon,
   BookOpenIcon,
+  PencilSquareIcon,
   UsersIcon,
   CalendarDaysIcon,
   Cog6ToothIcon,
@@ -42,6 +43,7 @@ const categories = [
   "FINANCE",
   "PEOPLE",
   "KNOWLEDGE",
+  "NOTEPAD",
   "JAPANESE",
   "SETTINGS",
   "NOTIFICATIONS",
@@ -49,16 +51,26 @@ const categories = [
   "AUTH",
   "SYSTEM",
 ];
-const outcomes = ["SUCCESS", "DENIED", "FAILED", "QUEUED", "ACCEPTED", "UNKNOWN", "SKIPPED"];
+const outcomes = [
+  "SUCCESS",
+  "DENIED",
+  "FAILED",
+  "QUEUED",
+  "ACCEPTED",
+  "UNKNOWN",
+  "SKIPPED",
+];
 const button =
   "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-card-border px-3 py-2 text-sm hover:bg-white/5 disabled:opacity-40";
-const field = "min-h-11 w-full rounded-lg border border-card-border bg-card-bg px-3 py-2 text-sm";
+const field =
+  "min-h-11 w-full rounded-lg border border-card-border bg-card-bg px-3 py-2 text-sm";
 const icons = {
   WORK: ClockIcon,
   CALENDAR: CalendarDaysIcon,
   FINANCE: BanknotesIcon,
   PEOPLE: UsersIcon,
   KNOWLEDGE: BookOpenIcon,
+  NOTEPAD: PencilSquareIcon,
   JAPANESE: LanguageIcon,
   SETTINGS: Cog6ToothIcon,
   NOTIFICATIONS: BellIcon,
@@ -71,7 +83,14 @@ const label = (value: string) =>
     .toLowerCase()
     .replaceAll("_", " ")
     .replace(/^./, (first) => first.toUpperCase());
-const empty = { from: "", to: "", category: "", outcome: "", action: "", search: "" };
+const empty = {
+  from: "",
+  to: "",
+  category: "",
+  outcome: "",
+  action: "",
+  search: "",
+};
 function display(value: unknown) {
   if (value === null || value === undefined) return "None";
   if (typeof value === "boolean") return value ? "Yes" : "No";
@@ -108,7 +127,11 @@ export default function AuditLog() {
     }).format(new Date());
     const from = new Date(`${today}T12:00:00Z`);
     from.setUTCDate(from.getUTCDate() - 29);
-    const defaults = { ...empty, from: from.toISOString().slice(0, 10), to: today };
+    const defaults = {
+      ...empty,
+      from: from.toISOString().slice(0, 10),
+      to: today,
+    };
     setDraft(defaults);
     setApplied(defaults);
   }, [timeZone]);
@@ -128,7 +151,9 @@ export default function AuditLog() {
     })
       .then(async (response) => {
         if (response.status === 401 || response.status === 403) {
-          window.location.assign(response.status === 403 ? "/access-denied" : "/api/auth/signin");
+          window.location.assign(
+            response.status === 403 ? "/access-denied" : "/api/auth/signin",
+          );
           throw new Error("Access is no longer available.");
         }
         const json = await response.json();
@@ -136,7 +161,8 @@ export default function AuditLog() {
         if (!controller.signal.aborted) setData(json);
       })
       .catch((failure) => {
-        if (!controller.signal.aborted) setError(failure.message || "Unable to load logs.");
+        if (!controller.signal.aborted)
+          setError(failure.message || "Unable to load logs.");
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -148,17 +174,23 @@ export default function AuditLog() {
     const controller = new AbortController();
     setDetail(null);
     setDetailError("");
-    void fetch(`/api/logs/${selected.id}`, { cache: "no-store", signal: controller.signal })
+    void fetch(`/api/logs/${selected.id}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
       .then(async (response) => {
         if (response.status === 401 || response.status === 403) {
           setData(null);
           setSelected(null);
           setDetail(null);
-          window.location.assign(response.status === 403 ? "/access-denied" : "/api/auth/signin");
+          window.location.assign(
+            response.status === 403 ? "/access-denied" : "/api/auth/signin",
+          );
           return;
         }
         const json = await response.json();
-        if (!response.ok) throw new Error(json.error || "Unable to load entry.");
+        if (!response.ok)
+          throw new Error(json.error || "Unable to load entry.");
         if (!controller.signal.aborted) setDetail(json);
       })
       .catch((failure) => {
@@ -170,10 +202,14 @@ export default function AuditLog() {
     if (typeof value === "string") {
       if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return date.formatInstant(value);
       if (/^\d{4}-\d{2}-\d{2}$/.test(value))
-        return new Intl.DateTimeFormat("en-CA", { dateStyle: "medium", timeZone: "UTC" }).format(
-          new Date(`${value}T12:00:00Z`),
-        );
-      if (/amount|balance|subtotal|tax|tip|total/i.test(key) && /^-?\d+\.\d+$/.test(value))
+        return new Intl.DateTimeFormat("en-CA", {
+          dateStyle: "medium",
+          timeZone: "UTC",
+        }).format(new Date(`${value}T12:00:00Z`));
+      if (
+        /amount|balance|subtotal|tax|tip|total/i.test(key) &&
+        /^-?\d+\.\d+$/.test(value)
+      )
         return twoDecimalAmount(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
     }
     return display(value);
@@ -289,12 +325,20 @@ export default function AuditLog() {
               onChange={(e) => setDraft({ ...draft, action: e.target.value })}
             />
           </label>
-          <button className={`${button} self-end border-blue-500/40`}>Apply filters</button>
+          <button className={`${button} self-end border-blue-500/40`}>
+            Apply filters
+          </button>
           <button
             type="button"
             className={`${button} self-end`}
             onClick={() => {
-              const value = { ...draft, category: "", outcome: "", search: "", action: "" };
+              const value = {
+                ...draft,
+                category: "",
+                outcome: "",
+                search: "",
+                action: "",
+              };
               setDraft(value);
               setApplied(value);
               resetPage();
@@ -306,8 +350,8 @@ export default function AuditLog() {
       )}
       {data?.startedAt && (
         <p className="text-sm text-muted">
-          Recording started {date.formatInstant(data.startedAt)} · Older activity was not
-          reconstructed.
+          Recording started {date.formatInstant(data.startedAt)} · Older
+          activity was not reconstructed.
         </p>
       )}
       {error && (
@@ -316,7 +360,10 @@ export default function AuditLog() {
           className="card flex flex-wrap items-center justify-between gap-3 text-rose-300"
         >
           {error}
-          <button className={button} onClick={() => setRefresh((value) => value + 1)}>
+          <button
+            className={button}
+            onClick={() => setRefresh((value) => value + 1)}
+          >
             Try again
           </button>
         </div>
@@ -342,7 +389,9 @@ export default function AuditLog() {
                   <Icon className="h-5 w-5" />
                 </span>
                 <span className="min-w-0 flex-1 space-y-1">
-                  <span className="block break-words font-semibold">{entry.summary}</span>
+                  <span className="block break-words font-semibold">
+                    {entry.summary}
+                  </span>
                   <span className="block break-words text-sm text-muted">
                     {entry.entityReference} · {label(entry.category)}
                   </span>
@@ -358,7 +407,9 @@ export default function AuditLog() {
                   </span>
                 </span>
                 <span className="shrink-0 rounded-full border border-card-border px-2 py-1 text-xs">
-                  {entry.outcome === "ACCEPTED" ? "Provider accepted" : label(entry.outcome)}
+                  {entry.outcome === "ACCEPTED"
+                    ? "Provider accepted"
+                    : label(entry.outcome)}
                 </span>
               </button>
             </li>
@@ -366,7 +417,10 @@ export default function AuditLog() {
         })}
       </ul>
       {data && (
-        <nav className="flex flex-wrap items-center gap-3" aria-label="Log pages">
+        <nav
+          className="flex flex-wrap items-center gap-3"
+          aria-label="Log pages"
+        >
           <button
             className={button}
             disabled={!page || loading}
@@ -379,7 +433,10 @@ export default function AuditLog() {
             className={button}
             disabled={!data.nextCursor || loading}
             onClick={() => {
-              setCursors((current) => [...current.slice(0, page + 1), data.nextCursor]);
+              setCursors((current) => [
+                ...current.slice(0, page + 1),
+                data.nextCursor,
+              ]);
               setPage((value) => value + 1);
             }}
           >
@@ -387,7 +444,11 @@ export default function AuditLog() {
           </button>
         </nav>
       )}
-      <TaskModal open={!!selected} title="Activity details" onClose={() => setSelected(null)}>
+      <TaskModal
+        open={!!selected}
+        title="Activity details"
+        onClose={() => setSelected(null)}
+      >
         {detailError ? (
           <p role="alert" className="text-rose-300">
             {detailError}
@@ -407,10 +468,19 @@ export default function AuditLog() {
               {Object.entries(detail.changes)
                 .filter(([key]) => key !== "related")
                 .map(([key, value]) => {
-                  const change = value as { changed?: boolean; before?: unknown; after?: unknown };
+                  const change = value as {
+                    changed?: boolean;
+                    before?: unknown;
+                    after?: unknown;
+                  };
                   return (
-                    <div key={key} className="rounded-lg border border-card-border p-3">
-                      <dt className="text-sm font-semibold">{key.replace(/([A-Z])/g, " $1")}</dt>
+                    <div
+                      key={key}
+                      className="rounded-lg border border-card-border p-3"
+                    >
+                      <dt className="text-sm font-semibold">
+                        {key.replace(/([A-Z])/g, " $1")}
+                      </dt>
                       <dd className="mt-1 break-words text-sm text-muted [overflow-wrap:anywhere]">
                         {change.changed
                           ? "Content changed"
@@ -421,7 +491,9 @@ export default function AuditLog() {
                 })}
             </dl>
             {detail.sourceState === "deleted" && (
-              <p className="text-amber-300">Record deleted. This history is retained.</p>
+              <p className="text-amber-300">
+                Record deleted. This history is retained.
+              </p>
             )}
             {detail.href && (
               <Link

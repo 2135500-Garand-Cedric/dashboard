@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import { occasionHref } from "@/lib/calendar-annual";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,7 +21,8 @@ import {
 import TaskModal from "@/components/shared/TaskModal";
 import HolidayAppearanceFields from "./HolidayAppearanceFields";
 
-const input = "mt-1 w-full min-w-0 rounded-lg border border-card-border bg-card-bg p-3 text-sm";
+const input =
+  "mt-1 w-full min-w-0 rounded-lg border border-card-border bg-card-bg p-3 text-sm";
 const button =
   "inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm disabled:opacity-50";
 async function request<T>(
@@ -35,11 +37,16 @@ async function request<T>(
     signal,
     ...(body === undefined
       ? {}
-      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      : {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data)
-    throw new Error(data?.error || "Unable to load calendar holidays. Try again.");
+    throw new Error(
+      data?.error || "Unable to load calendar holidays. Try again.",
+    );
   return data;
 }
 export default function HolidaySettings() {
@@ -74,7 +81,8 @@ export default function HolidaySettings() {
         );
         if (generation.current === current) setData(result);
       } catch (error) {
-        if (!signal?.aborted && generation.current === current) setError((error as Error).message);
+        if (!signal?.aborted && generation.current === current)
+          setError((error as Error).message);
       } finally {
         if (generation.current === current) setLoading(false);
       }
@@ -112,7 +120,10 @@ export default function HolidaySettings() {
     setEditError("");
     setNotice("");
     try {
-      await request(`/${editing.id}`, "PATCH", { name: editName, type: editType });
+      await request(`/${editing.id}`, "PATCH", {
+        name: editName,
+        type: editType,
+      });
       setEditing(null);
       await load();
       setNotice("Calendar date updated.");
@@ -124,7 +135,8 @@ export default function HolidaySettings() {
     }
   }
   const selected = new Set(data?.selected.map((item) => item.key) || []);
-  const choices = data?.choices.filter((item) => item.country === country) || [];
+  const choices =
+    data?.choices.filter((item) => item.country === country) || [];
   const formatDate = (value: string) =>
     new Intl.DateTimeFormat("en-CA", {
       weekday: "long",
@@ -135,7 +147,12 @@ export default function HolidaySettings() {
     }).format(new Date(`${value}T12:00:00Z`));
   return (
     <div className="space-y-6">
-      <TaskModal open={adding} title="Add a holiday" busy={busy} onClose={() => setAdding(false)}>
+      <TaskModal
+        open={adding}
+        title="Add a holiday"
+        busy={busy}
+        onClose={() => setAdding(false)}
+      >
         <form
           aria-label="Add calendar holiday"
           className="space-y-4 rounded-xl border border-card-border bg-card-bg p-5"
@@ -178,17 +195,25 @@ export default function HolidaySettings() {
                 disabled={busy || loading || !country}
                 required
                 onChange={(event) => {
-                  const choice = choices.find((item) => item.key === event.target.value);
+                  const choice = choices.find(
+                    (item) => item.key === event.target.value,
+                  );
                   setHoliday(event.target.value);
                   setName(choice?.name || "");
                   setType(holidayDisplayType(choice?.type || ""));
                 }}
               >
                 <option value="">
-                  {loading && country ? "Loading holidays…" : "Choose a holiday"}
+                  {loading && country
+                    ? "Loading holidays…"
+                    : "Choose a holiday"}
                 </option>
                 {choices.map((item) => (
-                  <option key={item.key} value={item.key} disabled={selected.has(item.key)}>
+                  <option
+                    key={item.key}
+                    value={item.key}
+                    disabled={selected.has(item.key)}
+                  >
                     {item.name} · {item.location}
                     {item.type === "bank" ? " · Bank holiday" : ""}
                     {selected.has(item.key) ? " · Added" : ""}
@@ -216,7 +241,9 @@ export default function HolidaySettings() {
             </button>
           </div>
           {country && !loading && !choices.length && !error && (
-            <p className="text-sm text-muted">No holidays are available for this country.</p>
+            <p className="text-sm text-muted">
+              No holidays are available for this country.
+            </p>
           )}
           {error && (
             <p role="alert" className="text-rose-500">
@@ -226,7 +253,10 @@ export default function HolidaySettings() {
         </form>
       </TaskModal>
       {!adding && error && (
-        <p role="alert" className="flex flex-wrap items-center gap-3 text-rose-500">
+        <p
+          role="alert"
+          className="flex flex-wrap items-center gap-3 text-rose-500"
+        >
           {error}
           <button
             type="button"
@@ -252,24 +282,29 @@ export default function HolidaySettings() {
               {data.selected.length}
             </span>
           )}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setError("");
-              setAdding(true);
-            }}
-            className={`${button} ml-auto border-teal-500/50 text-teal-300`}
-          >
-            <PlusIcon className="h-4 w-4" aria-hidden="true" />
-            Add holiday
-          </button>
+          <Can capability="calendar.settings">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setError("");
+                setAdding(true);
+              }}
+              className={`${button} ml-auto border-teal-500/50 text-teal-300`}
+            >
+              <PlusIcon className="h-4 w-4" aria-hidden="true" />
+              Add holiday
+            </button>
+          </Can>
         </header>
         {loading && !data ? (
           <p role="status">Loading your holidays…</p>
         ) : data && !data.selected.length ? (
           <div className="rounded-xl border border-dashed border-card-border p-8 text-center">
-            <CalendarDaysIcon className="mx-auto mb-3 h-8 w-8 text-teal-400" aria-hidden="true" />
+            <CalendarDaysIcon
+              className="mx-auto mb-3 h-8 w-8 text-teal-400"
+              aria-hidden="true"
+            />
             <p>No holidays added yet.</p>
           </div>
         ) : (
@@ -309,7 +344,9 @@ export default function HolidaySettings() {
                     Next occurrence
                   </p>
                   <p className="mt-1 text-sm font-medium">
-                    {item.nextDate ? formatDate(item.nextDate) : "No upcoming date available"}
+                    {item.nextDate
+                      ? formatDate(item.nextDate)
+                      : "No upcoming date available"}
                   </p>
                 </div>
                 <div className="mt-auto flex flex-wrap items-center justify-between gap-3">
@@ -317,46 +354,56 @@ export default function HolidaySettings() {
                     className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs ${item.type === "bank" ? "border-amber-500/40 text-amber-300" : item.type === "important" ? "border-blue-500/40 text-blue-300" : "border-teal-500/40 text-teal-300"}`}
                   >
                     {item.type === "bank" && (
-                      <BuildingLibraryIcon className="h-4 w-4" aria-hidden="true" />
+                      <BuildingLibraryIcon
+                        className="h-4 w-4"
+                        aria-hidden="true"
+                      />
                     )}
                     {HOLIDAY_DISPLAY_TYPES[item.type].label}
                   </span>
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      aria-label={`Edit ${item.name}, ${item.location}`}
-                      className={`${button} border-blue-500/40 text-blue-300`}
-                      onClick={() => {
-                        setEditing(item);
-                        setEditName(item.name);
-                        setEditType(item.type);
-                        setEditError("");
-                      }}
-                    >
-                      <PencilSquareIcon className="h-4 w-4" aria-hidden="true" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      aria-label={`Remove ${item.name}, ${item.location}`}
-                      className={`${button} border-rose-500/40 text-rose-400`}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `Remove ${item.name} (${item.countryName} · ${item.location}) from your calendar?`,
+                    <Can capability="calendar.settings">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={`Edit ${item.name}, ${item.location}`}
+                        className={`${button} border-blue-500/40 text-blue-300`}
+                        onClick={() => {
+                          setEditing(item);
+                          setEditName(item.name);
+                          setEditType(item.type);
+                          setEditError("");
+                        }}
+                      >
+                        <PencilSquareIcon
+                          className="h-4 w-4"
+                          aria-hidden="true"
+                        />
+                        Edit
+                      </button>
+                    </Can>
+                    <Can capability="calendar.settings">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={`Remove ${item.name}, ${item.location}`}
+                        className={`${button} border-rose-500/40 text-rose-400`}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Remove ${item.name} (${item.countryName} · ${item.location}) from your calendar?`,
+                            )
                           )
-                        )
-                          void mutate(
-                            () => request(`/${item.id}`, "DELETE"),
-                            "Holiday removed from your calendar.",
-                          );
-                      }}
-                    >
-                      <TrashIcon className="h-4 w-4" aria-hidden="true" />
-                      Remove
-                    </button>
+                            void mutate(
+                              () => request(`/${item.id}`, "DELETE"),
+                              "Holiday removed from your calendar.",
+                            );
+                        }}
+                      >
+                        <TrashIcon className="h-4 w-4" aria-hidden="true" />
+                        Remove
+                      </button>
+                    </Can>
                   </div>
                 </div>
               </article>
@@ -386,7 +433,8 @@ export default function HolidaySettings() {
           />
           {editing && (
             <p className="text-sm text-muted">
-              Date calculated from {editing.sourceName} · {editing.countryName} · {editing.location}
+              Date calculated from {editing.sourceName} · {editing.countryName}{" "}
+              · {editing.location}
             </p>
           )}
           {editError && (

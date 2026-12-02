@@ -1,3 +1,4 @@
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { readSnapshot } from "./read-snapshot";
 import type { Prisma, WorkAttachment, WorkNote } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
@@ -9,12 +10,23 @@ import {
   todoRow,
   version,
   workTransaction,
-  WORK_USER_ID,
+  workUserId,
   patchTodoInTransaction,
 } from "./server";
-import { workId, workBody, workText, WorkValidationError, type WorkCommand } from "./validation";
+import {
+  workId,
+  workBody,
+  workText,
+  WorkValidationError,
+  type WorkCommand,
+} from "./validation";
 import { noteInput } from "./note-input";
-import { documentHash, fileOperation, workFileStore, type PreparedDocument } from "./files";
+import {
+  documentHash,
+  fileOperation,
+  workFileStore,
+  type PreparedDocument,
+} from "./files";
 import {
   projectRow,
   parentFields,
@@ -26,11 +38,17 @@ import { activeDraft } from "@/lib/knowledge/draft-core";
 import { articleRow, recordArticleRevision } from "@/lib/knowledge/core";
 type DB = Prisma.TransactionClient;
 export type AttachmentParent =
-  WorkParent | { knowledgeArticleId: number } | { knowledgeDraftId: string };
-function isDraftParent(parent: AttachmentParent): parent is { knowledgeDraftId: string } {
+  | WorkParent
+  | { knowledgeArticleId: number }
+  | { knowledgeDraftId: string };
+function isDraftParent(
+  parent: AttachmentParent,
+): parent is { knowledgeDraftId: string } {
   return typeof parent !== "number" && "knowledgeDraftId" in parent;
 }
-function isKnowledgeParent(parent: AttachmentParent): parent is { knowledgeArticleId: number } {
+function isKnowledgeParent(
+  parent: AttachmentParent,
+): parent is { knowledgeArticleId: number } {
   return typeof parent !== "number" && "knowledgeArticleId" in parent;
 }
 function supportFields(parent: AttachmentParent) {
@@ -42,11 +60,16 @@ function supportFields(parent: AttachmentParent) {
       projectId: null,
     };
   return isKnowledgeParent(parent)
-    ? { knowledgeArticleId: parent.knowledgeArticleId, todoId: null, projectId: null }
+    ? {
+        knowledgeArticleId: parent.knowledgeArticleId,
+        todoId: null,
+        projectId: null,
+      }
     : parentFields(parent);
 }
 function supportIdentity(parent: AttachmentParent) {
-  if (isDraftParent(parent)) return `knowledge-draft:${parent.knowledgeDraftId}`;
+  if (isDraftParent(parent))
+    return `knowledge-draft:${parent.knowledgeDraftId}`;
   return isKnowledgeParent(parent)
     ? `knowledge:${parent.knowledgeArticleId}`
     : parentIdentity(parent);
@@ -54,20 +77,23 @@ function supportIdentity(parent: AttachmentParent) {
 function supportWhere(parent: AttachmentParent) {
   return {
     ...supportFields(parent),
-    userId: WORK_USER_ID,
+    userId: workUserId(),
     ...(isDraftParent(parent)
-      ? { knowledgeDraft: { userId: WORK_USER_ID } }
+      ? { knowledgeDraft: { userId: workUserId() } }
       : isKnowledgeParent(parent)
-        ? { knowledgeArticle: { userId: WORK_USER_ID } }
+        ? { knowledgeArticle: { userId: workUserId() } }
         : typeof parent === "number"
-          ? { todo: { userId: WORK_USER_ID } }
-          : { project: { userId: WORK_USER_ID } }),
+          ? { todo: { userId: workUserId() } }
+          : { project: { userId: workUserId() } }),
   };
 }
 async function parentRow(db: DB, parent: AttachmentParent) {
   if (isDraftParent(parent)) return activeDraft(db, parent.knowledgeDraftId);
-  if (isKnowledgeParent(parent)) return articleRow(db, parent.knowledgeArticleId);
-  return typeof parent === "number" ? todoRow(db, parent) : projectRow(db, parent.projectId);
+  if (isKnowledgeParent(parent))
+    return articleRow(db, parent.knowledgeArticleId);
+  return typeof parent === "number"
+    ? todoRow(db, parent)
+    : projectRow(db, parent.projectId);
 }
 async function appendParentActivity(
   db: DB,
@@ -90,10 +116,14 @@ async function appendParentActivity(
     await recordArticleRevision(db, parent.knowledgeArticleId, action);
     return;
   }
-  if (typeof parent === "number") await appendTaskActivity(db, parent, action, changes);
+  if (typeof parent === "number")
+    await appendTaskActivity(db, parent, action, changes);
   else await appendProjectActivity(db, parent.projectId, action, changes);
 }
-const noteInclude = { todo: { select: { userId: true } }, project: { select: { userId: true } } };
+const noteInclude = {
+  todo: { select: { userId: true } },
+  project: { select: { userId: true } },
+};
 async function noteRow(db: DB, parent: WorkParent, id: number) {
   const row = await db.workNote.findFirst({
     where: { id, ...supportWhere(parent) },
@@ -116,14 +146,16 @@ async function noteRevision(
       documentationUrls: note.documentationUrls,
       occurredAt: note.occurredAt,
       action,
-      actorGithubId: OWNER_GITHUB_ID,
+      actorGithubId:
+        currentUserId() === 1 ? OWNER_GITHUB_ID : `user:${currentUserId()}`,
       recordedAt: new Date(),
     },
   });
   await db.workActivity.create({
     data: {
-      userId: WORK_USER_ID,
-      actorGithubId: OWNER_GITHUB_ID,
+      userId: workUserId(),
+      actorGithubId:
+        currentUserId() === 1 ? OWNER_GITHUB_ID : `user:${currentUserId()}`,
       todoId: note.todoId,
       projectId: note.projectId,
       todoReference: note.todoId === null ? null : taskReference(note.todoId),
@@ -132,7 +164,10 @@ async function noteRevision(
       changes: {
         ...(statusChange ? { statusChange } : {}),
         note: {
-          before: note.revision > 1 ? { id: note.id, revision: note.revision - 1 } : null,
+          before:
+            note.revision > 1
+              ? { id: note.id, revision: note.revision - 1 }
+              : null,
           after: { id: note.id, revision: note.revision },
         },
       },
@@ -140,44 +175,56 @@ async function noteRevision(
     },
   });
 }
-export async function createNote(parent: WorkParent, value: unknown, command: WorkCommand) {
+export async function createNote(
+  parent: WorkParent,
+  value: unknown,
+  command: WorkCommand,
+) {
   const parsed = noteInput(value);
   const { taskStatus, taskRevision, ...data } = parsed;
   if (typeof parent !== "number" && taskStatus !== null)
     throw new WorkValidationError("Only task notes can change a task status.");
-  return mutation(`${parentIdentity(parent)}:note:create`, parsed, command, async (db) => {
-    const before = await parentRow(db, parent);
-    let statusChange: { before: string; after: string } | undefined;
-    let updatedTask: Awaited<ReturnType<typeof patchTodoInTransaction>> | undefined;
-    if (typeof parent === "number" && taskStatus !== null) {
-      const task = await patchTodoInTransaction(
-        db,
-        parent,
-        { status: taskStatus },
-        { ...command, revision: taskRevision! },
-      );
-      updatedTask = task;
-      if ("status" in before && before.status !== task.status)
-        statusChange = { before: before.status, after: task.status };
-    }
-    const now = new Date();
-    const row = await db.workNote.create({
-      data: {
-        ...data,
-        ...parentFields(parent),
-        userId: WORK_USER_ID,
-        actorGithubId: OWNER_GITHUB_ID,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-    await noteRevision(db, row, "NOTE_CREATED", statusChange);
-    return {
-      ...row,
-      statusChange: statusChange ?? null,
-      ...(updatedTask ? { task: updatedTask } : {}),
-    };
-  });
+  return mutation(
+    `${parentIdentity(parent)}:note:create`,
+    parsed,
+    command,
+    async (db) => {
+      const before = await parentRow(db, parent);
+      let statusChange: { before: string; after: string } | undefined;
+      let updatedTask:
+        | Awaited<ReturnType<typeof patchTodoInTransaction>>
+        | undefined;
+      if (typeof parent === "number" && taskStatus !== null) {
+        const task = await patchTodoInTransaction(
+          db,
+          parent,
+          { status: taskStatus },
+          { ...command, revision: taskRevision! },
+        );
+        updatedTask = task;
+        if ("status" in before && before.status !== task.status)
+          statusChange = { before: before.status, after: task.status };
+      }
+      const now = new Date();
+      const row = await db.workNote.create({
+        data: {
+          ...data,
+          ...parentFields(parent),
+          userId: workUserId(),
+          actorGithubId:
+            currentUserId() === 1 ? OWNER_GITHUB_ID : `user:${currentUserId()}`,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await noteRevision(db, row, "NOTE_CREATED", statusChange);
+      return {
+        ...row,
+        statusChange: statusChange ?? null,
+        ...(updatedTask ? { task: updatedTask } : {}),
+      };
+    },
+  );
 }
 export async function patchNote(
   parent: WorkParent,
@@ -193,54 +240,72 @@ export async function patchNote(
     documentationUrls: parsed.documentationUrls,
     occurredAt: parsed.occurredAt,
   };
-  return mutation(`${parentIdentity(parent)}:note:${id}:patch`, parsed, command, async (db) => {
-    const row = await noteRow(db, parent, id);
-    const data = {
-      ...input,
-      documentationUrls: Object.hasOwn(value as object, "documentationUrls")
-        ? input.documentationUrls
-        : row.documentationUrls,
-      occurredAt: Object.hasOwn(value as object, "occurredAt") ? input.occurredAt : row.occurredAt,
-    };
-    version(row, command);
-    if (row.removedAt)
-      throw new WorkValidationError(
-        "This note was removed. Its earlier versions remain in history.",
-        409,
-      );
-    if (
-      row.body === data.body &&
-      JSON.stringify(row.documentationUrls) === JSON.stringify(data.documentationUrls) &&
-      (row.occurredAt?.toISOString() ?? null) === (data.occurredAt?.toISOString() ?? null)
-    )
-      return row;
-    const updated = await db.workNote.update({
-      where: { id },
-      data: { ...data, revision: { increment: 1 }, updatedAt: new Date() },
-    });
-    await noteRevision(db, updated, "NOTE_EDITED");
-    return updated;
-  });
+  return mutation(
+    `${parentIdentity(parent)}:note:${id}:patch`,
+    parsed,
+    command,
+    async (db) => {
+      const row = await noteRow(db, parent, id);
+      const data = {
+        ...input,
+        documentationUrls: Object.hasOwn(value as object, "documentationUrls")
+          ? input.documentationUrls
+          : row.documentationUrls,
+        occurredAt: Object.hasOwn(value as object, "occurredAt")
+          ? input.occurredAt
+          : row.occurredAt,
+      };
+      version(row, command);
+      if (row.removedAt)
+        throw new WorkValidationError(
+          "This note was removed. Its earlier versions remain in history.",
+          409,
+        );
+      if (
+        row.body === data.body &&
+        JSON.stringify(row.documentationUrls) ===
+          JSON.stringify(data.documentationUrls) &&
+        (row.occurredAt?.toISOString() ?? null) ===
+          (data.occurredAt?.toISOString() ?? null)
+      )
+        return row;
+      const updated = await db.workNote.update({
+        where: { id },
+        data: { ...data, revision: { increment: 1 }, updatedAt: new Date() },
+      });
+      await noteRevision(db, updated, "NOTE_EDITED");
+      return updated;
+    },
+  );
 }
-export async function removeNote(parent: WorkParent, id: number, command: WorkCommand) {
-  return mutation(`${parentIdentity(parent)}:note:${id}:remove`, null, command, async (db) => {
-    const row = await noteRow(db, parent, id);
-    version(row, command);
-    if (row.removedAt) return row;
-    const now = new Date();
-    const updated = await db.workNote.update({
-      where: { id },
-      data: {
-        body: "",
-        documentationUrls: [],
-        removedAt: now,
-        updatedAt: now,
-        revision: { increment: 1 },
-      },
-    });
-    await noteRevision(db, updated, "NOTE_REMOVED");
-    return updated;
-  });
+export async function removeNote(
+  parent: WorkParent,
+  id: number,
+  command: WorkCommand,
+) {
+  return mutation(
+    `${parentIdentity(parent)}:note:${id}:remove`,
+    null,
+    command,
+    async (db) => {
+      const row = await noteRow(db, parent, id);
+      version(row, command);
+      if (row.removedAt) return row;
+      const now = new Date();
+      const updated = await db.workNote.update({
+        where: { id },
+        data: {
+          body: "",
+          documentationUrls: [],
+          removedAt: now,
+          updatedAt: now,
+          revision: { increment: 1 },
+        },
+      });
+      await noteRevision(db, updated, "NOTE_REMOVED");
+      return updated;
+    },
+  );
 }
 function pageNumber(params: URLSearchParams) {
   return params.has("page") ? workId(params.get("page")) : 1;
@@ -257,17 +322,26 @@ const timelineNoteInclude = {
     },
   },
 } satisfies Prisma.WorkNoteInclude;
-type TimelineNote = Prisma.WorkNoteGetPayload<{ include: typeof timelineNoteInclude }>;
+type TimelineNote = Prisma.WorkNoteGetPayload<{
+  include: typeof timelineNoteInclude;
+}>;
 function timelineNote(note: TimelineNote) {
   const { revisions, todo, ...record } = note;
-  const changes = revisions[0]?.activity[0]?.changes as Record<string, unknown> | undefined;
+  const changes = revisions[0]?.activity[0]?.changes as
+    | Record<string, unknown>
+    | undefined;
   return {
     ...record,
-    sourceTask: todo ? { id: todo.id, reference: taskReference(todo.id), title: todo.title } : null,
+    sourceTask: todo
+      ? { id: todo.id, reference: taskReference(todo.id), title: todo.title }
+      : null,
     statusChange: changes?.statusChange ?? null,
   };
 }
-export async function taskTimeline(parent: WorkParent, params: URLSearchParams) {
+export async function taskTimeline(
+  parent: WorkParent,
+  params: URLSearchParams,
+) {
   const filter = params.get("filter") || "notes";
   if (!["notes", "all"].includes(filter))
     throw new WorkValidationError("Choose Notes only or All activity.");
@@ -279,21 +353,33 @@ export async function taskTimeline(parent: WorkParent, params: URLSearchParams) 
       typeof parent === "number"
         ? supportWhere(parent)
         : {
-            userId: WORK_USER_ID,
+            userId: workUserId(),
             OR: [
-              { projectId: parent.projectId, todoId: null, project: { userId: WORK_USER_ID } },
-              { projectId: null, todo: { projectId: parent.projectId, userId: WORK_USER_ID } },
+              {
+                projectId: parent.projectId,
+                todoId: null,
+                project: { userId: workUserId() },
+              },
+              {
+                projectId: null,
+                todo: { projectId: parent.projectId, userId: workUserId() },
+              },
             ],
           };
     const activityWhere = {
       ...where,
       action: { notIn: ["KEY_CREATE", "KEY_EDIT", "KEY_REMOVE"] },
     };
-    const noteCount = filter === "notes" ? await db.workNote.count({ where }) : 0;
+    const noteCount =
+      filter === "notes" ? await db.workNote.count({ where }) : 0;
     const followUpCount =
       filter === "notes" && typeof parent === "number"
         ? await db.workFollowUp.count({
-            where: { todoId: parent, todo: { userId: WORK_USER_ID }, status: { not: "ACTIVE" } },
+            where: {
+              todoId: parent,
+              todo: { userId: workUserId() },
+              status: { not: "ACTIVE" },
+            },
           })
         : 0;
     const total =
@@ -305,16 +391,18 @@ export async function taskTimeline(parent: WorkParent, params: URLSearchParams) 
     if (filter === "notes" && typeof parent === "number") {
       // Page the combined stream in PostgreSQL, rather than fetching all notes
       // or paginating the two record types independently. Values are bound.
-      const entries = await db.$queryRaw<{ kind: "note" | "followup"; id: number }[]>`
+      const entries = await db.$queryRaw<
+        { kind: "note" | "followup"; id: number }[]
+      >`
           SELECT stream.kind, stream.id FROM (
             SELECT 'note'::text AS kind, n.id, n."createdAt" AS "sortAt"
             FROM "WorkNote" n
-            WHERE n."todoId" = ${parent} AND n."userId" = ${WORK_USER_ID}
+            WHERE n."todoId" = ${parent} AND n."userId" = ${workUserId()}
               AND n."projectId" IS NULL
             UNION ALL
             SELECT 'followup'::text AS kind, f.id, COALESCE(f."resolvedAt", f."createdAt") AS "sortAt"
             FROM "WorkFollowUp" f JOIN "Todo" t ON t.id = f."todoId"
-            WHERE f."todoId" = ${parent} AND t."userId" = ${WORK_USER_ID}
+            WHERE f."todoId" = ${parent} AND t."userId" = ${workUserId()}
               AND f.status <> 'ACTIVE'
           ) stream ORDER BY stream."sortAt" DESC, stream.id DESC, stream.kind ASC
           OFFSET ${skip} LIMIT ${pageSize}`;
@@ -324,15 +412,23 @@ export async function taskTimeline(parent: WorkParent, params: URLSearchParams) 
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           where: {
             ...where,
-            id: { in: entries.filter((item) => item.kind === "note").map((item) => item.id) },
+            id: {
+              in: entries
+                .filter((item) => item.kind === "note")
+                .map((item) => item.id),
+            },
           },
         }),
         db.workFollowUp.findMany({
           orderBy: [{ resolvedAt: "desc" }, { id: "desc" }],
           where: {
             todoId: parent,
-            todo: { userId: WORK_USER_ID },
-            id: { in: entries.filter((item) => item.kind === "followup").map((item) => item.id) },
+            todo: { userId: workUserId() },
+            id: {
+              in: entries
+                .filter((item) => item.kind === "followup")
+                .map((item) => item.id),
+            },
           },
         }),
       ]);
@@ -369,7 +465,9 @@ export async function taskTimeline(parent: WorkParent, params: URLSearchParams) 
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       skip,
       take: pageSize,
-      include: { noteRevision: { include: { note: { include: timelineNoteInclude } } } },
+      include: {
+        noteRevision: { include: { note: { include: timelineNoteInclude } } },
+      },
     });
     return {
       filter,
@@ -380,27 +478,37 @@ export async function taskTimeline(parent: WorkParent, params: URLSearchParams) 
       activity: activity.map((entry) => ({
         ...entry,
         noteRevision:
-          entry.noteRevision?.note.userId === WORK_USER_ID &&
+          entry.noteRevision?.note.userId === workUserId() &&
           (typeof parent === "number"
             ? entry.noteRevision.note.todoId === parent &&
               entry.noteRevision.note.projectId === null
             : entry.noteRevision.note.projectId === parent.projectId ||
-              (entry.noteRevision.note.todo?.userId === WORK_USER_ID &&
+              (entry.noteRevision.note.todo?.userId === workUserId() &&
                 entry.noteRevision.note.todo.projectId === parent.projectId))
-            ? { ...entry.noteRevision, note: timelineNote(entry.noteRevision.note) }
+            ? {
+                ...entry.noteRevision,
+                note: timelineNote(entry.noteRevision.note),
+              }
             : null,
       })),
     };
   });
 }
-export async function noteRevisions(parent: WorkParent, id: number, params: URLSearchParams) {
+export async function noteRevisions(
+  parent: WorkParent,
+  id: number,
+  params: URLSearchParams,
+) {
   const requested = pageNumber(params),
     pageSize = 20;
   return prisma.$transaction(
     async (db) => {
       const note = await noteRow(db, parent, id),
         total = await db.workNoteRevision.count({ where: { noteId: note.id } });
-      const page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
+      const page = Math.min(
+        requested,
+        Math.max(1, Math.ceil(total / pageSize)),
+      );
       return {
         total,
         page,
@@ -438,7 +546,10 @@ async function attachmentRow(db: DB, parent: AttachmentParent, id: number) {
   if (!row) throw new WorkValidationError("Attachment not found.", 404);
   return row;
 }
-export async function listAttachments(parent: AttachmentParent, params: URLSearchParams) {
+export async function listAttachments(
+  parent: AttachmentParent,
+  params: URLSearchParams,
+) {
   const requested = pageNumber(params),
     pageSize = 12;
   return readSnapshot(prisma, async (db) => {
@@ -512,7 +623,11 @@ export async function uploadAttachment(
               "Choose an image for the article. PDFs belong in attachments.",
             );
           const images = await db.workAttachment.aggregate({
-            where: { ...supportWhere(parent), inlineImage: true, removedAt: null },
+            where: {
+              ...supportWhere(parent),
+              inlineImage: true,
+              removedAt: null,
+            },
             _count: true,
             _sum: { byteSize: true },
           });
@@ -525,7 +640,9 @@ export async function uploadAttachment(
               413,
             );
         }
-        const previous = replacementId ? await attachmentRow(db, parent, replacementId) : null;
+        const previous = replacementId
+          ? await attachmentRow(db, parent, replacementId)
+          : null;
         if (previous) {
           version(previous, command);
           if (previous.removedAt)
@@ -547,12 +664,20 @@ export async function uploadAttachment(
               where: { id: previous.id },
               data: {
                 ...data,
-                pendingDeletionKeys: [...previous.pendingDeletionKeys, previous.storageKey],
+                pendingDeletionKeys: [
+                  ...previous.pendingDeletionKeys,
+                  previous.storageKey,
+                ],
                 revision: { increment: 1 },
               },
             })
           : await db.workAttachment.create({
-              data: { ...data, ...supportFields(parent), userId: WORK_USER_ID, inlineImage },
+              data: {
+                ...data,
+                ...supportFields(parent),
+                userId: workUserId(),
+                inlineImage,
+              },
             });
         await appendParentActivity(
           db,
@@ -561,16 +686,28 @@ export async function uploadAttachment(
           {
             attachment: {
               before: previous
-                ? { id: previous.id, name: previous.originalName, hash: previous.contentHash }
+                ? {
+                    id: previous.id,
+                    name: previous.originalName,
+                    hash: previous.contentHash,
+                  }
                 : null,
-              after: { id: row.id, name: row.originalName, hash: row.contentHash },
+              after: {
+                id: row.id,
+                name: row.originalName,
+                hash: row.contentHash,
+              },
             },
           },
         );
         return {
           ...attachmentDTO(row),
           ...(inlineImage && isKnowledgeParent(parent)
-            ? { articleRevision: (await articleRow(db, parent.knowledgeArticleId)).revision }
+            ? {
+                articleRevision: (
+                  await articleRow(db, parent.knowledgeArticleId)
+                ).revision,
+              }
             : {}),
         };
       },
@@ -583,12 +720,19 @@ export async function uploadAttachment(
       try {
         if (
           !(await prisma.workAttachment.count({
-            where: { OR: [{ storageKey: stagedKey }, { pendingDeletionKeys: { has: stagedKey } }] },
+            where: {
+              OR: [
+                { storageKey: stagedKey },
+                { pendingDeletionKeys: { has: stagedKey } },
+              ],
+            },
           }))
         )
           await workFileStore().remove(stagedKey);
       } catch {
-        console.error("Work management: a staged private file requires maintenance review.");
+        console.error(
+          "Work management: a staged private file requires maintenance review.",
+        );
       }
     }
     throw error;
@@ -603,7 +747,9 @@ export async function renameAttachment(
   const body = workBody(value, ["name"]);
   const name = workText(body.name, "attachment name", 200)!;
   if (/[\\/\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(name))
-    throw new WorkValidationError("Use an attachment name without slashes or control characters.");
+    throw new WorkValidationError(
+      "Use an attachment name without slashes or control characters.",
+    );
   return mutation(
     `${supportIdentity(parent)}:attachment:${id}:rename`,
     { name },
@@ -612,14 +758,18 @@ export async function renameAttachment(
       await parentRow(db, parent);
       const row = await attachmentRow(db, parent, id);
       version(row, command);
-      if (row.removedAt) throw new WorkValidationError("This attachment was removed.", 409);
+      if (row.removedAt)
+        throw new WorkValidationError("This attachment was removed.", 409);
       if (row.originalName === name) return attachmentDTO(row);
       const updated = await db.workAttachment.update({
         where: { id },
         data: { originalName: name, revision: { increment: 1 } },
       });
       await appendParentActivity(db, parent, "ATTACHMENT_RENAMED", {
-        attachment: { before: { id, name: row.originalName }, after: { id, name } },
+        attachment: {
+          before: { id, name: row.originalName },
+          after: { id, name },
+        },
       });
       return attachmentDTO(updated);
     },
@@ -658,7 +808,10 @@ export async function removeAttachment(
       return {
         ...attachmentDTO(updated),
         ...(articleRevision !== undefined && isKnowledgeParent(parent)
-          ? { articleRevision: (await articleRow(db, parent.knowledgeArticleId)).revision }
+          ? {
+              articleRevision: (await articleRow(db, parent.knowledgeArticleId))
+                .revision,
+            }
           : {}),
       };
     },
@@ -685,9 +838,15 @@ export async function retryAttachmentCleanup(
 export async function readAttachment(parent: AttachmentParent, id: number) {
   return workTransaction(async (db) => {
     const row = await attachmentRow(db, parent, id);
-    if (row.removedAt) throw new WorkValidationError("This attachment was removed.", 404);
-    const buffer = await fileOperation(() => workFileStore().read(row.storageKey));
-    if (buffer.length !== row.byteSize || documentHash(buffer) !== row.contentHash)
+    if (row.removedAt)
+      throw new WorkValidationError("This attachment was removed.", 404);
+    const buffer = await fileOperation(() =>
+      workFileStore().read(row.storageKey),
+    );
+    if (
+      buffer.length !== row.byteSize ||
+      documentHash(buffer) !== row.contentHash
+    )
       throw new WorkValidationError(
         "The stored file differs from its original. Restore it from backup or replace it.",
         409,

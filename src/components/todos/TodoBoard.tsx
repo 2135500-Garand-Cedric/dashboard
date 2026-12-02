@@ -1,4 +1,5 @@
 "use client";
+import { useCapability } from "@/context/AccessContext";
 import {
   WORK_STATUSES,
   STATUS_LABELS,
@@ -15,6 +16,7 @@ export default function TodoBoard({
   onOpen: (task: WorkTodo) => void;
   onMove: (task: WorkTodo, status: WorkStatus) => void;
 }) {
+  const editable = useCapability("work.update");
   return (
     <section
       aria-label="Work board"
@@ -27,9 +29,10 @@ export default function TodoBoard({
           onDrop={(event) => {
             event.preventDefault();
             const task = items.find(
-              (task) => task.id === Number(event.dataTransfer.getData("text/plain")),
+              (task) =>
+                task.id === Number(event.dataTransfer.getData("text/plain")),
             );
-            if (task) onMove(task, status);
+            if (editable && task) onMove(task, status);
           }}
         >
           <TodoColumn

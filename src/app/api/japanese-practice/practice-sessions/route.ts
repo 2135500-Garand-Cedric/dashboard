@@ -1,5 +1,5 @@
 import { japaneseRequestError } from "@/lib/japanese/request-error";
-
+import { AccessError } from "@/lib/accounts/policy";
 import { withUserTimeZone } from "@/lib/user-settings";
 import { requirePermission } from "@/lib/accounts/access";
 import { currentUserId } from "@/lib/accounts/context.mjs";
@@ -23,6 +23,11 @@ export async function POST(request: Request) {
       const review = await savePracticeSession(input, currentUserId());
       return NextResponse.json({ success: true, review });
     } catch (error) {
+      if (error instanceof AccessError)
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
       const failure =
         error instanceof PracticeSessionError
           ? null

@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import { useState } from "react";
 import type { ImportBatch, ImportRow } from "@/lib/finance/statement-imports";
@@ -26,7 +27,9 @@ export default function StatementMatchRow({
   const candidates = (row.candidateOptions ?? row.candidates).filter(
     (candidate) => candidate.type === review?.type,
   );
-  const selected = candidates.find((candidate) => candidate.id === review?.matchId);
+  const selected = candidates.find(
+    (candidate) => candidate.id === review?.matchId,
+  );
   const newRecordPath =
     review?.type === "TRANSFER"
       ? "/finance/transfers/new"
@@ -45,7 +48,9 @@ export default function StatementMatchRow({
       })
     : null;
   const newRecordHref =
-    review?.type === "TRANSFER" ? newRecordPath : `${newRecordPath}?${newRecordQuery}`;
+    review?.type === "TRANSFER"
+      ? newRecordPath
+      : `${newRecordPath}?${newRecordQuery}`;
 
   return (
     <article
@@ -55,7 +60,8 @@ export default function StatementMatchRow({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs text-gray-500">
-            Row {row.rowNumber} · {review?.date} · Ref # {review?.reference || "—"}
+            Row {row.rowNumber} · {review?.date} · Ref #{" "}
+            {review?.reference || "—"}
           </p>
           <h3 className="break-words text-lg font-semibold">
             {review?.description || "Unparsed row"}
@@ -74,23 +80,32 @@ export default function StatementMatchRow({
       )}
       {readOnly ? (
         <div className="flex flex-wrap items-center gap-3">
-          <span className={row.transactionId ? "text-emerald-500" : "text-amber-500"}>
+          <span
+            className={
+              row.transactionId ? "text-emerald-500" : "text-amber-500"
+            }
+          >
             {row.transactionId ? "Matched" : "Not matched"}
             {review?.type ? ` · ${TRANSACTION_TYPES[review.type]}` : ""}
           </span>
           {batch.matchingOnly && row.transactionId && (
-            <button
-              type="button"
-              disabled={disabled}
-              className={secondaryButton}
-              onClick={() => setEditing(true)}
-            >
-              Change match
-            </button>
+            <Can capability="finance.import">
+              <button
+                type="button"
+                disabled={disabled}
+                className={secondaryButton}
+                onClick={() => setEditing(true)}
+              >
+                Change match
+              </button>
+            </Can>
           )}
           {row.transactionId && (
             <Link
-              href={activityHref(row.transactionId, review?.type ?? "ADJUSTMENT")}
+              href={activityHref(
+                row.transactionId,
+                review?.type ?? "ADJUSTMENT",
+              )}
               className={secondaryButton}
             >
               View record
@@ -113,15 +128,23 @@ export default function StatementMatchRow({
                     action: "MATCH",
                     review: {
                       ...review,
-                      type: event.target.value as "INCOME" | "EXPENSE" | "TRANSFER" | "REFUND",
+                      type: event.target.value as
+                        | "INCOME"
+                        | "EXPENSE"
+                        | "TRANSFER"
+                        | "REFUND",
                       categoryId: null,
                       matchId: null,
                     },
                   })
                 }
               >
-                <option value={normalType}>{normalType === "INCOME" ? "Income" : "Expense"}</option>
-                {normalType === "INCOME" && <option value="REFUND">Refund</option>}
+                <option value={normalType}>
+                  {normalType === "INCOME" ? "Income" : "Expense"}
+                </option>
+                {normalType === "INCOME" && (
+                  <option value="REFUND">Refund</option>
+                )}
                 <option value="TRANSFER">Transfer</option>
               </select>
             </label>
@@ -138,7 +161,9 @@ export default function StatementMatchRow({
                     action: "MATCH",
                     review: {
                       ...review,
-                      matchId: event.target.value ? Number(event.target.value) : null,
+                      matchId: event.target.value
+                        ? Number(event.target.value)
+                        : null,
                     },
                   })
                 }
@@ -148,19 +173,28 @@ export default function StatementMatchRow({
                   <option
                     key={candidate.id}
                     value={candidate.id}
-                    disabled={usedIds.includes(candidate.id) && candidate.id !== review.matchId}
+                    disabled={
+                      usedIds.includes(candidate.id) &&
+                      candidate.id !== review.matchId
+                    }
                   >
                     {candidate.date} · {candidate.description} ·{" "}
                     {displayAmount(candidate.amount, candidate.currency)}
-                    {candidate.otherAccount ? ` · ${candidate.otherAccount}` : ""}
+                    {candidate.otherAccount
+                      ? ` · ${candidate.otherAccount}`
+                      : ""}
                   </option>
                 ))}
               </select>
             </label>
             {!candidates.length && (
               <p className="text-sm text-gray-500 sm:col-span-2">
-                No {review.type === "TRANSFER" ? "transfer" : normalType.toLowerCase()} with this
-                account and amount was found. Add the record first, then refresh matches.
+                No{" "}
+                {review.type === "TRANSFER"
+                  ? "transfer"
+                  : normalType.toLowerCase()}{" "}
+                with this account and amount was found. Add the record first,
+                then refresh matches.
               </p>
             )}
             {selected && (

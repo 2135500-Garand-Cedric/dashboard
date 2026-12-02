@@ -1,6 +1,6 @@
 import { buildOverview, type OverviewData } from "./overview";
 import { prisma } from "@/lib/prisma";
-import { FINANCE_USER_ID, accountSelect, categorySelect } from "./server";
+import { financeUserId, accountSelect, categorySelect } from "./server";
 import {
   buildReport,
   moneyText,
@@ -14,34 +14,44 @@ export async function financeReport(filters: ReportFilters, recentLimit = 8) {
   return prisma.$transaction(
     async (db) => {
       const accounts = await db.financialAccount.findMany({
-        where: { userId: FINANCE_USER_ID },
+        where: { userId: financeUserId() },
         select: accountSelect,
       });
       const categories = await db.financeCategory.findMany({
-        where: { userId: FINANCE_USER_ID },
+        where: { userId: financeUserId() },
         select: categorySelect,
       });
       const sources = await db.financialIncomeSource.findMany({
-        where: { userId: FINANCE_USER_ID },
-        select: { id: true, name: true, kind: true, type: { select: { name: true } } },
+        where: { userId: financeUserId() },
+        select: {
+          id: true,
+          name: true,
+          kind: true,
+          type: { select: { name: true } },
+        },
       });
       const transactions = await db.financialTransaction.findMany({
-        where: { userId: FINANCE_USER_ID, account: { userId: FINANCE_USER_ID } },
+        where: {
+          userId: financeUserId(),
+          account: { userId: financeUserId() },
+        },
         include: {
           importEntries: {
-            where: { import: { userId: FINANCE_USER_ID, status: "COMPLETED" } },
+            where: { import: { userId: financeUserId(), status: "COMPLETED" } },
             select: { id: true },
             take: 1,
           },
         },
       });
-      const receipts = await db.financialReceipt.findMany({ where: { userId: FINANCE_USER_ID } });
+      const receipts = await db.financialReceipt.findMany({
+        where: { userId: financeUserId() },
+      });
       const income = await db.financialIncomeRecord.findMany({
-        where: { userId: FINANCE_USER_ID },
+        where: { userId: financeUserId() },
         include: { deductions: { select: { amount: true } } },
       });
       const matches = await db.financialMatch.findMany({
-        where: { userId: FINANCE_USER_ID },
+        where: { userId: financeUserId() },
         select: {
           kind: true,
           receiptId: true,
@@ -53,31 +63,41 @@ export async function financeReport(filters: ReportFilters, recentLimit = 8) {
         },
       });
       const examples = await db.financialExampleDataset.findUnique({
-        where: { userId: FINANCE_USER_ID },
+        where: { userId: financeUserId() },
       });
       const manifest = examples?.manifest as
-        { accountIds?: unknown; receiptIds?: unknown; incomeIds?: unknown } | undefined;
+        | { accountIds?: unknown; receiptIds?: unknown; incomeIds?: unknown }
+        | undefined;
       const ids = (value: unknown) =>
         Array.isArray(value)
           ? value.filter(
-              (id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0,
+              (id): id is number =>
+                typeof id === "number" && Number.isInteger(id) && id > 0,
             )
           : [];
       const statements = await db.financialImport.findMany({
-        where: { userId: FINANCE_USER_ID, account: { userId: FINANCE_USER_ID } },
-        include: { entries: { select: { normalized: true, transactionId: true } } },
+        where: {
+          userId: financeUserId(),
+          account: { userId: financeUserId() },
+        },
+        include: {
+          entries: { select: { normalized: true, transactionId: true } },
+        },
       });
       const allocations = await db.financialReimbursement.findMany({
         where: {
-          userId: FINANCE_USER_ID,
-          expense: { userId: FINANCE_USER_ID },
-          payment: { userId: FINANCE_USER_ID },
+          userId: financeUserId(),
+          expense: { userId: financeUserId() },
+          payment: { userId: financeUserId() },
         },
         select: { expenseId: true, paymentId: true, amount: true },
         orderBy: { id: "asc" },
       });
       const plans = await db.financialReimbursementPlan.findMany({
-        where: { userId: FINANCE_USER_ID, expense: { userId: FINANCE_USER_ID } },
+        where: {
+          userId: financeUserId(),
+          expense: { userId: financeUserId() },
+        },
         select: {
           expenseId: true,
           person: true,
@@ -87,7 +107,10 @@ export async function financeReport(filters: ReportFilters, recentLimit = 8) {
       });
       const data: OverviewData = {
         today: reportingToday(),
-        reimbursements: allocations.map((row) => ({ ...row, amount: row.amount.toFixed(4) })),
+        reimbursements: allocations.map((row) => ({
+          ...row,
+          amount: row.amount.toFixed(4),
+        })),
         reimbursementPlans: plans.map((row) => ({
           expenseId: row.expenseId,
           person: row.contact.name,
@@ -102,7 +125,8 @@ export async function financeReport(filters: ReportFilters, recentLimit = 8) {
           to: statement.periodEnd?.toISOString().slice(0, 10) ?? null,
           rows: statement.entries.map((entry) => ({
             date:
-              typeof (entry.normalized as { date?: unknown } | null)?.date === "string"
+              typeof (entry.normalized as { date?: unknown } | null)?.date ===
+              "string"
                 ? (entry.normalized as { date: string }).date
                 : null,
             transactionId: entry.transactionId,
@@ -128,7 +152,8 @@ export async function financeReport(filters: ReportFilters, recentLimit = 8) {
           currency: row.currency,
           type: row.type,
           source: row.source,
-          statementBacked: row.source === "IMPORTED" || !!row.importEntries.length,
+          statementBacked:
+            row.source === "IMPORTED" || !!row.importEntries.length,
           description: row.description,
           counterparty: row.counterparty,
         })),
@@ -160,14 +185,20 @@ export async function financeReport(filters: ReportFilters, recentLimit = 8) {
           transactionId: row.transactionId,
           description: row.description,
         })),
-        matches: matches.map((row) => ({ ...row, amount: row.amount.toFixed(4) })),
+        matches: matches.map((row) => ({
+          ...row,
+          amount: row.amount.toFixed(4),
+        })),
         examples: {
           accountIds: ids(manifest?.accountIds),
           receiptIds: ids(manifest?.receiptIds),
           incomeIds: ids(manifest?.incomeIds),
         },
       };
-      return { ...buildReport(data, filters), overview: buildOverview(data, filters, recentLimit) };
+      return {
+        ...buildReport(data, filters),
+        overview: buildOverview(data, filters, recentLimit),
+      };
     },
     { isolationLevel: "RepeatableRead", timeout: 30000 },
   );

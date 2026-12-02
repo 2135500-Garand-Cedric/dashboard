@@ -1,5 +1,7 @@
+import { actorCan, assertCapability } from "@/lib/accounts/module-access.mjs";
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import type { Prisma } from "@/generated/prisma";
-import { OWNER_DATABASE_USER_ID as owner, OWNER_GITHUB_ID } from "@/lib/owner-policy";
+import { OWNER_GITHUB_ID } from "@/lib/owner-policy";
 import { getAppTimeZone } from "@/lib/time-zone-context";
 import { appendTaskActivity } from "./activity-server";
 import { graphStub, ownedGraphTask, taskStubSelect } from "./graph";
@@ -41,16 +43,28 @@ export const eventInclude = {
     },
     orderBy: { todoId: "asc" as const },
   },
-  conversions: { where: { active: true }, orderBy: { id: "desc" as const }, take: 1 },
+  conversions: {
+    where: { active: true },
+    orderBy: { id: "desc" as const },
+    take: 1,
+  },
 };
-export type CalendarEventRow = Prisma.EventGetPayload<{ include: typeof eventInclude }>;
+export type CalendarEventRow = Prisma.EventGetPayload<{
+  include: typeof eventInclude;
+}>;
 export function eventDTO(row: CalendarEventRow) {
-  const { taskLinks, conversions, ...fields } = row;
+  const {
+    taskLinks: linkedTasks,
+    conversions: allConversions,
+    ...fields
+  } = row;
+  const taskLinks = actorCan("work.read") ? linkedTasks : [];
+  const conversions = actorCan("work.read") ? allConversions : [];
   const sole = taskLinks.length === 1 ? taskLinks[0].todo : null;
   return {
     ...fields,
     linkedTodoId: sole?.id ?? null,
-    linkedTodo: sole?.userId === owner ? graphStub(sole) : null,
+    linkedTodo: sole?.userId === currentUserId() ? graphStub(sole) : null,
     taskLinks: taskLinks.map((link) => ({
       todoId: link.todoId,
       role: link.role,
@@ -65,17 +79,27 @@ export function eventDTO(row: CalendarEventRow) {
   };
 }
 export async function eventRow(db: DB, id: number) {
-  const row = await db.event.findFirst({ where: { id, userId: owner }, include: eventInclude });
-  if (!row) throw new WorkValidationError("Event not found.", 404);
+  const row = await db.event.findFirst({
+    where: { id, userId: currentUserId() },
+    include: eventInclude,
+  });
+  if (!row || (row.kind === "WORK_SESSION" && !actorCan("work.read")))
+    throw new WorkValidationError("Event not found.", 404);
   return row;
 }
-export async function appendEventActivity(db: DB, id: number, action: string, changes: unknown) {
+export async function appendEventActivity(
+  db: DB,
+  id: number,
+  action: string,
+  changes: unknown,
+) {
   await db.workEventActivity.create({
     data: {
       eventId: id,
       sourceEventId: id,
-      userId: owner,
-      actorGithubId: OWNER_GITHUB_ID,
+      userId: currentUserId(),
+      actorGithubId:
+        currentUserId() === 1 ? OWNER_GITHUB_ID : `user:${currentUserId()}`,
       action,
       changes: JSON.parse(JSON.stringify(changes)),
     },
@@ -99,18 +123,26 @@ export function parseEventFields(body: Record<string, unknown>) {
   if (body.reminderMinutes !== undefined) {
     if (
       body.reminderMinutes !== null &&
-      ![-1, 0, 5, 15, 30, 60, 1440, 10080].includes(body.reminderMinutes as number)
+      ![-1, 0, 5, 15, 30, 60, 1440, 10080].includes(
+        body.reminderMinutes as number,
+      )
     )
       throw new WorkValidationError("Choose a valid notification reminder.");
     data.reminderMinutes = body.reminderMinutes as number | null;
   }
-  if (body.title !== undefined) data.title = workText(body.title, "event title", 500)!;
+  if (body.title !== undefined)
+    data.title = workText(body.title, "event title", 500)!;
   if (body.description !== undefined)
     data.description = workText(body.description, "description", 50000, true);
-  if (body.type !== undefined) data.type = workText(body.type, "event label", 100, true);
+  if (body.type !== undefined)
+    data.type = workText(body.type, "event label", 100, true);
   if (body.kind !== undefined) {
-    if (!["ORDINARY", "INFORMATIONAL", "WORK_SESSION"].includes(String(body.kind)))
-      throw new WorkValidationError("Choose an event, informational event or work session.");
+    if (
+      !["ORDINARY", "INFORMATIONAL", "WORK_SESSION"].includes(String(body.kind))
+    )
+      throw new WorkValidationError(
+        "Choose an event, informational event or work session.",
+      );
     data.kind = String(body.kind);
   }
   for (const key of ["completed"] as const)
@@ -119,13 +151,23 @@ export function parseEventFields(body: Record<string, unknown>) {
         (body[key] !== null && typeof body[key] !== "boolean") ||
         (key === "completed" && body[key] === null)
       )
-        throw new WorkValidationError("Choose a valid completion/availability value.");
+        throw new WorkValidationError(
+          "Choose a valid completion/availability value.",
+        );
       Object.assign(data, { [key]: body[key] });
     }
   if (body.timing !== undefined) {
     if (body.date !== undefined || body.endDate !== undefined)
-      throw new WorkValidationError("Send one timing source, not both timing and legacy dates.");
-    const timing = workBody(body.timing, ["kind", "start", "end", "startDate", "endExclusive"]);
+      throw new WorkValidationError(
+        "Send one timing source, not both timing and legacy dates.",
+      );
+    const timing = workBody(body.timing, [
+      "kind",
+      "start",
+      "end",
+      "startDate",
+      "endExclusive",
+    ]);
     if (timing.kind === "TBD") {
       if (Object.keys(timing).length !== 1)
         throw new WorkValidationError("TBD events cannot have dates.");
@@ -138,11 +180,15 @@ export function parseEventFields(body: Record<string, unknown>) {
       });
     } else if (timing.kind === "ALL_DAY") {
       if (timing.start !== undefined || timing.end !== undefined)
-        throw new WorkValidationError("All-day events use calendar dates only.");
+        throw new WorkValidationError(
+          "All-day events use calendar dates only.",
+        );
       const start = calendarDate(timing.startDate),
         end = calendarDate(timing.endExclusive);
       if (end <= start)
-        throw new WorkValidationError("The exclusive end date must follow the start date.");
+        throw new WorkValidationError(
+          "The exclusive end date must follow the start date.",
+        );
       Object.assign(data, {
         date: null,
         endDate: null,
@@ -154,11 +200,18 @@ export function parseEventFields(body: Record<string, unknown>) {
       if (timing.startDate !== undefined || timing.endExclusive !== undefined)
         throw new WorkValidationError("Timed events use exact times only.");
       const start = parseWorkDate(timing.start, getAppTimeZone()),
-        end = timing.end == null ? null : parseWorkDate(timing.end, getAppTimeZone());
+        end =
+          timing.end == null
+            ? null
+            : parseWorkDate(timing.end, getAppTimeZone());
       if (!start.at || (end && !end.at))
-        throw new WorkValidationError("Choose exact start/end times for a timed event.");
+        throw new WorkValidationError(
+          "Choose exact start/end times for a timed event.",
+        );
       if (end && end.timeZone !== start.timeZone)
-        throw new WorkValidationError("Use the same time zone for the event start and end.");
+        throw new WorkValidationError(
+          "Use the same time zone for the event start and end.",
+        );
       Object.assign(data, {
         date: start.at,
         endDate: end?.at ?? null,
@@ -172,7 +225,9 @@ export function parseEventFields(body: Record<string, unknown>) {
       if (body[key] !== undefined) {
         const error = validateEventDates(body[key], null);
         if (error) throw new WorkValidationError(error);
-        Object.assign(data, { [key]: body[key] === null ? null : new Date(body[key] as string) });
+        Object.assign(data, {
+          [key]: body[key] === null ? null : new Date(body[key] as string),
+        });
       }
   return data;
 }
@@ -185,7 +240,12 @@ export function checkEventTimes(row: {
   timeZone: string | null;
 }) {
   if (row.allDayStart) {
-    if (row.date || row.endDate || !row.allDayEnd || row.allDayEnd <= row.allDayStart)
+    if (
+      row.date ||
+      row.endDate ||
+      !row.allDayEnd ||
+      row.allDayEnd <= row.allDayStart
+    )
       throw new WorkValidationError("All-day and timed dates cannot be mixed.");
   } else {
     const error = validateEventDates(
@@ -202,7 +262,11 @@ export function checkEventTimes(row: {
       "A work session needs exact start/end times, a time zone and one session task.",
     );
 }
-export type EventLinkInput = { todoId: number; role: string; revision?: number };
+export type EventLinkInput = {
+  todoId: number;
+  role: string;
+  revision?: number;
+};
 export function parseEventLinks(value: unknown): EventLinkInput[] {
   if (!Array.isArray(value) || value.length > 30)
     throw new WorkValidationError("Link at most 30 tasks to one event.");
@@ -231,7 +295,12 @@ export async function syncEventMirror(db: DB, id: number) {
     data: { linkedTodoId: links.length === 1 ? links[0].todoId : null },
   });
 }
-export async function writeEventLinks(db: DB, id: number, links: EventLinkInput[], kind: string) {
+export async function writeEventLinks(
+  db: DB,
+  id: number,
+  links: EventLinkInput[],
+  kind: string,
+) {
   const targets = links.filter((link) => link.role === "SESSION_TARGET");
   if (kind === "WORK_SESSION" ? targets.length !== 1 : targets.length !== 0)
     throw new WorkValidationError(
@@ -241,14 +310,21 @@ export async function writeEventLinks(db: DB, id: number, links: EventLinkInput[
     where: { eventId: id },
     include: { todo: { select: taskStubSelect } },
   });
+  if (links.length || previous.length) assertCapability("work.read");
+  if (kind === "WORK_SESSION") assertCapability("work.schedule");
   for (const link of links) {
     const task = await ownedGraphTask(db, link.todoId);
     if (
       link.role === "SESSION_TARGET" &&
       task.archivedAt &&
-      !previous.some((old) => old.todoId === link.todoId && old.role === link.role)
+      !previous.some(
+        (old) => old.todoId === link.todoId && old.role === link.role,
+      )
     )
-      throw new WorkValidationError("Restore the task before scheduling new work on it.", 409);
+      throw new WorkValidationError(
+        "Restore the task before scheduling new work on it.",
+        409,
+      );
     if (link.revision !== undefined && task.revision !== link.revision)
       throw new WorkValidationError(
         "A linked task changed. Reload the task selection before saving.",
@@ -257,21 +333,37 @@ export async function writeEventLinks(db: DB, id: number, links: EventLinkInput[
   }
   const affected = new Set([
     ...previous
-      .filter((old) => !links.some((link) => link.todoId === old.todoId && link.role === old.role))
+      .filter(
+        (old) =>
+          !links.some(
+            (link) => link.todoId === old.todoId && link.role === old.role,
+          ),
+      )
       .map((old) => old.todoId),
     ...links
       .filter(
-        (link) => !previous.some((old) => old.todoId === link.todoId && old.role === link.role),
+        (link) =>
+          !previous.some(
+            (old) => old.todoId === link.todoId && old.role === link.role,
+          ),
       )
       .map((link) => link.todoId),
   ]);
   for (const old of previous)
-    if (!links.some((link) => link.todoId === old.todoId && link.role === old.role))
+    if (
+      !links.some(
+        (link) => link.todoId === old.todoId && link.role === old.role,
+      )
+    )
       await db.eventTaskLink.delete({
         where: { eventId_todoId: { eventId: id, todoId: old.todoId } },
       });
   for (const link of links)
-    if (!previous.some((old) => old.todoId === link.todoId && old.role === link.role))
+    if (
+      !previous.some(
+        (old) => old.todoId === link.todoId && old.role === link.role,
+      )
+    )
       await db.eventTaskLink.create({
         data: { eventId: id, todoId: link.todoId, role: link.role },
       });
@@ -285,18 +377,30 @@ export async function writeEventLinks(db: DB, id: number, links: EventLinkInput[
     };
     await appendEventActivity(db, id, "TASK_LINKS_CHANGED", facts);
     for (const todoId of affected)
-      if (await db.todo.count({ where: { id: todoId, userId: owner } })) {
-        await db.todo.update({ where: { id: todoId }, data: { revision: { increment: 1 } } });
+      if (
+        await db.todo.count({ where: { id: todoId, userId: currentUserId() } })
+      ) {
+        await db.todo.update({
+          where: { id: todoId },
+          data: { revision: { increment: 1 } },
+        });
         await appendTaskActivity(db, todoId, "EVENT_LINK_CHANGED", {
           event: {
             before: { id },
-            after: { id, role: links.find((link) => link.todoId === todoId)?.role ?? null },
+            after: {
+              id,
+              role: links.find((link) => link.todoId === todoId)?.role ?? null,
+            },
           },
         });
       }
   }
 }
-export async function legacyEventLink(db: DB, row: CalendarEventRow, target: number | null) {
+export async function legacyEventLink(
+  db: DB,
+  row: CalendarEventRow,
+  target: number | null,
+) {
   if (row.taskLinks.length > 1)
     throw new WorkValidationError(
       "This event has multiple task links. Use the calendar task-link editor; the legacy field cannot replace them.",
@@ -304,7 +408,10 @@ export async function legacyEventLink(db: DB, row: CalendarEventRow, target: num
     );
   if (row.kind === "WORK_SESSION") {
     if (row.taskLinks[0]?.todoId === target) return;
-    throw new WorkValidationError("Use the session editor to change its target task.", 409);
+    throw new WorkValidationError(
+      "Use the session editor to change its target task.",
+      409,
+    );
   }
   if ((row.taskLinks[0]?.todoId ?? null) === target) return;
   await writeEventLinks(
@@ -316,7 +423,9 @@ export async function legacyEventLink(db: DB, row: CalendarEventRow, target: num
 }
 export async function detachTaskEvents(db: DB, id: number) {
   if (
-    (await db.eventTaskLink.count({ where: { todoId: id, role: "SESSION_TARGET" } })) ||
+    (await db.eventTaskLink.count({
+      where: { todoId: id, role: "SESSION_TARGET" },
+    })) ||
     (await db.workEventConversion.count({ where: { todoId: id } }))
   )
     throw new WorkValidationError(
@@ -327,15 +436,20 @@ export async function detachTaskEvents(db: DB, id: number) {
     where: { taskLinks: { some: { todoId: id } } },
     include: eventInclude,
   });
-  if (events.some((event) => event.userId !== owner))
+  if (events.some((event) => event.userId !== currentUserId()))
     throw new WorkValidationError(
       "Unexpected event ownership requires review before deleting this task.",
       409,
     );
   for (const event of events) {
-    await db.eventTaskLink.delete({ where: { eventId_todoId: { eventId: event.id, todoId: id } } });
+    await db.eventTaskLink.delete({
+      where: { eventId_todoId: { eventId: event.id, todoId: id } },
+    });
     await syncEventMirror(db, event.id);
-    await db.event.update({ where: { id: event.id }, data: { revision: { increment: 1 } } });
+    await db.event.update({
+      where: { id: event.id },
+      data: { revision: { increment: 1 } },
+    });
     await appendEventActivity(db, event.id, "TASK_DELETED_LINK_REMOVED", {
       todo: { before: id, after: null },
     });
@@ -345,8 +459,11 @@ export async function detachTaskEvents(db: DB, id: number) {
 export async function removeEventLinks(db: DB, row: CalendarEventRow) {
   await db.eventTaskLink.deleteMany({ where: { eventId: row.id } });
   for (const link of row.taskLinks)
-    if (link.todo.userId === owner) {
-      await db.todo.update({ where: { id: link.todoId }, data: { revision: { increment: 1 } } });
+    if (link.todo.userId === currentUserId()) {
+      await db.todo.update({
+        where: { id: link.todoId },
+        data: { revision: { increment: 1 } },
+      });
       await appendTaskActivity(db, link.todoId, "EVENT_DELETED", {
         event: { before: { id: row.id, title: row.title }, after: null },
       });

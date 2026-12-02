@@ -1,5 +1,6 @@
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { prisma } from "@/lib/prisma";
-import { OWNER_DATABASE_USER_ID as owner } from "@/lib/owner-policy";
+
 import { mutation, workTransaction } from "@/lib/work-management/server";
 import {
   cleanupAttachment,
@@ -34,7 +35,7 @@ export async function cleanupImageDrafts(now = new Date()) {
   const cutoff = new Date(now.getTime() - DRAFT_LIFETIME_MS);
   const rows = await prisma.knowledgeDraft.findMany({
     where: {
-      userId: owner,
+      userId: currentUserId(),
       savedArticleId: null,
       OR: [{ updatedAt: { lt: cutoff } }, { discardedAt: { not: null } }],
     },
@@ -46,7 +47,9 @@ export async function cleanupImageDrafts(now = new Date()) {
 }
 export async function discardImageDraft(id: string, expiredBefore?: Date) {
   const files = await workTransaction(async (db) => {
-    const draft = await db.knowledgeDraft.findFirst({ where: { id, userId: owner } });
+    const draft = await db.knowledgeDraft.findFirst({
+      where: { id, userId: currentUserId() },
+    });
     if (
       !draft ||
       draft.savedArticleId ||
@@ -58,7 +61,7 @@ export async function discardImageDraft(id: string, expiredBefore?: Date) {
       data: { discardedAt: draft.discardedAt || new Date() },
     });
     const rows = await db.workAttachment.findMany({
-      where: { knowledgeDraftId: id, userId: owner },
+      where: { knowledgeDraftId: id, userId: currentUserId() },
     });
     for (const file of rows)
       if (!file.removedAt)
@@ -67,26 +70,39 @@ export async function discardImageDraft(id: string, expiredBefore?: Date) {
           data: {
             removedAt: new Date(),
             revision: { increment: 1 },
-            pendingDeletionKeys: [...new Set([...file.pendingDeletionKeys, file.storageKey])],
+            pendingDeletionKeys: [
+              ...new Set([...file.pendingDeletionKeys, file.storageKey]),
+            ],
           },
         });
     return rows.map((row) => row.id);
   });
-  for (const file of files) await cleanupAttachment({ knowledgeDraftId: id }, file);
+  for (const file of files)
+    await cleanupAttachment({ knowledgeDraftId: id }, file);
   // Keep metadata if filesystem cleanup needs a retry. Never delete a referenced file.
   await workTransaction(async (db) => {
     const draft = await db.knowledgeDraft.findFirst({
-      where: { id, userId: owner, savedArticleId: null, discardedAt: { not: null } },
+      where: {
+        id,
+        userId: currentUserId(),
+        savedArticleId: null,
+        discardedAt: { not: null },
+      },
     });
     if (!draft) return;
     const pending = await db.workAttachment.count({
       where: {
         knowledgeDraftId: id,
-        OR: [{ removedAt: null }, { NOT: { pendingDeletionKeys: { isEmpty: true } } }],
+        OR: [
+          { removedAt: null },
+          { NOT: { pendingDeletionKeys: { isEmpty: true } } },
+        ],
       },
     });
     if (pending) return;
-    await db.workAttachment.deleteMany({ where: { knowledgeDraftId: id, userId: owner } });
+    await db.workAttachment.deleteMany({
+      where: { knowledgeDraftId: id, userId: currentUserId() },
+    });
     await db.knowledgeDraft.delete({ where: { id } });
   });
 }
@@ -94,30 +110,44 @@ export async function createImageDraft(value: unknown, command: WorkCommand) {
   const body = workBody(value, ["id"]),
     id = draftId(body.id);
   await cleanupImageDrafts();
-  return mutation("knowledge:image-draft:create", { id }, command, async (db) => {
-    const existing = await db.knowledgeDraft.findFirst({ where: { id, userId: owner } });
-    if (existing) {
-      await activeDraft(db, id);
+  return mutation(
+    "knowledge:image-draft:create",
+    { id },
+    command,
+    async (db) => {
+      const existing = await db.knowledgeDraft.findFirst({
+        where: { id, userId: currentUserId() },
+      });
+      if (existing) {
+        await activeDraft(db, id);
+        return { id };
+      }
+      if (
+        (await db.knowledgeDraft.count({
+          where: {
+            userId: currentUserId(),
+            savedArticleId: null,
+            discardedAt: null,
+          },
+        })) >= 20
+      )
+        throw new WorkValidationError(
+          "You have too many unfinished image drafts. Discard an unused draft or try again after it expires.",
+          409,
+        );
+      await db.knowledgeDraft.create({ data: { id, userId: currentUserId() } });
       return { id };
-    }
-    if (
-      (await db.knowledgeDraft.count({
-        where: { userId: owner, savedArticleId: null, discardedAt: null },
-      })) >= 20
-    )
-      throw new WorkValidationError(
-        "You have too many unfinished image drafts. Discard an unused draft or try again after it expires.",
-        409,
-      );
-    await db.knowledgeDraft.create({ data: { id, userId: owner } });
-    return { id };
-  });
+    },
+  );
 }
 export function imageParent(params: URLSearchParams): AttachmentParent {
   const article = params.get("articleId"),
     draft = params.get("draftId");
-  if (!!article === !!draft) throw new WorkValidationError("Choose an article or image draft.");
-  return article ? { knowledgeArticleId: workId(article) } : { knowledgeDraftId: draftId(draft) };
+  if (!!article === !!draft)
+    throw new WorkValidationError("Choose an article or image draft.");
+  return article
+    ? { knowledgeArticleId: workId(article) }
+    : { knowledgeDraftId: draftId(draft) };
 }
 export async function listInlineImages(parent: AttachmentParent) {
   return prisma.$transaction(
@@ -131,7 +161,12 @@ export async function listInlineImages(parent: AttachmentParent) {
         where = { knowledgeDraftId: parent.knowledgeDraftId };
       } else throw new WorkValidationError("Choose an article or image draft.");
       return db.workAttachment.findMany({
-        where: { ...where, userId: owner, inlineImage: true, removedAt: null },
+        where: {
+          ...where,
+          userId: currentUserId(),
+          inlineImage: true,
+          removedAt: null,
+        },
         select: imageSelect,
         orderBy: { createdAt: "asc" },
         take: 30,
@@ -153,7 +188,7 @@ export async function uploadInlineImage(
 }
 export async function imageRow(db: KnowledgeDB, id: number) {
   const row = await db.workAttachment.findFirst({
-    where: { id, userId: owner, inlineImage: true, removedAt: null },
+    where: { id, userId: currentUserId(), inlineImage: true, removedAt: null },
   });
   if (!row) throw new WorkValidationError("Image not found.", 404);
   return row;
@@ -162,10 +197,16 @@ export async function readInlineImage(id: number) {
   return workTransaction(async (db) => {
     const row = await imageRow(db, id);
     if (row.knowledgeDraftId) await activeDraft(db, row.knowledgeDraftId);
-    else if (row.knowledgeArticleId) await articleRow(db, row.knowledgeArticleId);
+    else if (row.knowledgeArticleId)
+      await articleRow(db, row.knowledgeArticleId);
     else throw new WorkValidationError("Image not found.", 404);
-    const buffer = await fileOperation(() => workFileStore().read(row.storageKey));
-    if (buffer.length !== row.byteSize || documentHash(buffer) !== row.contentHash)
+    const buffer = await fileOperation(() =>
+      workFileStore().read(row.storageKey),
+    );
+    if (
+      buffer.length !== row.byteSize ||
+      documentHash(buffer) !== row.contentHash
+    )
       throw new WorkValidationError(
         "The image differs from its saved original. Restore it from backup.",
         409,
@@ -181,7 +222,10 @@ export async function removeInlineImage(
   const row = await imageRow(prisma, id);
   if (row.knowledgeArticleId) {
     if (articleRevision === undefined)
-      throw new WorkValidationError("Reload the article before removing an image.", 428);
+      throw new WorkValidationError(
+        "Reload the article before removing an image.",
+        428,
+      );
     return removeAttachment(
       { knowledgeArticleId: row.knowledgeArticleId },
       id,
@@ -189,7 +233,12 @@ export async function removeInlineImage(
       articleRevision,
     );
   }
-  if (!row.knowledgeDraftId) throw new WorkValidationError("Image not found.", 404);
+  if (!row.knowledgeDraftId)
+    throw new WorkValidationError("Image not found.", 404);
   await activeDraft(prisma, row.knowledgeDraftId);
-  return removeAttachment({ knowledgeDraftId: row.knowledgeDraftId }, id, command);
+  return removeAttachment(
+    { knowledgeDraftId: row.knowledgeDraftId },
+    id,
+    command,
+  );
 }

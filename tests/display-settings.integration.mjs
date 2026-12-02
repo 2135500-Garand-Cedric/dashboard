@@ -22,24 +22,33 @@ test(
     const output = "private/work-management/display-settings-rehearsal";
     fs.mkdirSync(output, { mode: 0o700 });
     const save = (name, data) =>
-      fs.writeFileSync(`${output}/${name}.json`, JSON.stringify(data), { flag: "wx", mode: 0o600 });
+      fs.writeFileSync(`${output}/${name}.json`, JSON.stringify(data), {
+        flag: "wx",
+        mode: 0o600,
+      });
     try {
       const before = await captureInventory(db);
       save("before", before);
       assert.ok(
         !before.columns.some(
-          (column) => column.table_name === "User" && column.column_name === "timeZone",
+          (column) =>
+            column.table_name === "User" && column.column_name === "timeZone",
         ),
         "Restore the fresh pre-settings backup first.",
       );
-      const deploy = () => execFileSync("npx", ["prisma", "migrate", "deploy"], { stdio: "pipe" });
+      const deploy = () =>
+        execFileSync("npx", ["prisma", "migrate", "deploy"], { stdio: "pipe" });
       deploy();
       const migrated = await captureInventory(db);
       save("migrated", migrated);
       assertOriginalRows(before, migrated);
       assert.deepEqual(migrated.issues, []);
       assert.deepEqual(migrated.pendingMigrations, []);
-      assert.ok(migrated.tables.User.rows.every((raw) => JSON.parse(raw).timeZone === null));
+      assert.ok(
+        migrated.tables.User.rows.every(
+          (raw) => JSON.parse(raw).timeZone === null,
+        ),
+      );
       deploy();
       assertOriginalRows(migrated, await captureInventory(db));
       const rollback = new Error("ROLLBACK_SETTINGS_FIXTURES");
@@ -47,7 +56,12 @@ test(
         db.$transaction(
           async (tx) => {
             const adapter = { ...tx, $transaction: (action) => action(tx) };
-            const api = loadWorkServices(adapter);
+            const api = loadWorkServices(adapter, {
+              id: 1,
+              role: "OWNER",
+              permissions: [],
+              initialized: true,
+            });
             const now = new Date("2026-11-12T00:30:00Z");
             for (const [timeZone, day] of [
               ["Asia/Tokyo", "2026-11-12"],

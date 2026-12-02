@@ -317,6 +317,24 @@ work selections, and inline image uploads before the first save. See [Knowledge 
 for usage, backup requirements, limits, and tests. The original
 [architecture plan](docs/implemented/KNOWLEDGE_BASE_PLAN.md) records the design.
 
+## Notepad
+
+Notepad saves quick private plain-text thoughts without requiring a task
+or article. It supports search, inline editing, expandable cards, and confirmed
+deletion. Unsaved drafts stay in memory across internal navigation; save before
+refreshing or closing the app. See [Notepad maintenance](docs/implemented/NOTEPAD_MAINTENANCE.md)
+for migration, access protection, retry behavior, and verification.
+
+## Roles and member access
+
+Settings → User management supports custom roles, role-bound invitations, access
+previews, and one role per member. All current modules are grantable, with each
+member restricted to their own records. Read, write, settings, exports and file
+permissions are checked on the server as well as reflected in navigation. Only
+the protected owner can administer users/roles or publish shared Knowledge. The
+owner identity cannot be assigned through a custom role. See [roles maintenance](docs/implemented/ROLES_AND_PERMISSIONS_MAINTENANCE.md)
+and the [coverage ledger](docs/implemented/ACCESS_COVERAGE.md).
+
 ### Persistent notification inbox
 
 The navigation bell and [Notifications](/notifications) keep event, work-session,

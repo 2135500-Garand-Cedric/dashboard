@@ -1,4 +1,6 @@
 "use client";
+import Can from "@/components/accounts/Can";
+import { useCapability } from "@/context/AccessContext";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { DateTime } from "@/context/SettingsContext";
@@ -29,12 +31,20 @@ type Detail = EditableArticle & {
   outgoing: ArticleSummary[];
   tasks: { id: number; title: string; status: string }[];
   projects: { id: number; name: string; status: string }[];
-  counts: { incoming: number; outgoing: number; tasks: number; projects: number };
+  counts: {
+    incoming: number;
+    outgoing: number;
+    tasks: number;
+    projects: number;
+  };
   page: number;
   pageSize: number;
   brokenLinkCount: number;
 };
 export default function ArticleDetail({ id }: { id: number }) {
+  const writable = useCapability("knowledge.update"),
+    files = useCapability("knowledge.files.read");
+  const publish = useCapability("knowledge.publish");
   const [page, setPage] = useState(1),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -54,7 +64,9 @@ export default function ArticleDetail({ id }: { id: number }) {
       await action();
       if (refresh) reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to save this change.");
+      setError(
+        err instanceof Error ? err.message : "Unable to save this change.",
+      );
     } finally {
       setBusy(false);
     }
@@ -67,24 +79,72 @@ export default function ArticleDetail({ id }: { id: number }) {
           ← Knowledge
         </Link>
         <div className="flex flex-wrap gap-2">
-          <Link className={primary} href={`/knowledge/${id}/edit`}>
-            Edit article
-          </Link>
+          {publish && (
+            <>
+              <button
+                className={button}
+                disabled={busy || !writable}
+                onClick={() =>
+                  run(
+                    () =>
+                      writer.current(
+                        `/api/knowledge/${id}/publication`,
+                        "POST",
+                        { active: true },
+                        data.revision,
+                      ),
+                    false,
+                  )
+                }
+              >
+                Publish snapshot
+              </button>
+              <button
+                className={button}
+                disabled={busy || !writable}
+                onClick={() =>
+                  run(
+                    () =>
+                      writer.current(
+                        `/api/knowledge/${id}/publication`,
+                        "POST",
+                        { active: false },
+                        data.revision,
+                      ),
+                    false,
+                  )
+                }
+              >
+                Unpublish
+              </button>
+            </>
+          )}
+          <Can capability="knowledge.update">
+            <Link className={primary} href={`/knowledge/${id}/edit`}>
+              Edit article
+            </Link>
+          </Can>
+          <Can capability="knowledge.export">
+            <button
+              className={button}
+              disabled={busy || !writable}
+              onClick={() =>
+                run(
+                  () =>
+                    savePrivateFile(
+                      `/api/knowledge/export?id=${id}`,
+                      `article-${id}.zip`,
+                    ),
+                  false,
+                )
+              }
+            >
+              Export article
+            </button>
+          </Can>
           <button
             className={button}
-            disabled={busy}
-            onClick={() =>
-              run(
-                () => savePrivateFile(`/api/knowledge/export?id=${id}`, `article-${id}.zip`),
-                false,
-              )
-            }
-          >
-            Export article
-          </button>
-          <button
-            className={button}
-            disabled={busy}
+            disabled={busy || !writable}
             onClick={() =>
               run(() =>
                 writer.current(
@@ -115,7 +175,9 @@ export default function ArticleDetail({ id }: { id: number }) {
       )}
       <FolderBreadcrumbs folderId={data.folderId} />
       {data.folderArchived && (
-        <p className="text-sm text-amber-300">This article is in an archived folder.</p>
+        <p className="text-sm text-amber-300">
+          This article is in an archived folder.
+        </p>
       )}
       <div className="grid items-start gap-5 2xl:grid-cols-[minmax(0,1fr)_22rem]">
         <article className={card}>
@@ -129,9 +191,13 @@ export default function ArticleDetail({ id }: { id: number }) {
                 </span>
               )}
             </div>
-            <h1 className="mt-3 break-words text-3xl font-bold sm:text-4xl">{data.title}</h1>
+            <h1 className="mt-3 break-words text-3xl font-bold sm:text-4xl">
+              {data.title}
+            </h1>
             {data.summary && (
-              <p className="mt-4 text-lg leading-relaxed text-gray-300">{data.summary}</p>
+              <p className="mt-4 text-lg leading-relaxed text-gray-300">
+                {data.summary}
+              </p>
             )}
             <div className="mt-4 flex flex-wrap gap-2">
               {data.tags.map((tag) => (
@@ -144,11 +210,13 @@ export default function ArticleDetail({ id }: { id: number }) {
               ))}
             </div>
             <p className="mt-4 border-b border-card-border pb-5 text-xs text-gray-400">
-              Updated <DateTime value={data.updatedAt} /> · Revision {data.revision}
+              Updated <DateTime value={data.updatedAt} /> · Revision{" "}
+              {data.revision}
             </p>
             {data.brokenLinkCount > 0 && (
               <p role="alert" className="mt-3 text-amber-300">
-                Some article links are unavailable. Edit the article to correct them.
+                Some article links are unavailable. Edit the article to correct
+                them.
               </p>
             )}
             <div className="py-3">
@@ -158,26 +226,40 @@ export default function ArticleDetail({ id }: { id: number }) {
         </article>
         <aside className="min-w-0 space-y-4">
           <details className={card} open>
-            <summary className="cursor-pointer font-semibold">Related work</summary>
+            <summary className="cursor-pointer font-semibold">
+              Related work
+            </summary>
             <div className="mt-4 space-y-3">
               <button className={button} onClick={() => setLinkOpen(true)}>
                 Link task or project
               </button>
-              <Link className={button} href={`/todos/new?knowledgeArticleId=${id}`}>
-                Create linked task
-              </Link>
+              <Can capability="work.create">
+                <Link
+                  className={button}
+                  href={`/todos/new?knowledgeArticleId=${id}`}
+                >
+                  Create linked task
+                </Link>
+              </Can>
               {data.tasks.map((task) => (
-                <div key={task.id} className="flex items-start justify-between gap-2">
-                  <Link className="min-w-0 text-sm text-blue-300" href={`/todos/${task.id}`}>
+                <div
+                  key={task.id}
+                  className="flex items-start justify-between gap-2"
+                >
+                  <Link
+                    className="min-w-0 text-sm text-blue-300"
+                    href={`/todos/${task.id}`}
+                  >
                     <span className="block text-xs text-gray-400">
-                      TASK-{String(task.id).padStart(4, "0")} · {task.status.replaceAll("_", " ")}
+                      TASK-{String(task.id).padStart(4, "0")} ·{" "}
+                      {task.status.replaceAll("_", " ")}
                     </span>
                     {task.title}
                   </Link>
                   <button
                     aria-label={`Unlink ${task.title}`}
                     className={button}
-                    disabled={busy}
+                    disabled={busy || !writable}
                     onClick={() =>
                       run(() =>
                         writer.current(`/api/knowledge/${id}/links`, "POST", {
@@ -193,14 +275,20 @@ export default function ArticleDetail({ id }: { id: number }) {
                 </div>
               ))}
               {data.projects.map((project) => (
-                <div key={project.id} className="flex items-start justify-between gap-2">
-                  <Link className="text-sm text-blue-300" href={`/projects/${project.id}`}>
+                <div
+                  key={project.id}
+                  className="flex items-start justify-between gap-2"
+                >
+                  <Link
+                    className="text-sm text-blue-300"
+                    href={`/projects/${project.id}`}
+                  >
                     {project.name}
                   </Link>
                   <button
                     aria-label={`Unlink ${project.name}`}
                     className={button}
-                    disabled={busy}
+                    disabled={busy || !writable}
                     onClick={() =>
                       run(() =>
                         writer.current(`/api/knowledge/${id}/links`, "POST", {
@@ -216,12 +304,16 @@ export default function ArticleDetail({ id }: { id: number }) {
                 </div>
               ))}
               {!data.counts.tasks && !data.counts.projects && (
-                <p className="text-sm text-gray-400">No linked tasks or projects.</p>
+                <p className="text-sm text-gray-400">
+                  No linked tasks or projects.
+                </p>
               )}
             </div>
           </details>
           <details className={card}>
-            <summary className="cursor-pointer font-semibold">Article links & backlinks</summary>
+            <summary className="cursor-pointer font-semibold">
+              Article links & backlinks
+            </summary>
             <div className="mt-3 space-y-3">
               <h3 className="text-sm text-gray-400">
                 Links from this article ({data.counts.outgoing})
@@ -262,15 +354,23 @@ export default function ArticleDetail({ id }: { id: number }) {
             open={filesOpen}
             onToggle={(event) => setFilesOpen(event.currentTarget.open)}
           >
-            <summary className="cursor-pointer font-semibold">Attachments</summary>
-            <div className="mt-4">{filesOpen && <ArticleFiles id={id} onChanged={reload} />}</div>
+            <summary className="cursor-pointer font-semibold">
+              Attachments
+            </summary>
+            <div className="mt-4">
+              {files && filesOpen && (
+                <ArticleFiles id={id} onChanged={reload} />
+              )}
+            </div>
           </details>
           <details
             className={card}
             open={historyOpen}
             onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
           >
-            <summary className="cursor-pointer font-semibold">Revision history</summary>
+            <summary className="cursor-pointer font-semibold">
+              Revision history
+            </summary>
             <div className="mt-4">
               {historyOpen && (
                 <History
@@ -321,7 +421,11 @@ export default function ArticleDetail({ id }: { id: number }) {
     </div>
   );
 }
-type Revision = EditableArticle & { revision: number; recordedAt: string; action: string };
+type Revision = EditableArticle & {
+  revision: number;
+  recordedAt: string;
+  action: string;
+};
 function History({
   id,
   revision,
@@ -373,22 +477,24 @@ function History({
               {typeName(selected.type)} · {selected.tags.join(", ")}
             </p>
             <Markdown body={selected.body} />
-            <button
-              className={`${primary} mt-4`}
-              disabled={selected.revision === revision}
-              onClick={() => {
-                if (
-                  window.confirm(
-                    "Restore this content as a new revision? Related work and files remain unchanged.",
-                  )
-                ) {
-                  onRestore(selected.revision);
-                  setSelected(null);
-                }
-              }}
-            >
-              Restore this content
-            </button>
+            <Can capability="knowledge.delete">
+              <button
+                className={`${primary} mt-4`}
+                disabled={selected.revision === revision}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      "Restore this content as a new revision? Related work and files remain unchanged.",
+                    )
+                  ) {
+                    onRestore(selected.revision);
+                    setSelected(null);
+                  }
+                }}
+              >
+                Restore this content
+              </button>
+            </Can>
           </>
         )}
       </TaskModal>

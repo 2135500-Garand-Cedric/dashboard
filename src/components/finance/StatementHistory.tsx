@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 
 import Link from "next/link";
 import { DateTime } from "@/context/SettingsContext";
@@ -17,11 +18,15 @@ export default function StatementHistory() {
   const [draft, setDraft] = useState({ account: "", status: "" }),
     [filters, setFilters] = useState(draft),
     [page, setPage] = useState(1);
-  const accounts = useFinanceData<{ accounts: FinanceAccount[] }>("/api/finance/accounts");
-  const params = new URLSearchParams({ page: String(page), ...filters });
-  const history = useFinanceData<{ batches: ImportSummary[]; total: number; pageSize: number }>(
-    `/api/finance/imports?${params}`,
+  const accounts = useFinanceData<{ accounts: FinanceAccount[] }>(
+    "/api/finance/accounts",
   );
+  const params = new URLSearchParams({ page: String(page), ...filters });
+  const history = useFinanceData<{
+    batches: ImportSummary[];
+    total: number;
+    pageSize: number;
+  }>(`/api/finance/imports?${params}`);
   function apply(event: FormEvent) {
     event.preventDefault();
     setFilters({ ...draft });
@@ -32,9 +37,11 @@ export default function StatementHistory() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-semibold">Statement imports</h2>
-        <Link href="/finance/imports/new" className={primaryButton}>
-          Import CSV
-        </Link>
+        <Can capability="finance.import">
+          <Link href="/finance/imports/new" className={primaryButton}>
+            Import CSV
+          </Link>
+        </Can>
       </div>
       <form onSubmit={apply} className="card grid gap-4 sm:grid-cols-3">
         <label className="space-y-1">
@@ -43,7 +50,9 @@ export default function StatementHistory() {
             aria-label="Import account filter"
             className={fieldClass}
             value={draft.account}
-            onChange={(event) => setDraft({ ...draft, account: event.target.value })}
+            onChange={(event) =>
+              setDraft({ ...draft, account: event.target.value })
+            }
           >
             <option value="">All accounts</option>
             {accounts.data?.accounts.map((account) => (
@@ -60,7 +69,9 @@ export default function StatementHistory() {
             aria-label="Import status filter"
             className={fieldClass}
             value={draft.status}
-            onChange={(event) => setDraft({ ...draft, status: event.target.value })}
+            onChange={(event) =>
+              setDraft({ ...draft, status: event.target.value })
+            }
           >
             <option value="">All imports</option>
             <option value="DRAFT">Drafts</option>
@@ -85,8 +96,12 @@ export default function StatementHistory() {
           </button>
         </div>
       </form>
-      {accounts.error && <FinanceLoadError error={accounts.error} retry={accounts.retry} />}
-      {history.error && <FinanceLoadError error={history.error} retry={history.retry} />}
+      {accounts.error && (
+        <FinanceLoadError error={accounts.error} retry={accounts.retry} />
+      )}
+      {history.error && (
+        <FinanceLoadError error={history.error} retry={history.retry} />
+      )}
       {history.loading ? (
         <p role="status">Loading imports…</p>
       ) : (
@@ -94,7 +109,8 @@ export default function StatementHistory() {
         history.data && (
           <>
             <p className="text-sm text-gray-400">
-              {history.data.total} {history.data.total === 1 ? "import" : "imports"}
+              {history.data.total}{" "}
+              {history.data.total === 1 ? "import" : "imports"}
             </p>
             {history.data.batches.length ? (
               <ul className="grid gap-4 lg:grid-cols-2">
@@ -122,23 +138,35 @@ export default function StatementHistory() {
                       </span>
                     </div>
                     <p className="text-sm">
-                      {batch.matchedCount} matched · {batch.remainingCount} remaining
+                      {batch.matchedCount} matched · {batch.remainingCount}{" "}
+                      remaining
                       {batch.selectedCount > batch.matchedCount
                         ? ` · ${batch.selectedCount - batch.matchedCount} selected`
                         : ""}
                     </p>
-                    <Link href={`/finance/imports/${batch.id}`} className={secondaryButton}>
-                      {batch.status === "COMPLETED" ? "View import" : "Continue review"}
+                    <Link
+                      href={`/finance/imports/${batch.id}`}
+                      className={secondaryButton}
+                    >
+                      {batch.status === "COMPLETED"
+                        ? "View import"
+                        : "Continue review"}
                     </Link>
                   </li>
                 ))}
               </ul>
             ) : (
-              <div className="card py-10 text-center">No statement imports yet.</div>
+              <div className="card py-10 text-center">
+                No statement imports yet.
+              </div>
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm">
-                Page {page} of {Math.max(1, Math.ceil(history.data.total / history.data.pageSize))}
+                Page {page} of{" "}
+                {Math.max(
+                  1,
+                  Math.ceil(history.data.total / history.data.pageSize),
+                )}
               </p>
               <div className="flex gap-2">
                 <button

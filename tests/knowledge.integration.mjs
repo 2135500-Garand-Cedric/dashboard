@@ -13,9 +13,17 @@ test(
     assert.equal(new URL(process.env.DATABASE_URL).hostname, "work-db");
     const { PrismaClient } = await import("../src/generated/prisma/index.js");
     const db = new PrismaClient(),
-      services = loadWorkServices(db),
+      services = loadWorkServices(db, {
+        id: 1,
+        role: "OWNER",
+        permissions: [],
+        initialized: true,
+      }),
       api = services.knowledge;
-    const cmd = (revision) => ({ requestKey: randomUUID(), ...(revision ? { revision } : {}) });
+    const cmd = (revision) => ({
+      requestKey: randomUUID(),
+      ...(revision ? { revision } : {}),
+    });
     const title = `Knowledge test ${randomUUID()}`;
     let article, other, task, project, secondProject, file;
     try {
@@ -24,10 +32,18 @@ test(
         create: { id: 1, email: "knowledge-owner@example.test" },
         update: {},
       });
-      const foreign = await db.user.create({ data: { email: `${randomUUID()}@example.test` } });
+      const foreign = await db.user.create({
+        data: { email: `${randomUUID()}@example.test` },
+      });
       project = await services.projects.createProject({ name: title }, cmd());
-      secondProject = await services.projects.createProject({ name: `${title} other` }, cmd());
-      task = await services.server.createTodo({ title, projectId: project.id }, cmd());
+      secondProject = await services.projects.createProject(
+        { name: `${title} other` },
+        cmd(),
+      );
+      task = await services.server.createTodo(
+        { title, projectId: project.id },
+        cmd(),
+      );
       await services.supporting.createNote(
         task.id,
         { body: "Incident timeline remains unchanged." },
@@ -52,21 +68,38 @@ test(
       await t.test(
         "atomic create is retry-safe, tags dedupe and work is linked both ways",
         async () => {
-          assert.equal((await api.saveArticle(null, content, create)).id, article.id);
+          assert.equal(
+            (await api.saveArticle(null, content, create)).id,
+            article.id,
+          );
           const detail = await api.articleDetail(article.id);
           assert.equal(detail.tasks[0].id, task.id);
           assert.equal(detail.projects[0].id, project.id);
           assert.equal(detail.tags.length, 2);
           assert.equal(detail.outgoing.length, 1);
-          assert.equal((await api.articleDetail(other.id)).backlinks[0].id, article.id);
-          assert.equal((await api.workArticles("task", task.id)).items[0].id, article.id);
+          assert.equal(
+            (await api.articleDetail(other.id)).backlinks[0].id,
+            article.id,
+          );
+          assert.equal(
+            (await api.workArticles("task", task.id)).items[0].id,
+            article.id,
+          );
           const initial = await services.taskDetails.readTaskDetails(task.id);
           assert.equal(
-            initial.initial[`/api/knowledge/work?kind=task&id=${task.id}&page=1`].data.total,
+            initial.initial[
+              `/api/knowledge/work?kind=task&id=${task.id}&page=1`
+            ].data.total,
             1,
           );
-          assert.equal(await db.workNote.count({ where: { todoId: task.id } }), 1);
-          assert.equal((await db.todo.findUnique({ where: { id: task.id } })).status, "NEW");
+          assert.equal(
+            await db.workNote.count({ where: { todoId: task.id } }),
+            1,
+          );
+          assert.equal(
+            (await db.todo.findUnique({ where: { id: task.id } })).status,
+            "NEW",
+          );
         },
       );
       await t.test(
@@ -80,10 +113,16 @@ test(
             );
           }
           assert.equal(
-            (await api.listArticles(new URLSearchParams({ q: title, page: "2" }))).items.length,
+            (
+              await api.listArticles(
+                new URLSearchParams({ q: title, page: "2" }),
+              )
+            ).items.length,
             0,
           );
-          await assert.rejects(() => api.listArticles(new URLSearchParams({ page: "0" })));
+          await assert.rejects(() =>
+            api.listArticles(new URLSearchParams({ page: "0" })),
+          );
         },
       );
       await t.test(
@@ -100,7 +139,10 @@ test(
             api.saveArticle(article.id, edited, cmd(1)),
             api.saveArticle(article.id, edited, cmd(1)),
           ]);
-          assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+          assert.equal(
+            results.filter((result) => result.status === "fulfilled").length,
+            1,
+          );
           assert.equal((await api.articleDetail(other.id)).backlinks.length, 0);
           await api.saveArticle(article.id, { restoreRevision: 1 }, cmd(2));
           const restored = await api.articleDetail(article.id);
@@ -110,11 +152,20 @@ test(
           assert.equal((await api.articleDetail(other.id)).backlinks.length, 1);
           await api.saveArticle(
             other.id,
-            { title: "Renamed title", body: "Still the same article", archived: true },
+            {
+              title: "Renamed title",
+              body: "Still the same article",
+              archived: true,
+            },
             cmd(1),
           );
-          assert.equal((await api.articleDetail(article.id)).outgoing[0].title, "Renamed title");
-          assert.ok((await api.articleDetail(article.id)).outgoing[0].archivedAt);
+          assert.equal(
+            (await api.articleDetail(article.id)).outgoing[0].title,
+            "Renamed title",
+          );
+          assert.ok(
+            (await api.articleDetail(article.id)).outgoing[0].archivedAt,
+          );
         },
       );
       await t.test("linked task capture is atomic and retry-safe", async () => {
@@ -132,21 +183,33 @@ test(
           ).id,
           captured.id,
         );
-        assert.equal((await api.workArticles("task", captured.id)).items[0].id, article.id);
+        assert.equal(
+          (await api.workArticles("task", captured.id)).items[0].id,
+          article.id,
+        );
         await assert.rejects(
           () =>
             services.server.createTodo(
-              { title: `Invalid procedure task ${title}`, knowledgeArticleId: 2147483647 },
+              {
+                title: `Invalid procedure task ${title}`,
+                knowledgeArticleId: 2147483647,
+              },
               cmd(),
             ),
           /not found/,
         );
         assert.equal(
-          await db.todo.count({ where: { userId: 1, title: `Invalid procedure task ${title}` } }),
+          await db.todo.count({
+            where: { userId: 1, title: `Invalid procedure task ${title}` },
+          }),
           0,
         );
         assert.equal(
-          (await api.listArticles(new URLSearchParams({ q: `' OR 1=1 -- ${randomUUID()}` }))).total,
+          (
+            await api.listArticles(
+              new URLSearchParams({ q: `' OR 1=1 -- ${randomUUID()}` }),
+            )
+          ).total,
           0,
         );
       });
@@ -156,30 +219,49 @@ test(
           const privateArticle = await db.knowledgeArticle.create({
             data: { userId: foreign.id, title: "Foreign" },
           });
-          await assert.rejects(() => api.articleDetail(privateArticle.id), /not found/);
+          await assert.rejects(
+            () => api.articleDetail(privateArticle.id),
+            /not found/,
+          );
           await assert.rejects(
             () =>
               api.saveArticle(
                 null,
-                { title: "Bad link", body: `[no](/knowledge/${privateArticle.id})` },
+                {
+                  title: "Bad link",
+                  body: `[no](/knowledge/${privateArticle.id})`,
+                },
                 cmd(),
               ),
             /missing or unavailable/,
           );
           await assert.rejects(
-            () => api.saveArticle(null, { title: "Bad task", taskId: 2147483647 }, cmd()),
+            () =>
+              api.saveArticle(
+                null,
+                { title: "Bad task", taskId: 2147483647 },
+                cmd(),
+              ),
             /not found/,
           );
           assert.equal(
-            await db.knowledgeArticle.count({ where: { title: "Bad task", userId: 1 } }),
+            await db.knowledgeArticle.count({
+              where: { title: "Bad task", userId: 1 },
+            }),
             0,
           );
           await assert.rejects(() =>
             db.knowledgeArticleLink.create({
-              data: { sourceId: article.id, targetId: privateArticle.id, userId: 1 },
+              data: {
+                sourceId: article.id,
+                targetId: privateArticle.id,
+                userId: 1,
+              },
             }),
           );
-          await db.knowledgeArticle.delete({ where: { id: privateArticle.id } });
+          await db.knowledgeArticle.delete({
+            where: { id: privateArticle.id },
+          });
         },
       );
       await t.test(
@@ -191,8 +273,13 @@ test(
             cmd(),
           );
           assert.equal(
-            (await api.workArticles("project", project.id, new URLSearchParams({ indirect: "1" })))
-              .items[0].id,
+            (
+              await api.workArticles(
+                "project",
+                project.id,
+                new URLSearchParams({ indirect: "1" }),
+              )
+            ).items[0].id,
             article.id,
           );
           const current = await services.server.getTodo(task.id);
@@ -202,8 +289,13 @@ test(
             cmd(current.revision),
           );
           assert.equal(
-            (await api.workArticles("project", project.id, new URLSearchParams({ indirect: "1" })))
-              .total,
+            (
+              await api.workArticles(
+                "project",
+                project.id,
+                new URLSearchParams({ indirect: "1" }),
+              )
+            ).total,
             0,
           );
           assert.equal(
@@ -216,9 +308,15 @@ test(
             ).total,
             1,
           );
-          await api.changeWorkLink(article.id, { kind: "task", id: task.id, linked: true }, cmd());
+          await api.changeWorkLink(
+            article.id,
+            { kind: "task", id: task.id, linked: true },
+            cmd(),
+          );
           assert.equal(
-            await db.knowledgeTaskLink.count({ where: { articleId: article.id, todoId: task.id } }),
+            await db.knowledgeTaskLink.count({
+              where: { articleId: article.id, todoId: task.id },
+            }),
             1,
           );
         },
@@ -249,15 +347,21 @@ test(
             file.id,
           );
           assert.equal(
-            (await services.supporting.readAttachment({ knowledgeArticleId: article.id }, file.id))
-              .buffer.length,
+            (
+              await services.supporting.readAttachment(
+                { knowledgeArticleId: article.id },
+                file.id,
+              )
+            ).buffer.length,
             samplePng.length,
           );
           await assert.rejects(
             () => services.supporting.readAttachment(task.id, file.id),
             /not found/,
           );
-          const storedBefore = await db.workAttachment.findUnique({ where: { id: file.id } });
+          const storedBefore = await db.workAttachment.findUnique({
+            where: { id: file.id },
+          });
           const renameCommand = cmd(file.revision);
           const renamed = await services.supporting.renameAttachment(
             { knowledgeArticleId: article.id },
@@ -288,13 +392,19 @@ test(
             /changed|version|Reload/i,
           );
           file = renamed;
-          const storedAfter = await db.workAttachment.findUnique({ where: { id: file.id } });
+          const storedAfter = await db.workAttachment.findUnique({
+            where: { id: file.id },
+          });
           assert.equal(storedAfter.storageKey, storedBefore.storageKey);
           assert.equal(storedAfter.contentHash, storedBefore.contentHash);
           assert.equal(file.originalName, "VPN troubleshooting.png");
           assert.deepEqual(
-            (await services.supporting.readAttachment({ knowledgeArticleId: article.id }, file.id))
-              .buffer,
+            (
+              await services.supporting.readAttachment(
+                { knowledgeArticleId: article.id },
+                file.id,
+              )
+            ).buffer,
             samplePng,
           );
           await assert.rejects(
@@ -321,10 +431,14 @@ test(
           const files = unzipSync(bytes),
             manifest = JSON.parse(strFromU8(files["manifest.json"]));
           assert.ok(
-            manifest.articles.some((row) => row.id === article.id && row.attachments.length === 1),
+            manifest.articles.some(
+              (row) => row.id === article.id && row.attachments.length === 1,
+            ),
           );
           assert.ok(
-            strFromU8(files[`article-${article.id}.md`]).includes(`](article-${other.id}.md)`),
+            strFromU8(files[`article-${article.id}.md`]).includes(
+              `](article-${other.id}.md)`,
+            ),
           );
           assert.ok(
             strFromU8(files[`article-${article.id}.md`]).includes(
@@ -332,10 +446,18 @@ test(
             ),
           );
           const current = await api.articleDetail(article.id);
-          await api.saveArticle(article.id, { restoreRevision: 1 }, cmd(current.revision));
+          await api.saveArticle(
+            article.id,
+            { restoreRevision: 1 },
+            cmd(current.revision),
+          );
           assert.ok(
-            (await services.supporting.readAttachment({ knowledgeArticleId: article.id }, file.id))
-              .buffer.length,
+            (
+              await services.supporting.readAttachment(
+                { knowledgeArticleId: article.id },
+                file.id,
+              )
+            ).buffer.length,
           );
           await services.supporting.removeAttachment(
             { knowledgeArticleId: article.id },
@@ -343,7 +465,11 @@ test(
             cmd(file.revision),
           );
           await assert.rejects(
-            () => services.supporting.readAttachment({ knowledgeArticleId: article.id }, file.id),
+            () =>
+              services.supporting.readAttachment(
+                { knowledgeArticleId: article.id },
+                file.id,
+              ),
             /removed/,
           );
           assert.equal(

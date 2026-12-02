@@ -4,7 +4,11 @@ import { readSnapshot } from "./read-snapshot";
 import { prisma } from "@/lib/prisma";
 import { getAppTimeZone } from "@/lib/time-zone-context";
 import { parseWorkQuery, workQueryWhere, workQueryOrder } from "./query";
-import { PLANNING_SECTIONS, planningWhere, planningWindow } from "./planning-rules";
+import {
+  PLANNING_SECTIONS,
+  planningWhere,
+  planningWindow,
+} from "./planning-rules";
 import { localToday, calendarDate } from "./dates";
 import {
   todoInclude,
@@ -13,17 +17,24 @@ import {
   getTodoInDb,
   mutation,
   version,
-  WORK_USER_ID,
+  workUserId,
 } from "./server";
 import { appendTaskActivity } from "./activity-server";
 import { isClosed } from "./types";
-import { workBody, workId, WorkValidationError, type WorkCommand } from "./validation";
+import {
+  workBody,
+  workId,
+  WorkValidationError,
+  type WorkCommand,
+} from "./validation";
 export async function readFocus(id: number, now = new Date()) {
   const date = localToday(now, getAppTimeZone());
   return readSnapshot(prisma, async (db) => {
     const task = await todoRow(db, id),
       pin = await db.workFocus.findUnique({
-        where: { userId_todoId_date: { userId: WORK_USER_ID, todoId: id, date } },
+        where: {
+          userId_todoId_date: { userId: workUserId(), todoId: id, date },
+        },
       });
     return {
       date,
@@ -49,7 +60,10 @@ export async function setFocus(
   return mutation(`todo:${id}:focus`, body, command, async (db) => {
     const task = await todoRow(db, id);
     version(task, command);
-    if (date !== localToday(typeof now === "function" ? now() : now, getAppTimeZone()))
+    if (
+      date !==
+      localToday(typeof now === "function" ? now() : now, getAppTimeZone())
+    )
       throw new WorkValidationError(
         "The planning day changed. Reload before changing today's focus.",
         409,
@@ -59,15 +73,20 @@ export async function setFocus(
         "Reopen/restore the task before adding it to today's focus.",
         409,
       );
-    const key = { userId: WORK_USER_ID, todoId: id, date },
-      previous = await db.workFocus.findUnique({ where: { userId_todoId_date: key } });
+    const key = { userId: workUserId(), todoId: id, date },
+      previous = await db.workFocus.findUnique({
+        where: { userId_todoId_date: key },
+      });
     if ((previous?.active ?? false) === active) return getTodoInDb(db, id);
     const row = await db.workFocus.upsert({
       where: { userId_todoId_date: key },
       create: { ...key, active },
       update: { active, revision: { increment: 1 } },
     });
-    await db.todo.update({ where: { id }, data: { revision: { increment: 1 } } });
+    await db.todo.update({
+      where: { id },
+      data: { revision: { increment: 1 } },
+    });
     await appendTaskActivity(db, id, active ? "FOCUS_ADDED" : "FOCUS_REMOVED", {
       focus: {
         before: previous ? { date, active: previous.active } : null,
@@ -83,11 +102,11 @@ export async function myWork(params: URLSearchParams, now = new Date()) {
     if (!["activityType", "context", "project", "sessionPage"].includes(key))
       throw new WorkValidationError("Choose valid My Work filters.");
   const query = parseWorkQuery(params),
-    base = workQueryWhere(query, WORK_USER_ID, now),
+    base = workQueryWhere(query, workUserId(), now),
     date = localToday(now, getAppTimeZone()),
     window = planningWindow(date, getAppTimeZone()),
     pageSize = 6;
-  await ensureOccurrences(prisma, WORK_USER_ID, now);
+  await ensureOccurrences(prisma, workUserId(), now);
   return prisma.$transaction(
     async (db) => {
       const visible = await recurrenceVisibility(db, now);
@@ -95,12 +114,18 @@ export async function myWork(params: URLSearchParams, now = new Date()) {
         string,
         {
           total: number;
-          items: (Awaited<ReturnType<typeof serializeTodos>>[number] & { focused?: boolean })[];
+          items: (Awaited<ReturnType<typeof serializeTodos>>[number] & {
+            focused?: boolean;
+          })[];
         }
       > = {};
       for (const name of PLANNING_SECTIONS) {
         const where = {
-          AND: [base, visible.task, planningWhere(name, date, getAppTimeZone(), now, WORK_USER_ID)],
+          AND: [
+            base,
+            visible.task,
+            planningWhere(name, date, getAppTimeZone(), now, workUserId()),
+          ],
         };
         const total = await db.todo.count({ where });
         const rows = await serializeTodos(
@@ -117,27 +142,38 @@ export async function myWork(params: URLSearchParams, now = new Date()) {
       }
       const visibleIds = [
         ...new Set(
-          Object.values(sections).flatMap((section) => section.items.map((task) => task.id)),
+          Object.values(sections).flatMap((section) =>
+            section.items.map((task) => task.id),
+          ),
         ),
       ];
       const focused = new Set(
         (
           await db.workFocus.findMany({
-            where: { userId: WORK_USER_ID, date, active: true, todoId: { in: visibleIds } },
+            where: {
+              userId: workUserId(),
+              date,
+              active: true,
+              todoId: { in: visibleIds },
+            },
             select: { todoId: true },
           })
         ).map((row) => row.todoId),
       );
       for (const section of Object.values(sections))
         for (const task of section.items) task.focused = focused.has(task.id);
-      const sessionFilter = workQueryWhere({ ...query, view: "all" }, WORK_USER_ID, now);
+      const sessionFilter = workQueryWhere(
+        { ...query, view: "all" },
+        workUserId(),
+        now,
+      );
       const organizational = {
-        AND: (sessionFilter.AND as import("@/generated/prisma").Prisma.TodoWhereInput[]).filter(
-          (part) => !("archivedAt" in part),
-        ),
+        AND: (
+          sessionFilter.AND as import("@/generated/prisma").Prisma.TodoWhereInput[]
+        ).filter((part) => !("archivedAt" in part)),
       };
       const where = {
-        userId: WORK_USER_ID,
+        userId: workUserId(),
         ...visible.event,
         kind: "WORK_SESSION",
         completed: false,
@@ -146,7 +182,9 @@ export async function myWork(params: URLSearchParams, now = new Date()) {
         taskLinks: { some: { role: "SESSION_TARGET", todo: organizational } },
       };
       const total = await db.event.count({ where }),
-        requested = params.has("sessionPage") ? workId(params.get("sessionPage")) : 1,
+        requested = params.has("sessionPage")
+          ? workId(params.get("sessionPage"))
+          : 1,
         page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
       const sessions = await db.event.findMany({
         where,
@@ -157,8 +195,17 @@ export async function myWork(params: URLSearchParams, now = new Date()) {
           endDate: true,
           timeZone: true,
           taskLinks: {
-            where: { role: "SESSION_TARGET", todo: { userId: WORK_USER_ID } },
-            select: { todo: { select: { id: true, title: true, status: true, archivedAt: true } } },
+            where: { role: "SESSION_TARGET", todo: { userId: workUserId() } },
+            select: {
+              todo: {
+                select: {
+                  id: true,
+                  title: true,
+                  status: true,
+                  archivedAt: true,
+                },
+              },
+            },
           },
         },
         orderBy: [{ date: "asc" }, { id: "asc" }],
@@ -170,7 +217,9 @@ export async function myWork(params: URLSearchParams, now = new Date()) {
         timeZone: getAppTimeZone(),
         generatedAt: now.toISOString(),
         nextDayAt: window.end.toISOString(),
-        totalActive: await db.todo.count({ where: { AND: [base, visible.task] } }),
+        totalActive: await db.todo.count({
+          where: { AND: [base, visible.task] },
+        }),
         pageSize,
         sections,
         sessions: { items: sessions, total, page, pageSize },

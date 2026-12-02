@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import RepeatedTimeChoice from "@/components/shared/RepeatedTimeChoice";
 import TaskModal from "@/components/shared/TaskModal";
 import { PlusIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
@@ -9,8 +10,10 @@ import { localParts } from "@/lib/work-management/date-format";
 import type { WorkProject, WorkKeyDate } from "@/lib/work-management/types";
 import { useWorkDraftGuard } from "@/components/work/useWorkDraftGuard";
 type Milestone = WorkKeyDate & { completedAt: string | null };
-const input = "w-full min-w-0 rounded border border-card-border bg-card-bg p-2 text-sm";
-const button = "rounded border border-card-border px-3 py-2 text-sm disabled:opacity-50";
+const input =
+  "w-full min-w-0 rounded border border-card-border bg-card-bg p-2 text-sm";
+const button =
+  "rounded border border-card-border px-3 py-2 text-sm disabled:opacity-50";
 export default function ProjectMilestones({
   project,
   onChanged,
@@ -37,7 +40,9 @@ export default function ProjectMilestones({
   const leave = useWorkDraftGuard(!!draft, () => setDraft(null));
   useEffect(() => {
     let active = true;
-    void workRead<{ items: Milestone[] }>(`/api/projects/${project.id}/milestones`)
+    void workRead<{ items: Milestone[] }>(
+      `/api/projects/${project.id}/milestones`,
+    )
       .then((row) => {
         if (active) setItems(row.items);
       })
@@ -78,24 +83,26 @@ export default function ProjectMilestones({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-semibold">Informational milestones</h2>
-        <button
-          type="button"
-          disabled={busy || !!project.archivedAt || !!draft}
-          onClick={() =>
-            setDraft({
-              label: "",
-              kind: "DATE",
-              value: "",
-              zone: project.timeZone,
-              occurrence: "",
-              revision: project.revision,
-            })
-          }
-          className={button}
-        >
-          <PlusIcon className="mr-1.5 inline h-4 w-4" />
-          Add milestone
-        </button>
+        <Can capability="projects.update">
+          <button
+            type="button"
+            disabled={busy || !!project.archivedAt || !!draft}
+            onClick={() =>
+              setDraft({
+                label: "",
+                kind: "DATE",
+                value: "",
+                zone: project.timeZone,
+                occurrence: "",
+                revision: project.revision,
+              })
+            }
+            className={button}
+          >
+            <PlusIcon className="mr-1.5 inline h-4 w-4" />
+            Add milestone
+          </button>
+        </Can>
       </div>
       {error && (
         <p role="alert" className="text-sm text-rose-500">
@@ -135,7 +142,9 @@ export default function ProjectMilestones({
                           kind: "TIME",
                           local: draft.value,
                           timeZone: draft.zone,
-                          ...(draft.occurrence ? { occurrence: draft.occurrence } : {}),
+                          ...(draft.occurrence
+                            ? { occurrence: draft.occurrence }
+                            : {}),
                         },
                 },
                 draft.revision,
@@ -166,7 +175,12 @@ export default function ProjectMilestones({
                 value={draft.kind}
                 disabled={busy}
                 onChange={(e) =>
-                  setDraft({ ...draft, kind: e.target.value, value: "", occurrence: "" })
+                  setDraft({
+                    ...draft,
+                    kind: e.target.value,
+                    value: "",
+                    occurrence: "",
+                  })
                 }
                 className={input}
               >
@@ -182,7 +196,9 @@ export default function ProjectMilestones({
                 required
                 value={draft.value}
                 disabled={busy}
-                onChange={(e) => setDraft({ ...draft, value: e.target.value, occurrence: "" })}
+                onChange={(e) =>
+                  setDraft({ ...draft, value: e.target.value, occurrence: "" })
+                }
                 className={input}
               />
             </label>
@@ -198,9 +214,15 @@ export default function ProjectMilestones({
               />
             )}
             <div className="flex gap-3">
-              <button type="submit" disabled={busy} className={`${button} bg-blue-600 text-white`}>
-                Save milestone
-              </button>
+              <Can capability="projects.update">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className={`${button} bg-blue-600 text-white`}
+                >
+                  Save milestone
+                </button>
+              </Can>
               <button
                 type="button"
                 disabled={busy}
@@ -222,60 +244,73 @@ export default function ProjectMilestones({
       ) : (
         <ul className="space-y-3">
           {items.map((row) => (
-            <li key={row.id} className="space-y-2 rounded border border-card-border p-3">
+            <li
+              key={row.id}
+              className="space-y-2 rounded border border-card-border p-3"
+            >
               <p className="break-words font-medium">
                 {row.completedAt ? "✓ Reached · " : "◇ "}
                 {row.label}
               </p>
               <p className="text-sm text-gray-500">{describeWorkDate(row)}</p>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  aria-label={`Edit milestone ${row.id}`}
-                  disabled={busy || !!draft || !!project.archivedAt}
-                  onClick={() =>
-                    setDraft({
-                      id: row.id,
-                      label: row.label,
-                      kind: row.at ? "TIME" : "DATE",
-                      value: row.at ? localParts(row.at, project.timeZone) : row.date!,
-                      zone: project.timeZone,
-                      occurrence: "",
-                      revision: project.revision,
-                    })
-                  }
-                  className={button}
-                >
-                  <PencilSquareIcon className="mr-1.5 inline h-4 w-4" />
-                  Edit
-                </button>
+                <Can capability="projects.update">
+                  <button
+                    type="button"
+                    aria-label={`Edit milestone ${row.id}`}
+                    disabled={busy || !!draft || !!project.archivedAt}
+                    onClick={() =>
+                      setDraft({
+                        id: row.id,
+                        label: row.label,
+                        kind: row.at ? "TIME" : "DATE",
+                        value: row.at
+                          ? localParts(row.at, project.timeZone)
+                          : row.date!,
+                        zone: project.timeZone,
+                        occurrence: "",
+                        revision: project.revision,
+                      })
+                    }
+                    className={button}
+                  >
+                    <PencilSquareIcon className="mr-1.5 inline h-4 w-4" />
+                    Edit
+                  </button>
+                </Can>
                 <button
                   type="button"
                   aria-label={`Toggle milestone ${row.id}`}
                   disabled={busy || !!draft || !!project.archivedAt}
                   onClick={() =>
-                    void save({ action: "complete", id: row.id, completed: !row.completedAt })
+                    void save({
+                      action: "complete",
+                      id: row.id,
+                      completed: !row.completedAt,
+                    })
                   }
                   className={button}
                 >
                   {row.completedAt ? "Mark not reached" : "Mark reached"}
                 </button>
-                <button
-                  type="button"
-                  aria-label={`Remove milestone ${row.id}`}
-                  disabled={busy || !!draft || !!project.archivedAt}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        "Remove this informational milestone? Its history will remain.",
+                <Can capability="projects.update">
+                  <button
+                    type="button"
+                    aria-label={`Remove milestone ${row.id}`}
+                    disabled={busy || !!draft || !!project.archivedAt}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Remove this informational milestone? Its history will remain.",
+                        )
                       )
-                    )
-                      void save({ action: "remove", id: row.id });
-                  }}
-                  className={button}
-                >
-                  Remove
-                </button>
+                        void save({ action: "remove", id: row.id });
+                    }}
+                    className={button}
+                  >
+                    Remove
+                  </button>
+                </Can>
               </div>
             </li>
           ))}

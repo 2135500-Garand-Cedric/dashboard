@@ -9,28 +9,44 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
-import { FINANCE_USER_ID, accountSelect, categorySelect, financeHeaders } from "./server";
+import {
+  financeUserId,
+  accountSelect,
+  categorySelect,
+  financeHeaders,
+} from "./server";
 import { FinanceValidationError } from "./validation";
-import { receiptDifference, type ReceiptInput, type FinanceReceipt } from "./receipts";
+import {
+  receiptDifference,
+  type ReceiptInput,
+  type FinanceReceipt,
+} from "./receipts";
 import { calendarDate, transactionInput } from "./transactions";
 import { saveTransactionInDb, transactionError } from "./transaction-server";
-import { storeReceiptFile, removeReceiptFile, type PreparedReceiptFile } from "./receipt-files";
+import {
+  storeReceiptFile,
+  removeReceiptFile,
+  type PreparedReceiptFile,
+} from "./receipt-files";
 
 type DB = Prisma.TransactionClient;
-const include = {
-  account: { select: accountSelect },
-  category: { select: categorySelect },
-  transaction: true,
-  matches: {
-    where: { userId: FINANCE_USER_ID, status: "CONFIRMED" as const },
-    select: { id: true, transactionId: true, amount: true },
-  },
-  documents: {
-    where: { userId: FINANCE_USER_ID, type: "RECEIPT" as const },
-    orderBy: { id: "desc" as const },
-  },
-} satisfies Prisma.FinancialReceiptInclude;
-type Row = Prisma.FinancialReceiptGetPayload<{ include: typeof include }>;
+const include = () =>
+  ({
+    account: { select: accountSelect },
+    category: { select: categorySelect },
+    transaction: true,
+    matches: {
+      where: { userId: financeUserId(), status: "CONFIRMED" as const },
+      select: { id: true, transactionId: true, amount: true },
+    },
+    documents: {
+      where: { userId: financeUserId(), type: "RECEIPT" as const },
+      orderBy: { id: "desc" as const },
+    },
+  }) satisfies Prisma.FinancialReceiptInclude;
+type Row = Prisma.FinancialReceiptGetPayload<{
+  include: ReturnType<typeof include>;
+}>;
 class ReceiptConflict extends FinanceValidationError {
   constructor(
     message: string,
@@ -51,7 +67,7 @@ export function receiptError(error: unknown, operation: string) {
 function linkProblem(row: Row) {
   const transaction = row.transaction;
   if (!transaction) return null;
-  return transaction.userId !== FINANCE_USER_ID ||
+  return transaction.userId !== financeUserId() ||
     transaction.type !== "EXPENSE" ||
     transaction.accountId !== row.accountId ||
     transaction.currency !== row.currency ||
@@ -61,7 +77,8 @@ function linkProblem(row: Row) {
 }
 function serialize(row: Row): FinanceReceipt {
   const document = row.documents[0],
-    transaction = row.transaction?.userId === FINANCE_USER_ID ? row.transaction : null;
+    transaction =
+      row.transaction?.userId === financeUserId() ? row.transaction : null;
   return {
     id: row.id,
     merchant: row.merchant,
@@ -110,8 +127,8 @@ function serialize(row: Row): FinanceReceipt {
 }
 async function rowById(db: DB, id: number) {
   const row = await db.financialReceipt.findFirst({
-    where: { id, userId: FINANCE_USER_ID },
-    include,
+    where: { id, userId: financeUserId() },
+    include: include(),
   });
   if (!row) throw new FinanceValidationError("Receipt not found.", 404);
   return row;
@@ -157,9 +174,12 @@ export async function saveReceipt(
                 if (id === undefined) {
                   const replay = await db.financialReceipt.findUnique({
                     where: {
-                      userId_requestKey: { userId: FINANCE_USER_ID, requestKey: input.requestKey! },
+                      userId_requestKey: {
+                        userId: financeUserId(),
+                        requestKey: input.requestKey!,
+                      },
                     },
-                    include,
+                    include: include(),
                   });
                   if (replay) {
                     if (replay.requestFingerprint !== fingerprint)
@@ -182,19 +202,29 @@ export async function saveReceipt(
                   "RECEIPT",
                   current?.id,
                   current?.transactionId ??
-                    (input.transactionAction === "LINK" ? input.transactionId : null),
+                    (input.transactionAction === "LINK"
+                      ? input.transactionId
+                      : null),
                 );
                 await guardSupportingEdit(db, "RECEIPT", current, input);
-                if (current && current.updatedAt.getTime() !== Date.parse(input.expectedUpdatedAt!))
+                if (
+                  current &&
+                  current.updatedAt.getTime() !==
+                    Date.parse(input.expectedUpdatedAt!)
+                )
                   throw new FinanceValidationError(
                     "This receipt changed since you opened it. Reload before saving.",
                     409,
                   );
                 const account = await db.financialAccount.findFirst({
-                  where: { id: input.accountId, userId: FINANCE_USER_ID },
+                  where: { id: input.accountId, userId: financeUserId() },
                 });
                 const category = await db.financeCategory.findFirst({
-                  where: { id: input.categoryId, userId: FINANCE_USER_ID, type: "EXPENSE" },
+                  where: {
+                    id: input.categoryId,
+                    userId: financeUserId(),
+                    type: "EXPENSE",
+                  },
                 });
                 if (
                   !account ||
@@ -205,13 +235,20 @@ export async function saveReceipt(
                   throw new FinanceValidationError(
                     "Choose an active payment account belonging to you.",
                   );
-                if (!category || (!category.active && current?.categoryId !== category.id))
+                if (
+                  !category ||
+                  (!category.active && current?.categoryId !== category.id)
+                )
                   throw new FinanceValidationError(
                     "Choose an active expense category belonging to you.",
                   );
                 if (
-                  receiptDifference(input.subtotal, input.tax, input.tip, input.total) !==
-                    "0.0000" &&
+                  receiptDifference(
+                    input.subtotal,
+                    input.tax,
+                    input.tip,
+                    input.total,
+                  ) !== "0.0000" &&
                   !input.acknowledgeMismatch
                 )
                   throw new FinanceValidationError(
@@ -220,10 +257,15 @@ export async function saveReceipt(
                 if (file) {
                   const duplicate = await db.financialDocument.findFirst({
                     where: {
-                      userId: FINANCE_USER_ID,
+                      userId: financeUserId(),
                       contentHash: file.contentHash,
                       ...(current
-                        ? { OR: [{ receiptId: null }, { receiptId: { not: current.id } }] }
+                        ? {
+                            OR: [
+                              { receiptId: null },
+                              { receiptId: { not: current.id } },
+                            ],
+                          }
                         : {}),
                     },
                     select: { receiptId: true, incomeRecordId: true },
@@ -245,7 +287,9 @@ export async function saveReceipt(
                   total = new Prisma.Decimal(input.total);
                 if (input.transactionAction === "LINK") {
                   if (input.syncMovement) {
-                    const { syncActivityMovement } = await import("./activity-movement");
+                    const { syncActivityMovement } = await import(
+                      "./activity-movement"
+                    );
                     await syncActivityMovement(
                       db,
                       "RECEIPT",
@@ -265,7 +309,10 @@ export async function saveReceipt(
                     );
                   }
                   const transaction = await db.financialTransaction.findFirst({
-                    where: { id: input.transactionId!, userId: FINANCE_USER_ID },
+                    where: {
+                      id: input.transactionId!,
+                      userId: financeUserId(),
+                    },
                   });
                   if (
                     !transaction ||
@@ -291,7 +338,7 @@ export async function saveReceipt(
                     );
                   const duplicate = await db.financialTransaction.findFirst({
                     where: {
-                      userId: FINANCE_USER_ID,
+                      userId: financeUserId(),
                       type: "EXPENSE",
                       accountId: input.accountId,
                       currency: input.currency,
@@ -340,37 +387,48 @@ export async function saveReceipt(
                 };
                 const saved = current
                   ? await db.financialReceipt.update({
-                      where: { id: current.id, userId: FINANCE_USER_ID },
+                      where: { id: current.id, userId: financeUserId() },
                       data,
                     })
                   : await db.financialReceipt.create({
                       data: {
                         ...data,
-                        userId: FINANCE_USER_ID,
+                        userId: financeUserId(),
                         requestKey: input.requestKey,
                         requestFingerprint: fingerprint,
                       },
                     });
-                await syncSupportingMatch(db, "RECEIPT", saved, current?.transactionId ?? null);
+                await syncSupportingMatch(
+                  db,
+                  "RECEIPT",
+                  saved,
+                  current?.transactionId ?? null,
+                );
                 if (input.syncMovement && transactionId)
                   await db.financialTransaction.update({
-                    where: { id: transactionId, userId: FINANCE_USER_ID },
+                    where: { id: transactionId, userId: financeUserId() },
                     data: { updatedAt: new Date() },
                   });
                 const oldKeys: string[] = [];
                 if (file && storageKey) {
                   if (current?.documents.length) {
-                    oldKeys.push(...current.documents.map((document) => document.storageKey));
+                    oldKeys.push(
+                      ...current.documents.map(
+                        (document) => document.storageKey,
+                      ),
+                    );
                     await db.financialDocument.deleteMany({
                       where: {
-                        id: { in: current.documents.map((document) => document.id) },
-                        userId: FINANCE_USER_ID,
+                        id: {
+                          in: current.documents.map((document) => document.id),
+                        },
+                        userId: financeUserId(),
                       },
                     });
                   }
                   await db.financialDocument.create({
                     data: {
-                      userId: FINANCE_USER_ID,
+                      userId: financeUserId(),
                       receiptId: saved.id,
                       type: "RECEIPT",
                       storageKey,
@@ -396,12 +454,18 @@ export async function saveReceipt(
         await Promise.all(result.oldKeys.map(removeReceiptFile));
         return { receipt: result.receipt, replayed: result.replayed };
       } catch (error) {
-        const code = error && typeof error === "object" && "code" in error ? error.code : null;
+        const code =
+          error && typeof error === "object" && "code" in error
+            ? error.code
+            : null;
         if (attempt < 2 && (code === "P2034" || code === "P2002")) continue;
         throw error;
       }
     }
-    throw new FinanceValidationError("Could not save the receipt. Please retry.", 503);
+    throw new FinanceValidationError(
+      "Could not save the receipt. Please retry.",
+      503,
+    );
   } finally {
     if (storageKey && !adopted) await removeReceiptFile(storageKey);
   }
@@ -426,20 +490,33 @@ export async function deleteReceipt(
         },
         async () => {
           const row = await rowById(db, id);
-          await assertSupportingUnmatched(db, "RECEIPT", row.id, row.transactionId);
-          if (!expectedUpdatedAt || Date.parse(expectedUpdatedAt) !== row.updatedAt.getTime())
-            throw new FinanceValidationError("This receipt changed. Reload before deleting.", 409);
+          await assertSupportingUnmatched(
+            db,
+            "RECEIPT",
+            row.id,
+            row.transactionId,
+          );
+          if (
+            !expectedUpdatedAt ||
+            Date.parse(expectedUpdatedAt) !== row.updatedAt.getTime()
+          )
+            throw new FinanceValidationError(
+              "This receipt changed. Reload before deleting.",
+              409,
+            );
           await db.financialDocument.deleteMany({
-            where: { userId: FINANCE_USER_ID, receiptId: id, type: "RECEIPT" },
+            where: { userId: financeUserId(), receiptId: id, type: "RECEIPT" },
           });
           if (documentOnly)
             await db.financialReceipt.update({
-              where: { id, userId: FINANCE_USER_ID },
+              where: { id, userId: financeUserId() },
               data: { updatedAt: new Date() },
             });
           else {
             await unlinkSupportingMatches(db, "RECEIPT", id);
-            await db.financialReceipt.delete({ where: { id, userId: FINANCE_USER_ID } });
+            await db.financialReceipt.delete({
+              where: { id, userId: financeUserId() },
+            });
           }
           return row.documents.map((document) => document.storageKey);
         },
@@ -452,34 +529,46 @@ export async function deleteReceipt(
 export async function getReceiptDocument(id: number) {
   const document = await prisma.financialDocument.findFirst({
     where: {
-      userId: FINANCE_USER_ID,
+      userId: financeUserId(),
       type: "RECEIPT",
       receiptId: id,
-      receipt: { userId: FINANCE_USER_ID },
+      receipt: { userId: financeUserId() },
     },
     orderBy: { id: "desc" },
   });
-  if (!document) throw new FinanceValidationError("Receipt document not found.", 404);
+  if (!document)
+    throw new FinanceValidationError("Receipt document not found.", 404);
   return document;
 }
 export async function listReceipts(params: URLSearchParams, exporting = false) {
-  const where: Prisma.FinancialReceiptWhereInput = { userId: FINANCE_USER_ID };
+  const where: Prisma.FinancialReceiptWhereInput = { userId: financeUserId() };
   const search = params.get("search")?.trim();
   if (search) {
     if (search.length > 200)
-      throw new FinanceValidationError("Search must not exceed 200 characters.");
+      throw new FinanceValidationError(
+        "Search must not exceed 200 characters.",
+      );
     where.OR = [
       { merchant: { contains: search, mode: "insensitive" } },
       { notes: { contains: search, mode: "insensitive" } },
     ];
   }
   if (params.get("status") === "unmatched")
-    where.AND = [{ transactionId: null }, { matches: { none: { status: "CONFIRMED" } } }];
+    where.AND = [
+      { transactionId: null },
+      { matches: { none: { status: "CONFIRMED" } } },
+    ];
   else if (params.get("status") === "linked")
     where.AND = [
-      { OR: [{ transactionId: { not: null } }, { matches: { some: { status: "CONFIRMED" } } }] },
+      {
+        OR: [
+          { transactionId: { not: null } },
+          { matches: { some: { status: "CONFIRMED" } } },
+        ],
+      },
     ];
-  else if (params.get("status")) throw new FinanceValidationError("Invalid receipt status filter.");
+  else if (params.get("status"))
+    throw new FinanceValidationError("Invalid receipt status filter.");
   if (params.get("account")) {
     if (
       !/^[1-9]\d{0,9}$/.test(params.get("account")!) ||
@@ -498,7 +587,8 @@ export async function listReceipts(params: URLSearchParams, exporting = false) {
   if (from && to && from > to)
     throw new FinanceValidationError("From date must not be after To date.");
   const pageText = params.get("page") ?? "1";
-  if (!/^[1-9]\d{0,5}$/.test(pageText)) throw new FinanceValidationError("Invalid page number.");
+  if (!/^[1-9]\d{0,5}$/.test(pageText))
+    throw new FinanceValidationError("Invalid page number.");
   const page = exporting ? 1 : Number(pageText),
     pageSize = exporting ? 5000 : 20;
   return prisma.$transaction(
@@ -511,7 +601,7 @@ export async function listReceipts(params: URLSearchParams, exporting = false) {
         );
       const rows = await db.financialReceipt.findMany({
         where,
-        include,
+        include: include(),
         orderBy: [{ purchasedOn: "desc" }, { id: "desc" }],
         skip: (page - 1) * pageSize,
         take: pageSize,

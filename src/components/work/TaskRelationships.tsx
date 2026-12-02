@@ -1,8 +1,18 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import TaskModal from "@/components/shared/TaskModal";
-import { useInitialTaskLoad, useTaskRead } from "@/components/work/TaskInitialLoad";
+import {
+  useInitialTaskLoad,
+  useTaskRead,
+} from "@/components/work/TaskInitialLoad";
 import Link from "next/link";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { createWorkWriter } from "@/lib/work-management/client";
 import {
   taskReference,
@@ -15,8 +25,10 @@ import {
   type WorkResults,
   type WorkTodo,
 } from "@/lib/work-management/types";
-const input = "w-full min-w-0 rounded-lg border border-card-border bg-card-bg p-2 text-sm";
-const button = "rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50";
+const input =
+  "w-full min-w-0 rounded-lg border border-card-border bg-card-bg p-2 text-sm";
+const button =
+  "rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50";
 const sections = [
   ["children", "Child tasks"],
   ["blocked-by", "Blocked by"],
@@ -42,7 +54,10 @@ export default forwardRef<
     onStateChange: (state: SupportEditorState) => void;
     onChanged: (task: WorkTodo) => void;
   }
->(function TaskRelationships({ task, activityTypes, disabled, onStateChange, onChanged }, ref) {
+>(function TaskRelationships(
+  { task, activityTypes, disabled, onStateChange, onChanged },
+  ref,
+) {
   const read = useTaskRead();
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<{
@@ -50,14 +65,18 @@ export default forwardRef<
       total: number;
     } | null>(null),
     [error, setError] = useState("");
-  const [draft, setDraft] = useState<Draft | null>(() => drafts.get(task.id) ?? null),
+  const [draft, setDraft] = useState<Draft | null>(
+      () => drafts.get(task.id) ?? null,
+    ),
     [busy, setBusy] = useState(false),
     [search, setSearch] = useState(""),
     [archived, setArchived] = useState(false),
     [searchPage, setSearchPage] = useState(1),
     [choices, setChoices] = useState<WorkResults | null>(null),
     [searchError, setSearchError] = useState("");
-  useInitialTaskLoad((!data && !error) || (draft?.mode === "link" && !choices && !searchError));
+  useInitialTaskLoad(
+    (!data && !error) || (draft?.mode === "link" && !choices && !searchError),
+  );
   const live = useRef(draft),
     lock = useRef(false);
   live.current = draft;
@@ -89,7 +108,9 @@ export default forwardRef<
     async function load() {
       const groups = await Promise.all(
         sections.map(async ([kind]) => {
-          const items: (RelationshipResults["items"][number] & { kind: string })[] = [];
+          const items: (RelationshipResults["items"][number] & {
+            kind: string;
+          })[] = [];
           for (let page = 1; ; page++) {
             const result = await read<RelationshipResults>(
               `/api/todos/${task.id}/relationships?section=${kind}&page=${page}`,
@@ -109,7 +130,11 @@ export default forwardRef<
     }
     void load().catch((error) => {
       if (active)
-        setError(error instanceof Error ? error.message : "Unable to load relationships.");
+        setError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load relationships.",
+        );
     });
     return () => {
       active = false;
@@ -129,7 +154,11 @@ export default forwardRef<
         })
         .catch((error) => {
           if (active)
-            setSearchError(error instanceof Error ? error.message : "Unable to search tasks.");
+            setSearchError(
+              error instanceof Error
+                ? error.message
+                : "Unable to search tasks.",
+            );
         });
     }, 200);
     return () => {
@@ -193,7 +222,8 @@ export default forwardRef<
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">Relationships</h2>
         <span className="text-xs text-gray-500">
-          Child tasks {task.completedChildCount ?? 0}/{task.childCount ?? 0} Done
+          Child tasks {task.completedChildCount ?? 0}/{task.childCount ?? 0}{" "}
+          Done
         </span>
       </div>
       {task.isBlocked && (
@@ -213,14 +243,16 @@ export default forwardRef<
               >
                 {task.parent.reference} · {task.parent.title}
               </Link>
-              <button
-                type="button"
-                disabled={disabled || busy || !!draft}
-                onClick={() => void remove("parent", task.parent!)}
-                className={button}
-              >
-                Unlink parent
-              </button>
+              <Can capability="work.update">
+                <button
+                  type="button"
+                  disabled={disabled || busy || !!draft}
+                  onClick={() => void remove("parent", task.parent!)}
+                  className={button}
+                >
+                  Unlink parent
+                </button>
+              </Can>
             </>
           ) : (
             <span className="text-gray-500">None</span>
@@ -275,49 +307,64 @@ export default forwardRef<
                     </p>
                   )}
                   <p className="mt-1 text-xs text-gray-500">
-                    {linked.status ? STATUS_LABELS[linked.status] : "Unavailable"}
+                    {linked.status
+                      ? STATUS_LABELS[linked.status]
+                      : "Unavailable"}
                     {linked.archivedAt ? " · Archived" : ""}
                     {reviewReason ? ` · Legacy review: ${reviewReason}` : ""}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  aria-label={`Unlink ${linked.reference}`}
-                  disabled={
-                    disabled || busy || !!draft || (kind === "children" && !!linked.archivedAt)
-                  }
-                  onClick={() => void remove(kind, linked)}
-                  className={button}
-                >
-                  Unlink
-                </button>
+                <Can capability="work.update">
+                  <button
+                    type="button"
+                    aria-label={`Unlink ${linked.reference}`}
+                    disabled={
+                      disabled ||
+                      busy ||
+                      !!draft ||
+                      (kind === "children" && !!linked.archivedAt)
+                    }
+                    onClick={() => void remove(kind, linked)}
+                    className={button}
+                  >
+                    Unlink
+                  </button>
+                </Can>
               </li>
             ))}
           </ul>
-          {!data.total && <p className="text-sm text-gray-500">No linked tasks.</p>}
+          {!data.total && (
+            <p className="text-sm text-gray-500">No linked tasks.</p>
+          )}
         </>
       )}
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          disabled={disabled || busy || !!draft}
-          onClick={() => start("link")}
-          className={button}
-        >
-          Link existing task
-        </button>
-        <button
-          type="button"
-          disabled={disabled || busy || !!draft}
-          onClick={() => start("child")}
-          className={button}
-        >
-          Create child task
-        </button>
+        <Can capability="work.update">
+          <button
+            type="button"
+            disabled={disabled || busy || !!draft}
+            onClick={() => start("link")}
+            className={button}
+          >
+            Link existing task
+          </button>
+        </Can>
+        <Can capability="work.create">
+          <button
+            type="button"
+            disabled={disabled || busy || !!draft}
+            onClick={() => start("child")}
+            className={button}
+          >
+            Create child task
+          </button>
+        </Can>
       </div>
       <TaskModal
         open={!!draft}
-        title={draft?.mode === "child" ? "Create child task" : "Link existing task"}
+        title={
+          draft?.mode === "child" ? "Create child task" : "Link existing task"
+        }
         busy={busy}
         onClose={clear}
       >
@@ -354,8 +401,8 @@ export default forwardRef<
             )}
             {draft.revision !== task.revision && (
               <p role="alert" className="text-sm text-amber-500">
-                This draft uses an older task version. Discard it and reload the task before trying
-                again.
+                This draft uses an older task version. Discard it and reload the
+                task before trying again.
               </p>
             )}
             {draft.mode === "child" ? (
@@ -368,7 +415,9 @@ export default forwardRef<
                     maxLength={500}
                     value={draft.title}
                     disabled={busy || disabled}
-                    onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+                    onChange={(event) =>
+                      setDraft({ ...draft, title: event.target.value })
+                    }
                     className={`${input} mt-1`}
                   />
                 </label>
@@ -381,7 +430,9 @@ export default forwardRef<
                     onChange={(event) =>
                       setDraft({
                         ...draft,
-                        activityTypeId: event.target.value ? Number(event.target.value) : null,
+                        activityTypeId: event.target.value
+                          ? Number(event.target.value)
+                          : null,
                       })
                     }
                     className={`${input} mt-1`}
@@ -397,8 +448,8 @@ export default forwardRef<
                   </select>
                 </label>
                 <p className="text-xs text-gray-500">
-                  New · Normal. Own status, checklist, notes and relationships. No automatic
-                  dependency.
+                  New · Normal. Own status, checklist, notes and relationships.
+                  No automatic dependency.
                 </p>
               </>
             ) : (
@@ -409,7 +460,9 @@ export default forwardRef<
                     aria-label="Relationship type"
                     value={draft.kind}
                     disabled={busy || disabled}
-                    onChange={(event) => setDraft({ ...draft, kind: event.target.value })}
+                    onChange={(event) =>
+                      setDraft({ ...draft, kind: event.target.value })
+                    }
                     className={`${input} mt-1`}
                   >
                     <option value="child">This task is a parent of</option>
@@ -456,12 +509,18 @@ export default forwardRef<
                     required
                     value={draft.target}
                     disabled={busy || disabled || !choices}
-                    onChange={(event) => setDraft({ ...draft, target: event.target.value })}
+                    onChange={(event) =>
+                      setDraft({ ...draft, target: event.target.value })
+                    }
                     className={`${input} mt-1`}
                   >
-                    <option value="">{choices ? "Choose a task" : "Searching…"}</option>
+                    <option value="">
+                      {choices ? "Choose a task" : "Searching…"}
+                    </option>
                     {draft.target &&
-                      !choices?.items.some((item) => String(item.id) === draft.target) && (
+                      !choices?.items.some(
+                        (item) => String(item.id) === draft.target,
+                      ) && (
                         <option value={draft.target}>
                           {taskReference(Number(draft.target))} (selected)
                         </option>
@@ -490,7 +549,9 @@ export default forwardRef<
                     </button>
                     <button
                       type="button"
-                      disabled={choices.page * choices.pageSize >= choices.total}
+                      disabled={
+                        choices.page * choices.pageSize >= choices.total
+                      }
                       onClick={() => setSearchPage(choices.page + 1)}
                       className={button}
                     >
@@ -511,9 +572,18 @@ export default forwardRef<
                 }
                 className={`${button} bg-blue-600 text-white`}
               >
-                {busy ? "Saving…" : draft.mode === "child" ? "Create child" : "Save relationship"}
+                {busy
+                  ? "Saving…"
+                  : draft.mode === "child"
+                    ? "Create child"
+                    : "Save relationship"}
               </button>
-              <button type="button" disabled={busy} onClick={clear} className={button}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={clear}
+                className={button}
+              >
                 Discard relationship draft
               </button>
             </div>

@@ -1,4 +1,4 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import SettingsSection from "@/components/settings/SettingsSection";
 import PeopleManager from "@/components/settings/PeopleManager";
 
@@ -7,7 +7,7 @@ export default async function Page({
 }: {
   searchParams: Promise<{ person?: string | string[] }>;
 }) {
-  await requireOwnerPage();
+  await requirePagePermission("people.read");
   const params = await searchParams;
   return (
     <SettingsSection title="People">

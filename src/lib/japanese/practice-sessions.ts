@@ -4,7 +4,7 @@ import {
 } from "./practice-categories";
 import { categoryKind } from "./category-kind";
 import { currentUserId } from "@/lib/accounts/context.mjs";
-
+import { assertWriteAccess, AccessError } from "@/lib/accounts/policy";
 import { auditRecordChange } from "@/lib/audit/server";
 import type { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
@@ -294,6 +294,7 @@ export async function savePracticeSession(
     try {
       return await prisma.$transaction(
         async (tx) => {
+          await assertWriteAccess(tx, "japanese.practice");
           const existing = await tx.practice.findUnique({
             where: {
               userId_sessionKey: { userId, sessionKey: input.sessionKey },
@@ -317,7 +318,8 @@ export async function savePracticeSession(
               JSON.stringify(
                 (
                   (existing.words as
-                    { activityVocabId: number; status: string }[] | null) ?? []
+                    | { activityVocabId: number; status: string }[]
+                    | null) ?? []
                 )
                   .map(({ activityVocabId, status }) => ({
                     activityVocabId,
@@ -435,7 +437,11 @@ export async function savePracticeSession(
         { isolationLevel: "Serializable", timeout: 20000 },
       );
     } catch (error) {
-      if (attempt < 2 && ["P2034", "P2002"].includes(String(errorCode(error))))
+      if (
+        attempt < 2 &&
+        (["P2034", "P2002"].includes(String(errorCode(error))) ||
+          (error instanceof AccessError && error.status === 409))
+      )
         continue;
       throw error;
     }

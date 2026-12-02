@@ -1,6 +1,7 @@
 import type { Adapter, AdapterUser } from "next-auth/adapters";
 import { prisma } from "@/lib/prisma";
 import { hashToken } from "./security";
+import { effectivePermissions } from "./capabilities";
 const userId = (value: string) => {
   if (!/^[1-9]\d{0,9}$/.test(value) || Number(value) > 2147483647)
     throw new Error("Invalid account identifier.");
@@ -15,14 +16,20 @@ const toUser = (row: {
 export const dashboardAdapter: Adapter = {
   // Provisioning and invite consumption are atomic in the sign-in callback.
   async createUser() {
-    throw new Error("Invite registration must complete before a session is issued.");
+    throw new Error(
+      "Invite registration must complete before a session is issued.",
+    );
   },
   async getUser(id) {
-    const row = await prisma.user.findFirst({ where: { id: userId(id), active: true } });
+    const row = await prisma.user.findFirst({
+      where: { id: userId(id), active: true },
+    });
     return row ? toUser(row) : null;
   },
   async getUserByEmail(email) {
-    const row = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+    const row = await prisma.user.findUnique({
+      where: { email: email.toLowerCase() },
+    });
     return row ? toUser(row) : null;
   },
   async getUserByAccount(key) {
@@ -33,7 +40,9 @@ export const dashboardAdapter: Adapter = {
     return row ? toUser(row.user) : null;
   },
   async updateUser(input) {
-    const row = await prisma.user.findUniqueOrThrow({ where: { id: userId(input.id) } });
+    const row = await prisma.user.findUniqueOrThrow({
+      where: { id: userId(input.id) },
+    });
     return toUser(row);
   },
   async linkAccount() {
@@ -42,7 +51,11 @@ export const dashboardAdapter: Adapter = {
   async createSession(input) {
     await prisma.$transaction(async (db) => {
       await db.$executeRaw`SELECT pg_advisory_xact_lock(94740, 1)`;
-      if (!(await db.user.count({ where: { id: userId(input.userId), active: true } })))
+      if (
+        !(await db.user.count({
+          where: { id: userId(input.userId), active: true },
+        }))
+      )
         throw new Error("Account unavailable.");
       await db.authSession.create({
         data: {
@@ -57,17 +70,28 @@ export const dashboardAdapter: Adapter = {
   async getSessionAndUser(token) {
     const row = await prisma.authSession.findUnique({
       where: { tokenHash: hashToken(token) },
-      include: { user: { include: { permissions: true, initialization: true } } },
+      include: {
+        user: {
+          include: {
+            accessRole: { include: { capabilities: true } },
+            initialization: true,
+          },
+        },
+      },
     });
     if (!row || !row.user.active || row.expires < new Date()) return null;
     return {
-      session: { sessionToken: token, userId: String(row.userId), expires: row.expires },
+      session: {
+        sessionToken: token,
+        userId: String(row.userId),
+        expires: row.expires,
+      },
       user: {
         ...toUser(row.user),
         role: row.user.role,
         sessionId: row.id,
         initialized: !!row.user.initialization,
-        permissions: row.user.permissions.map((p) => p.capability),
+        permissions: effectivePermissions(row.user.accessRole),
       },
     };
   },
@@ -76,22 +100,36 @@ export const dashboardAdapter: Adapter = {
       where: { tokenHash: hashToken(input.sessionToken) },
       data: { expires: input.expires },
     });
-    return { sessionToken: input.sessionToken, userId: String(row.userId), expires: row.expires };
+    return {
+      sessionToken: input.sessionToken,
+      userId: String(row.userId),
+      expires: row.expires,
+    };
   },
   async deleteSession(token) {
     return prisma.$transaction(async (db) => {
-      const row = await db.authSession.findUnique({ where: { tokenHash: hashToken(token) } });
+      await db.$executeRaw`SELECT pg_advisory_xact_lock(94740, 1)`;
+      const row = await db.authSession.findUnique({
+        where: { tokenHash: hashToken(token) },
+      });
       if (row) {
         await db.pushSubscription.updateMany({
           where: { userId: row.userId, sessionId: row.id },
           data: { active: false },
         });
         await db.pushDelivery.updateMany({
-          where: { subscription: { userId: row.userId, sessionId: row.id }, status: "PENDING" },
+          where: {
+            subscription: { userId: row.userId, sessionId: row.id },
+            status: "PENDING",
+          },
           data: { status: "SKIPPED", errorCode: "DISABLED", leaseUntil: null },
         });
         await db.authSession.delete({ where: { id: row.id } });
-        return { sessionToken: token, userId: String(row.userId), expires: row.expires };
+        return {
+          sessionToken: token,
+          userId: String(row.userId),
+          expires: row.expires,
+        };
       }
     });
   },

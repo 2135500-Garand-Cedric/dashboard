@@ -1,8 +1,18 @@
 # Configurable roles and access throughout the dashboard
 
-Status: proposal only. No code, migrations, permissions, or user data are changed
-by this document. Repository reviewed November 27, 2026. This is an architecture
-and implementation plan, not evidence of a completed security audit.
+Status: implemented, including the full module rollout. Each existing module is
+now grantable for a member's **own data**; system user/role administration and
+publishing shared Knowledge snapshots remain protected owner actions. See
+[maintenance](ROLES_AND_PERMISSIONS_MAINTENANCE.md) and the
+[coverage ledger](ACCESS_COVERAGE.md) for the delivered capability boundaries,
+verification evidence, deployment precautions, and limits.
+
+The design below records the original proposal. The implementation notes in the
+maintenance guide describe final naming and granularity: Finance uses own-module
+CRUD plus separate settings, imports, export and original-document permissions;
+work/project notes and relationships follow their module's Edit permission.
+Legacy direct-grant rows remain only as an inactive migration/rollback record;
+they are never used to authorize a request.
 
 ## Recommendation and boundaries
 
@@ -29,21 +39,21 @@ a page and authorizing access to its records are different decisions. The goal
 is configurable access across all modules, delivered only after each module's
 data boundary is ready.
 
-## Current foundation and limitations
+## Starting point before implementation
 
-| Area | Current implementation |
-| --- | --- |
-| Identity | GitHub and optionally Google; permanent provider subjects, invite-only account creation, explicit account linking |
-| Sessions | Database sessions in `AuthSession`; active users and expiration are checked server-side |
-| System role | `User.role` distinguishes OWNER and MEMBER; owner checks also bind to the existing permanent owner account |
-| Permissions | `UserPermission` directly grants one of five Japanese capabilities to a member |
-| Access helpers | `src/lib/accounts/access.ts` contains `getActor`, `hasPermission`, and `requirePermission`; owner page/API helpers remain separate |
-| Administration | `src/app/api/admin/users/route.ts` is owner-only and supports invitations, direct member permission updates, suspension, and session revocation |
-| Account creation | `src/lib/accounts/identity.ts` creates MEMBER accounts with the Japanese preset; permissions are chosen by server code |
-| Navigation | `SideMenu` filters a hardcoded owner/member menu; `AppShell` and `MemberShell` mount different providers |
-| Japanese data | Vocabulary, forms, categories, practice, and history are user-scoped |
-| Other modules | Many APIs/services intentionally remain owner-only; work uses `WORK_USER_ID`, and finance still assumes owner data |
-| Readiness gate | `requirePermission` currently requires Japanese initialization for every supported capability |
+| Area             | Current implementation                                                                                                                          |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity         | GitHub and optionally Google; permanent provider subjects, invite-only account creation, explicit account linking                               |
+| Sessions         | Database sessions in `AuthSession`; active users and expiration are checked server-side                                                         |
+| System role      | `User.role` distinguishes OWNER and MEMBER; owner checks also bind to the existing permanent owner account                                      |
+| Permissions      | `UserPermission` directly grants one of five Japanese capabilities to a member                                                                  |
+| Access helpers   | `src/lib/accounts/access.ts` contains `getActor`, `hasPermission`, and `requirePermission`; owner page/API helpers remain separate              |
+| Administration   | `src/app/api/admin/users/route.ts` is owner-only and supports invitations, direct member permission updates, suspension, and session revocation |
+| Account creation | `src/lib/accounts/identity.ts` creates MEMBER accounts with the Japanese preset; permissions are chosen by server code                          |
+| Navigation       | `SideMenu` filters a hardcoded owner/member menu; `AppShell` and `MemberShell` mount different providers                                        |
+| Japanese data    | Vocabulary, forms, categories, practice, and history are user-scoped                                                                            |
+| Other modules    | Many APIs/services intentionally remain owner-only; work uses `WORK_USER_ID`, and finance still assumes owner data                              |
+| Readiness gate   | `requirePermission` currently requires Japanese initialization for every supported capability                                                   |
 
 Relevant sources: `prisma/schema.prisma`, `src/lib/accounts/*`,
 `src/lib/require-owner.ts`, `src/components/ProtectedLayout.tsx`,
@@ -62,21 +72,21 @@ owner creates roles by selecting supported capabilities; the UI cannot invent
 arbitrary capability strings. New capabilities are ungranted by default. Avoid
 wildcard grants such as `finance.*` that silently include future features.
 
-| Module | Example capabilities; exact names finalized during route inventory |
-| --- | --- |
-| Dashboard | Read permitted summary tiles; see only data accessible in the underlying modules |
-| Japanese | Vocabulary read/manage, practice, statistics read, history read; preserve current behavior |
-| Work | Task read/create/update/delete/archive, notes add, relationships manage, work sessions schedule |
-| Projects | Read/create/update/archive; stages and memberships require explicit appropriate actions |
-| Calendar | Read/create/update/delete events; recurrence changes use the underlying event/task permissions |
-| Knowledge | Published read, private-own read/create/update/archive, publish; owner-only publication initially |
-| Finance | Separate income, expenses, transfers, accounts, and category read/write actions; imports, statement matching, exports, and documents separately controlled |
-| People | Read/manage within the authorized personal scope or future shared scope |
-| Reports | Weekly/statistics views gated by access to the underlying data sections |
-| Notifications | Read/update one's inbox and manage one's own delivery preferences |
-| Audit logs | Separate access to authorized activity metadata; never implied by general dashboard access |
-| Settings | Own profile/timezone versus module settings versus system administration |
-| Future AI/portfolio | Explicit usage, authoring, publishing, and spending-related rights when implemented |
+| Module              | Example capabilities; exact names finalized during route inventory                                                                                         |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dashboard           | Read permitted summary tiles; see only data accessible in the underlying modules                                                                           |
+| Japanese            | Vocabulary read/manage, practice, statistics read, history read; preserve current behavior                                                                 |
+| Work                | Task read/create/update/delete/archive, notes add, relationships manage, work sessions schedule                                                            |
+| Projects            | Read/create/update/archive; stages and memberships require explicit appropriate actions                                                                    |
+| Calendar            | Read/create/update/delete events; recurrence changes use the underlying event/task permissions                                                             |
+| Knowledge           | Published read, private-own read/create/update/archive, publish; owner-only publication initially                                                          |
+| Finance             | Separate income, expenses, transfers, accounts, and category read/write actions; imports, statement matching, exports, and documents separately controlled |
+| People              | Read/manage within the authorized personal scope or future shared scope                                                                                    |
+| Reports             | Weekly/statistics views gated by access to the underlying data sections                                                                                    |
+| Notifications       | Read/update one's inbox and manage one's own delivery preferences                                                                                          |
+| Audit logs          | Separate access to authorized activity metadata; never implied by general dashboard access                                                                 |
+| Settings            | Own profile/timezone versus module settings versus system administration                                                                                   |
+| Future AI/portfolio | Explicit usage, authoring, publishing, and spending-related rights when implemented                                                                        |
 
 Use View, Create, Edit, Delete/Archive checkboxes and a few meaningful operation
 checkboxes, not a checkbox for every component. A role can allow reading without
@@ -109,7 +119,7 @@ For the initial broad rollout, permissions apply to **the member's own data**.
 Keep existing owner records and their IDs under the owner. Do not copy the owner's
 finance, work, contacts, or private Knowledge library into new accounts.
 
-The [Knowledge publication plan](KNOWLEDGE_MEMBER_PUBLICATION_PLAN.md) is an
+The [Knowledge publication plan](../planned/KNOWLEDGE_MEMBER_PUBLICATION_PLAN.md) is an
 explicit exception: a member can read selected owner-published snapshots without
 obtaining access to the owner's drafts, work links, or private attachments.
 
@@ -138,13 +148,13 @@ this as staged delivery, not as completed access support for every module.
 
 ## Minimal schema changes
 
-| Change | Purpose |
-| --- | --- |
-| `AccessRole` | Stable ID, unique normalized name, description, revision, timestamps, and optional built-in marker |
-| `AccessRoleCapability` | Composite unique role ID/capability rows using the server catalog |
-| `User.accessRoleId` | One role assignment per member; retain existing OWNER/MEMBER system distinction separately |
-| `UserInvitation.accessRoleId` | Server-selected role association; protected from invitee changes |
-| Authorization versioning | A global role-policy version and/or role/user access revisions for safe cache invalidation and write checks |
+| Change                        | Purpose                                                                                                     |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `AccessRole`                  | Stable ID, unique normalized name, description, revision, timestamps, and optional built-in marker          |
+| `AccessRoleCapability`        | Composite unique role ID/capability rows using the server catalog                                           |
+| `User.accessRoleId`           | One role assignment per member; retain existing OWNER/MEMBER system distinction separately                  |
+| `UserInvitation.accessRoleId` | Server-selected role association; protected from invitee changes                                            |
+| Authorization versioning      | A global role-policy version and/or role/user access revisions for safe cache invalidation and write checks |
 
 Do not convert editable role IDs into `User.role` strings. The existing protected
 owner identity is a system trust anchor, not a configurable access role that
@@ -319,15 +329,14 @@ behavioral tests still prove that the declared guard and data scope actually wor
 
 Keep a coverage ledger per module. The project is complete only when every
 in-scope operation has an explicit policy, actual resource checks, and executed
-tests; a permission matrix in the UI alone is not completion. No new tests or
-security probes were executed for this proposal.
+tests; a permission matrix in the UI alone is not completion. Executed checks and their limitations are recorded in the maintenance guide.
 
 ## Fit with the other plans
 
-This extends [MULTI_USER_ACCESS_PLAN.md](../implemented/MULTI_USER_ACCESS_PLAN.md)
+This extends [MULTI_USER_ACCESS_PLAN.md](MULTI_USER_ACCESS_PLAN.md)
 and becomes the common authorization foundation for
-[member Knowledge publications](KNOWLEDGE_MEMBER_PUBLICATION_PLAN.md),
-[AI actions](AI_ASSISTANT_PLAN.md), and future modules. Preserve their narrower
+[member Knowledge publications](../planned/KNOWLEDGE_MEMBER_PUBLICATION_PLAN.md),
+[AI actions](../planned/AI_ASSISTANT_PLAN.md), and future modules. Preserve their narrower
 defaults: an AI role still needs explicit tool/data rights and spending limits;
 portfolio editing remains separate from anonymous published-site reads.
 

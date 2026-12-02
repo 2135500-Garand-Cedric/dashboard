@@ -22,7 +22,10 @@ test("annual settings lists sort by the next date, with unknown dates last and s
   );
 });
 test("birthday input is validated before any database work", async () => {
-  const { birthdays } = loadWorkServices({});
+  const { birthdays } = loadWorkServices(
+    {},
+    { id: 1, role: "OWNER", permissions: [], initialized: true },
+  );
   for (const invalid of [
     { name: "", month: 1, day: 1 },
     { name: "Alex", month: 13, day: 1 },

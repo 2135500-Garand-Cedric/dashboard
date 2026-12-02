@@ -1,12 +1,23 @@
 "use client";
+import { usePathname } from "next/navigation";
+import { useCapability } from "@/context/AccessContext";
+import Can from "@/components/accounts/Can";
 
 import Link from "next/link";
 import PersonSelect from "@/components/settings/PersonSelect";
 import ReimbursementProgress from "./ReimbursementProgress";
 import TaskModal from "@/components/shared/TaskModal";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { LinkIcon, PencilSquareIcon, PlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
-import type { ReimbursementDetails, ReimbursementLink } from "@/lib/finance/reimbursements";
+import {
+  LinkIcon,
+  PencilSquareIcon,
+  PlusIcon,
+  XMarkIcon,
+} from "@heroicons/react/24/outline";
+import type {
+  ReimbursementDetails,
+  ReimbursementLink,
+} from "@/lib/finance/reimbursements";
 import { displayAmount, twoDecimalAmount } from "@/lib/finance/transactions";
 import { useSnackbar } from "@/context/SnackbarContext";
 import {
@@ -29,7 +40,11 @@ const dateFormat = new Intl.DateTimeFormat("en-CA", {
   timeZone: "UTC",
 });
 
-export function ReimbursementBadge({ status }: { status: keyof typeof statusLabels }) {
+export function ReimbursementBadge({
+  status,
+}: {
+  status: keyof typeof statusLabels;
+}) {
   const tone =
     status === "COMPLETE"
       ? "border-emerald-500/40 text-emerald-400"
@@ -37,20 +52,29 @@ export function ReimbursementBadge({ status }: { status: keyof typeof statusLabe
         ? "border-sky-500/40 text-sky-400"
         : "border-amber-500/40 text-amber-400";
   return (
-    <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs ${tone}`}>
+    <span
+      className={`inline-flex rounded-full border px-2.5 py-1 text-xs ${tone}`}
+    >
       {statusLabels[status]}
     </span>
   );
 }
 
-export default function Reimbursements({ id, onSaved }: { id: number; onSaved?: () => void }) {
+export default function Reimbursements({
+  id,
+  onSaved,
+}: {
+  id: number;
+  onSaved?: () => void;
+}) {
   const result = useFinanceData<ReimbursementDetails>(
     `/api/finance/activities/${id}/reimbursements`,
   );
   const { showMessage } = useSnackbar();
   const shownError = useRef("");
   useEffect(() => {
-    if (result.error && shownError.current !== result.error) showMessage(result.error);
+    if (result.error && shownError.current !== result.error)
+      showMessage(result.error);
     shownError.current = result.error;
   }, [result.error, showMessage]);
   if (result.error) return null;
@@ -82,19 +106,28 @@ function ReimbursementContent({
   const expense = data.type === "EXPENSE";
   const endpoint = `/api/finance/activities/${data.transactionId}/reimbursements`;
   const [editPlan, setEditPlan] = useState(false);
-  const [editingPlan, setEditingPlan] = useState<ReimbursementDetails["plans"][number] | null>(
-    null,
-  );
+  const [editingPlan, setEditingPlan] = useState<
+    ReimbursementDetails["plans"][number] | null
+  >(null);
   const [contactId, setContactId] = useState("");
-  const [expected, setExpected] = useState(data.summary ? "" : twoDecimalAmount(data.amount));
+  const [expected, setExpected] = useState(
+    data.summary ? "" : twoDecimalAmount(data.amount),
+  );
   const [planId, setPlanId] = useState("");
   const [amount, setAmount] = useState("");
   const [editing, setEditing] = useState<ReimbursementLink | null>(null);
-  const [confirm, setConfirm] = useState<ReimbursementLink | "plan" | null>(null);
+  const [confirm, setConfirm] = useState<ReimbursementLink | "plan" | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const { showMessage } = useSnackbar();
-  const money = (value: string) => displayAmount(value, data.currency).replace(/^\+/, "");
-  async function save(method: string, body?: unknown, link?: ReimbursementLink) {
+  const money = (value: string) =>
+    displayAmount(value, data.currency).replace(/^\+/, "");
+  async function save(
+    method: string,
+    body?: unknown,
+    link?: ReimbursementLink,
+  ) {
     if (busy) return;
     setBusy(true);
     try {
@@ -110,7 +143,10 @@ function ReimbursementContent({
       onSaved();
     } catch (failure) {
       setConfirm(null);
-      const message = failure instanceof Error ? failure.message : "Unable to save reimbursement.";
+      const message =
+        failure instanceof Error
+          ? failure.message
+          : "Unable to save reimbursement.";
       showMessage(message);
     } finally {
       setBusy(false);
@@ -129,7 +165,8 @@ function ReimbursementContent({
     event.preventDefault();
     void save("POST", {
       expenseId:
-        editing?.expenseId ?? data.candidates.find((item) => item.planId === Number(planId))?.id,
+        editing?.expenseId ??
+        data.candidates.find((item) => item.planId === Number(planId))?.id,
       planId: Number(planId),
       amount,
       expectedUpdatedAt: editing?.updatedAt ?? null,
@@ -171,93 +208,114 @@ function ReimbursementContent({
           <p className="text-sm">
             Expected from <strong>{data.summary.person}</strong>
           </p>
-          <ReimbursementProgress summary={data.summary} currency={data.currency} />
+          <ReimbursementProgress
+            summary={data.summary}
+            currency={data.currency}
+          />
         </>
       )}
       {expense && data.plans.length > 0 && (
         <ul className="divide-y divide-card-border">
           {data.plans.map((plan) => (
-            <li key={plan.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <li
+              key={plan.id}
+              className="flex flex-wrap items-center justify-between gap-3 py-4"
+            >
               <div className="space-y-2">
                 <p className="font-semibold">{plan.person}</p>
                 <ReimbursementBadge status={plan.status} />
                 <p className="text-sm text-muted">
-                  Expected {money(plan.expected)} · Received {money(plan.received)} · Still owed{" "}
-                  {money(plan.remaining)}
+                  Expected {money(plan.expected)} · Received{" "}
+                  {money(plan.received)} · Still owed {money(plan.remaining)}
                 </p>
               </div>
-              <button
-                className={`${secondaryButton} gap-2`}
-                disabled={busy}
-                onClick={() => {
-                  setEditingPlan(plan);
-                  setContactId(String(plan.contactId));
-                  setExpected(twoDecimalAmount(plan.expected));
-                  setEditPlan(true);
-                }}
-              >
-                <PencilSquareIcon className="h-4 w-4" />
-                Edit person
-              </button>
+              <Can capability="finance.update">
+                <button
+                  className={`${secondaryButton} gap-2`}
+                  disabled={busy}
+                  onClick={() => {
+                    setEditingPlan(plan);
+                    setContactId(String(plan.contactId));
+                    setExpected(twoDecimalAmount(plan.expected));
+                    setEditPlan(true);
+                  }}
+                >
+                  <PencilSquareIcon className="h-4 w-4" />
+                  Edit person
+                </button>
+              </Can>
             </li>
           ))}
         </ul>
       )}
       <TaskModal
         open={expense && editPlan}
-        title={editingPlan ? "Edit reimbursement person" : "Add reimbursement person"}
+        title={
+          editingPlan ? "Edit reimbursement person" : "Add reimbursement person"
+        }
         busy={busy}
         onClose={() => setEditPlan(false)}
       >
         {expense && editPlan && (
-          <form
-            onSubmit={submitPlan}
-            className="space-y-3 rounded-lg border border-card-border p-4"
-          >
-            <div className="grid gap-3 sm:grid-cols-2">
-              <PersonSelect
-                value={contactId}
-                currentName={editingPlan?.person}
-                onChange={setContactId}
-                disabled={busy}
-              />
-              <label className="space-y-1 text-sm">
-                Expected amount
-                <input
-                  aria-label="Expected reimbursement"
-                  className={fieldClass}
-                  inputMode="decimal"
-                  value={expected}
-                  required
+          <FinanceEditGuard>
+            <form
+              onSubmit={submitPlan}
+              className="space-y-3 rounded-lg border border-card-border p-4"
+            >
+              <div className="grid gap-3 sm:grid-cols-2">
+                <PersonSelect
+                  value={contactId}
+                  currentName={editingPlan?.person}
+                  onChange={setContactId}
                   disabled={busy}
-                  onChange={(event) => setExpected(event.target.value)}
                 />
-              </label>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button disabled={busy} className={primaryButton}>
-                Save tracking
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                className={secondaryButton}
-                onClick={() => setEditPlan(false)}
-              >
-                Cancel
-              </button>
-              {editingPlan && (
+                <label className="space-y-1 text-sm">
+                  Expected amount
+                  <input
+                    aria-label="Expected reimbursement"
+                    className={fieldClass}
+                    inputMode="decimal"
+                    value={expected}
+                    required
+                    disabled={busy}
+                    onChange={(event) => setExpected(event.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Can capability="finance.update">
+                  <button disabled={busy} className={primaryButton}>
+                    Save tracking
+                  </button>
+                </Can>
                 <button
                   type="button"
-                  disabled={busy || data.links.some((link) => link.planId === editingPlan?.id)}
-                  className={`${secondaryButton} border-rose-500/40`}
-                  onClick={() => setConfirm("plan")}
+                  disabled={busy}
+                  className={secondaryButton}
+                  onClick={() => setEditPlan(false)}
                 >
-                  Remove tracking
+                  Cancel
                 </button>
-              )}
-            </div>
-          </form>
+                {editingPlan && (
+                  <Can capability="finance.delete">
+                    <button
+                      type="button"
+                      disabled={
+                        busy ||
+                        data.links.some(
+                          (link) => link.planId === editingPlan?.id,
+                        )
+                      }
+                      className={`${secondaryButton} border-rose-500/40`}
+                      onClick={() => setConfirm("plan")}
+                    >
+                      Remove tracking
+                    </button>
+                  </Can>
+                )}
+              </div>
+            </form>
+          </FinanceEditGuard>
         )}
       </TaskModal>
       {!expense && (
@@ -267,72 +325,79 @@ function ReimbursementContent({
               Payment <strong>{money(data.amount)}</strong>
             </p>
             <p>
-              Not allocated <strong className="text-sky-400">{money(data.available)}</strong>
+              Not allocated{" "}
+              <strong className="text-sky-400">{money(data.available)}</strong>
             </p>
           </div>
           {data.candidates.length > 0 || editing ? (
-            <form className="space-y-3" onSubmit={submitAllocation}>
-              <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
-                <label className="min-w-0 space-y-1 text-sm">
-                  Expense
-                  <select
-                    aria-label="Expense to reimburse"
-                    className={fieldClass}
-                    value={planId}
-                    disabled={busy || !!editing}
-                    required
-                    onChange={(event) => {
-                      setPlanId(event.target.value);
-                      setAmount("");
-                    }}
-                  >
-                    <option value="">Select an expense</option>
-                    {editing && <option value={editing.planId}>{editing.description}</option>}
-                    {data.candidates.map((item) => (
-                      <option key={item.planId} value={item.planId}>
-                        {item.date} · {item.description} · {item.person} · {money(item.remaining)}{" "}
-                        owed · {item.account}
-                        {item.category ? ` · ${item.category}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="space-y-1 text-sm">
-                  Amount
-                  <input
-                    aria-label="Reimbursement allocation amount"
-                    className={fieldClass}
-                    value={amount}
-                    inputMode="decimal"
-                    required
-                    disabled={busy}
-                    onChange={(event) => setAmount(event.target.value)}
-                  />
-                </label>
-              </div>
-              <div className="flex gap-2">
-                <button className={primaryButton} disabled={busy}>
-                  {editing ? "Save allocation" : "Allocate reimbursement"}
-                </button>
-                {editing && (
-                  <button
-                    type="button"
-                    className={secondaryButton}
-                    onClick={() => {
-                      setEditing(null);
-                      setPlanId("");
-                      setAmount("");
-                    }}
-                  >
-                    Cancel edit
+            <FinanceEditGuard>
+              <form className="space-y-3" onSubmit={submitAllocation}>
+                <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
+                  <label className="min-w-0 space-y-1 text-sm">
+                    Expense
+                    <select
+                      aria-label="Expense to reimburse"
+                      className={fieldClass}
+                      value={planId}
+                      disabled={busy || !!editing}
+                      required
+                      onChange={(event) => {
+                        setPlanId(event.target.value);
+                        setAmount("");
+                      }}
+                    >
+                      <option value="">Select an expense</option>
+                      {editing && (
+                        <option value={editing.planId}>
+                          {editing.description}
+                        </option>
+                      )}
+                      {data.candidates.map((item) => (
+                        <option key={item.planId} value={item.planId}>
+                          {item.date} · {item.description} · {item.person} ·{" "}
+                          {money(item.remaining)} owed · {item.account}
+                          {item.category ? ` · ${item.category}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-sm">
+                    Amount
+                    <input
+                      aria-label="Reimbursement allocation amount"
+                      className={fieldClass}
+                      value={amount}
+                      inputMode="decimal"
+                      required
+                      disabled={busy}
+                      onChange={(event) => setAmount(event.target.value)}
+                    />
+                  </label>
+                </div>
+                <div className="flex gap-2">
+                  <button className={primaryButton} disabled={busy}>
+                    {editing ? "Save allocation" : "Allocate reimbursement"}
                   </button>
-                )}
-              </div>
-            </form>
+                  {editing && (
+                    <button
+                      type="button"
+                      className={secondaryButton}
+                      onClick={() => {
+                        setEditing(null);
+                        setPlanId("");
+                        setAmount("");
+                      }}
+                    >
+                      Cancel edit
+                    </button>
+                  )}
+                </div>
+              </form>
+            </FinanceEditGuard>
           ) : (
             <p className="text-sm text-muted">
-              No outstanding expenses found. Mark an expense as expecting reimbursement first, or
-              then return here.
+              No outstanding expenses found. Mark an expense as expecting
+              reimbursement first, or then return here.
             </p>
           )}
         </>
@@ -340,7 +405,10 @@ function ReimbursementContent({
       {data.links.length > 0 && (
         <ul className="divide-y divide-card-border">
           {data.links.map((link) => (
-            <li key={link.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <li
+              key={link.id}
+              className="flex flex-wrap items-center justify-between gap-3 py-3"
+            >
               <div className="min-w-0">
                 <Link
                   className="break-words text-blue-400 hover:underline"
@@ -349,36 +417,40 @@ function ReimbursementContent({
                   {link.description}
                 </Link>
                 <p className="text-xs text-muted">
-                  {dateFormat.format(new Date(`${link.date}T00:00:00Z`))} · {link.person} ·{" "}
-                  {money(link.amount)}
+                  {dateFormat.format(new Date(`${link.date}T00:00:00Z`))} ·{" "}
+                  {link.person} · {money(link.amount)}
                   {link.category ? ` · ${link.category}` : ""}
                 </p>
               </div>
               <div className="flex gap-2">
                 {!expense && (
+                  <Can capability="finance.update">
+                    <button
+                      type="button"
+                      className={`${secondaryButton} gap-1.5`}
+                      disabled={busy}
+                      onClick={() => {
+                        setEditing(link);
+                        setPlanId(String(link.planId));
+                        setAmount(twoDecimalAmount(link.amount));
+                      }}
+                    >
+                      <PencilSquareIcon className="h-4 w-4" />
+                      Edit
+                    </button>
+                  </Can>
+                )}
+                <Can capability="finance.update">
                   <button
                     type="button"
-                    className={`${secondaryButton} gap-1.5`}
+                    className={`${secondaryButton} gap-1.5 border-rose-500/40`}
                     disabled={busy}
-                    onClick={() => {
-                      setEditing(link);
-                      setPlanId(String(link.planId));
-                      setAmount(twoDecimalAmount(link.amount));
-                    }}
+                    onClick={() => setConfirm(link)}
                   >
-                    <PencilSquareIcon className="h-4 w-4" />
-                    Edit
+                    <XMarkIcon className="h-4 w-4" />
+                    Unlink
                   </button>
-                )}
-                <button
-                  type="button"
-                  className={`${secondaryButton} gap-1.5 border-rose-500/40`}
-                  disabled={busy}
-                  onClick={() => setConfirm(link)}
-                >
-                  <XMarkIcon className="h-4 w-4" />
-                  Unlink
-                </button>
+                </Can>
               </div>
             </li>
           ))}
@@ -386,7 +458,11 @@ function ReimbursementContent({
       )}
       <TaskModal
         open={!!confirm}
-        title={confirm === "plan" ? "Remove reimbursement tracking" : "Unlink reimbursement"}
+        title={
+          confirm === "plan"
+            ? "Remove reimbursement tracking"
+            : "Unlink reimbursement"
+        }
         busy={busy}
         onClose={() => setConfirm(null)}
       >
@@ -412,12 +488,27 @@ function ReimbursementContent({
             >
               Confirm
             </button>
-            <button className={secondaryButton} disabled={busy} onClick={() => setConfirm(null)}>
+            <button
+              className={secondaryButton}
+              disabled={busy}
+              onClick={() => setConfirm(null)}
+            >
               Cancel
             </button>
           </div>
         </div>
       </TaskModal>
     </section>
+  );
+}
+
+function FinanceEditGuard({ children }: { children: React.ReactNode }) {
+  const create = useCapability("finance.create"),
+    update = useCapability("finance.update");
+  const creating = usePathname().endsWith("/new");
+  return (
+    <fieldset disabled={creating ? !create : !update} className="min-w-0">
+      {children}
+    </fieldset>
   );
 }

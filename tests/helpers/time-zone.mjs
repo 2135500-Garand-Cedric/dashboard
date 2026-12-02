@@ -4,13 +4,41 @@ import { auditTestDependency } from "./audit.mjs";
 // Existing domain fixtures use the configured baseline zone and do not read user
 // preferences. Settings/request-context tests load the actual modules separately.
 export function timeZoneTestDependency(name, dependencies = {}) {
-  if (["./practice-categories", "@/lib/japanese/practice-categories"].includes(name))
+  if (name.endsWith("/accounts/module-access.mjs"))
+    return { actorCan: () => true, assertCapability: () => {} };
+  if (name === "@/lib/accounts/module-request")
+    return { moduleRequest: (_request, _capability, action) => action() };
+  if (name === "@/lib/accounts/access")
+    return {
+      requirePermission: (...args) =>
+        dependencies["@/lib/require-owner"]?.requireOwner(...args) ?? null,
+    };
+  // Pure domain fixtures intentionally model an already-authorized caller.
+  // Live permission/transaction checks are exercised by roles.integration.mjs.
+  if (name === "@/lib/accounts/policy")
+    return {
+      assertWriteAccess: async () => {},
+      AccessError: class extends Error {
+        status = 403;
+      },
+    };
+  if (
+    ["./practice-categories", "@/lib/japanese/practice-categories"].includes(
+      name,
+    )
+  )
     return practiceCategories;
-  if (["./category-kind", "@/lib/japanese/category-kind"].includes(name)) return { categoryKind };
-  if (name === "@/lib/accounts/context.mjs")
+  if (["./category-kind", "@/lib/japanese/category-kind"].includes(name))
+    return { categoryKind };
+  if (name.endsWith("/accounts/context.mjs"))
     return {
       currentUserId: () => 1,
-      currentActor: () => null,
+      currentActor: () => ({
+        id: 1,
+        role: "OWNER",
+        permissions: [],
+        initialized: true,
+      }),
       runAsActor: (_actor, action) => action(),
     };
   const audit = auditTestDependency(name, dependencies);

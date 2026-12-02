@@ -2,7 +2,12 @@ import { OWNER_GITHUB_ID } from "../owner-identity.mjs";
 import { appendAudit, auditSnapshot } from "../audit/writer.mjs";
 import { resolveReminder } from "./sources.mjs";
 import { createHash } from "node:crypto";
-import { activeInboxWhere, inboxWhere, reconcileItem, snoozeInstant } from "./inbox.mjs";
+import {
+  activeInboxWhere,
+  inboxWhere,
+  reconcileItem,
+  snoozeInstant,
+} from "./inbox.mjs";
 import { reminderCandidate } from "./rules.mjs";
 import { reminderState } from "./engine.mjs";
 
@@ -15,7 +20,9 @@ export class InboxError extends Error {
 export function notificationId(value) {
   if (
     typeof value !== "string" ||
-    !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(
+      value,
+    )
   )
     throw new InboxError("Choose a valid notification.");
   return value;
@@ -45,16 +52,33 @@ export async function notificationDetail(db, userId, id, state = null) {
   });
   if (!item) throw new InboxError("Notification not found.", 404);
   state ||= await reminderState(db, userId);
-  const resolved = await resolveReminder(db, userId, item.sourceKind, item.sourceId);
+  const resolved = await resolveReminder(
+    db,
+    userId,
+    item.sourceKind,
+    item.sourceId,
+  );
   const candidate =
-    resolved.source && reminderCandidate(resolved.source, state.settings, state.zone);
-  const valid = !resolved.reason && candidate?.occurrenceKey === item.occurrenceKey;
+    resolved.source &&
+    reminderCandidate(resolved.source, state.settings, state.zone);
+  const valid =
+    !resolved.reason && candidate?.occurrenceKey === item.occurrenceKey;
   const { deliveries, ...fields } = item;
   return {
     ...fields,
+    ...(resolved.reason === "SOURCE_REMOVED"
+      ? {
+          titleSnapshot: "Notification unavailable",
+          title: "Notification unavailable",
+          description: "",
+          body: "",
+        }
+      : {}),
     url: valid ? resolved.source.url : null,
     color:
-      valid && /^#[a-f\d]{6}$/i.test(resolved.source.color || "") ? resolved.source.color : null,
+      valid && /^#[a-f\d]{6}$/i.test(resolved.source.color || "")
+        ? resolved.source.color
+        : null,
     deliveries: deliveries.map((delivery) => ({
       status: delivery.status,
       sentAt: delivery.sentAt,
@@ -73,11 +97,15 @@ export async function listInbox(db, userId, params, now = new Date()) {
   let after;
   if (params.get("cursor")) {
     try {
-      const cursor = JSON.parse(Buffer.from(params.get("cursor"), "base64url").toString());
+      const cursor = JSON.parse(
+        Buffer.from(params.get("cursor"), "base64url").toString(),
+      );
       notificationId(cursor.id);
       const dueAt = new Date(cursor.dueAt);
       if (!Number.isFinite(dueAt.getTime())) throw new Error();
-      after = { OR: [{ dueAt: { lt: dueAt } }, { dueAt, id: { lt: cursor.id } }] };
+      after = {
+        OR: [{ dueAt: { lt: dueAt } }, { dueAt, id: { lt: cursor.id } }],
+      };
     } catch {
       throw new InboxError("Invalid page cursor.");
     }
@@ -94,7 +122,9 @@ export async function listInbox(db, userId, params, now = new Date()) {
     reminderState(db, userId),
   ]);
   const items = await Promise.all(
-    rows.slice(0, limit).map((row) => notificationDetail(db, userId, row.id, state)),
+    rows
+      .slice(0, limit)
+      .map((row) => notificationDetail(db, userId, row.id, state)),
   );
   const last = rows[limit - 1];
   return {
@@ -102,7 +132,9 @@ export async function listInbox(db, userId, params, now = new Date()) {
     ...count,
     cutoff: now.toISOString(),
     nextCursor:
-      rows.length > limit ? Buffer.from(JSON.stringify(last)).toString("base64url") : null,
+      rows.length > limit
+        ? Buffer.from(JSON.stringify(last)).toString("base64url")
+        : null,
   };
 }
 
@@ -132,7 +164,10 @@ export async function inboxCommand(
     });
     if (prior) {
       if (prior.fingerprint !== fingerprint)
-        throw new InboxError("This request key was already used for another change.", 409);
+        throw new InboxError(
+          "This request key was already used for another change.",
+          409,
+        );
       return prior.result;
     }
     let result = { ok: true };
@@ -141,7 +176,11 @@ export async function inboxCommand(
       auditChanged = false;
     if (action === "read-all") {
       const cutoff = new Date(body.cutoff);
-      if (typeof body.cutoff !== "string" || !Number.isFinite(cutoff.getTime()) || cutoff > now)
+      if (
+        typeof body.cutoff !== "string" ||
+        !Number.isFinite(cutoff.getTime()) ||
+        cutoff > now
+      )
         throw new InboxError("Reload the inbox before marking all read.");
       const updated = await tx.userNotification.updateMany({
         where: {
@@ -157,13 +196,19 @@ export async function inboxCommand(
       auditAfter = { count: updated.count };
     } else {
       if (!Number.isInteger(revision) || revision < 1)
-        throw new InboxError("Reload this notification before changing it.", 428);
+        throw new InboxError(
+          "Reload this notification before changing it.",
+          428,
+        );
       let item = await tx.userNotification.findFirst({ where: { id, userId } });
       if (!item) throw new InboxError("Notification not found.", 404);
       const state = await reminderState(tx, userId);
       ({ item } = await reconcileItem(tx, item, state, now));
       if (item.revision !== revision)
-        throw new InboxError("This notification changed. Reload it and try again.", 409);
+        throw new InboxError(
+          "This notification changed. Reload it and try again.",
+          409,
+        );
       let data;
       auditBefore = {
         readAt: item.readAt,
@@ -187,7 +232,8 @@ export async function inboxCommand(
         };
       } else if (body.action === "read") data = { readAt: now };
       else if (body.action === "unread") data = { readAt: null };
-      else if (body.action === "dismiss") data = { dismissedAt: now, snoozedUntil: null };
+      else if (body.action === "dismiss")
+        data = { dismissedAt: now, snoozedUntil: null };
       else if (body.action === "undo") data = { dismissedAt: null };
       else throw new InboxError("Choose a valid notification action.");
       const updated = await tx.userNotification.updateMany({
@@ -195,7 +241,10 @@ export async function inboxCommand(
         data: { ...data, revision: { increment: 1 } },
       });
       if (!updated.count)
-        throw new InboxError("This notification changed. Reload it and try again.", 409);
+        throw new InboxError(
+          "This notification changed. Reload it and try again.",
+          409,
+        );
       auditAfter = { ...auditBefore, ...data };
       auditChanged = JSON.stringify(auditBefore) !== JSON.stringify(auditAfter);
       if (action === "snooze" || body.action === "dismiss")
@@ -207,20 +256,30 @@ export async function inboxCommand(
     if (auditChanged)
       await appendAudit(tx, {
         userId,
-        actorKind: "OWNER",
-        actorGithubId: OWNER_GITHUB_ID,
+        actorKind: userId === 1 ? "OWNER" : "USER",
+        actorUserId: userId,
+        actorGithubId: userId === 1 ? OWNER_GITHUB_ID : null,
         category: "NOTIFICATIONS",
         entityType: "notification",
         entityId: id,
         action: `notification.${action === "read-all" ? "read-all" : action === "snooze" ? "snoozed" : body.action}`,
-        summary: action === "read-all" ? "Notifications marked read" : "Notification changed",
+        summary:
+          action === "read-all"
+            ? "Notifications marked read"
+            : "Notification changed",
         before: auditSnapshot(auditBefore),
         after: auditSnapshot(auditAfter),
         eventKey: `notification:${key}`,
         operationKey: key,
       });
     await tx.workMutationReceipt.create({
-      data: { userId, requestKey: key, fingerprint, operation: `notification:${action}`, result },
+      data: {
+        userId,
+        requestKey: key,
+        fingerprint,
+        operation: `notification:${action}`,
+        result,
+      },
     });
     return result;
   });

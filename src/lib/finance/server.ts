@@ -1,10 +1,13 @@
+import { currentUserId } from "@/lib/accounts/context.mjs";
 import { recordSaveFailure } from "@/lib/audit/failure";
 import { NextResponse } from "next/server";
 import { FinanceValidationError } from "./validation";
 
 // The existing single-owner app stores its owner's data under database user 1.
-// requireOwner must run in every handler before this identifier is used.
-export const FINANCE_USER_ID = 1;
+// Ownership comes from the authenticated request context, never a default user.
+export function financeUserId() {
+  return currentUserId();
+}
 export const financeHeaders = { "Cache-Control": "private, no-store" };
 
 export async function financeError(error: unknown, operation: string) {
@@ -24,7 +27,8 @@ export async function financeError(error: unknown, operation: string) {
       { error: "Send a valid JSON request." },
       { status: 400, headers: financeHeaders },
     );
-  const code = error && typeof error === "object" && "code" in error ? error.code : null;
+  const code =
+    error && typeof error === "object" && "code" in error ? error.code : null;
   const known = {
     P2002: {
       status: 409,
@@ -34,11 +38,13 @@ export async function financeError(error: unknown, operation: string) {
     P2025: { status: 404, message: "This record was not found." },
     P2003: {
       status: 409,
-      message: "This record is linked to financial history. Deactivate it instead of deleting it.",
+      message:
+        "This record is linked to financial history. Deactivate it instead of deleting it.",
     },
     P2034: {
       status: 409,
-      message: "This record changed during your request. Refresh and try again.",
+      message:
+        "This record changed during your request. Refresh and try again.",
     },
   };
   if (typeof code === "string" && Object.hasOwn(known, code)) {
@@ -64,4 +70,9 @@ export const accountSelect = {
   maskedIdentifier: true,
   active: true,
 } as const;
-export const categorySelect = { id: true, name: true, type: true, active: true } as const;
+export const categorySelect = {
+  id: true,
+  name: true,
+  type: true,
+  active: true,
+} as const;

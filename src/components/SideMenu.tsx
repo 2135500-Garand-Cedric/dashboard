@@ -2,11 +2,14 @@
 import { NotificationBell } from "@/components/notifications/NotificationInbox";
 import SearchTrigger from "@/components/search/SearchTrigger";
 import MobileQuickActions from "@/components/MobileQuickActions";
+import { memberCanVisit } from "@/lib/accounts/capabilities";
 
 import Link from "next/link";
+import { useCapability } from "@/context/AccessContext";
 import { useState } from "react";
 import {
   HomeIcon,
+  PencilSquareIcon,
   BookOpenIcon,
   Cog6ToothIcon,
   DocumentTextIcon,
@@ -21,7 +24,13 @@ import {
   ClockIcon,
 } from "@heroicons/react/24/solid";
 
-export default function SideMenu({ memberPermissions }: { memberPermissions?: readonly string[] }) {
+export default function SideMenu({
+  memberPermissions,
+}: {
+  memberPermissions?: readonly string[];
+}) {
+  const notifications = useCapability("notifications.read"),
+    search = useCapability("search.read");
   const ownerNavigation = memberPermissions === undefined;
   const [isOpen, setIsOpen] = useState(false);
 
@@ -32,21 +41,26 @@ export default function SideMenu({ memberPermissions }: { memberPermissions?: re
     { name: "All Work", href: "/todos", icon: DocumentTextIcon },
     { name: "Projects", href: "/projects", icon: FolderIcon },
     { name: "Knowledge", href: "/knowledge", icon: BookOpenIcon },
+    { name: "Notepad", href: "/notepad", icon: PencilSquareIcon },
     { name: "Calendar", href: "/events", icon: FolderIcon },
     { name: "Finance", href: "/finance", icon: BanknotesIcon },
-    { name: "Japanese Statistics", href: "/japanese/statistics", icon: ChartPieIcon },
-    { name: "Japanese Practice", href: "/japanese/practice", icon: LanguageIcon },
+    {
+      name: "Japanese Statistics",
+      href: "/japanese/statistics",
+      icon: ChartPieIcon,
+    },
+    {
+      name: "Japanese Practice",
+      href: "/japanese/practice",
+      icon: LanguageIcon,
+    },
     { name: "Notifications", href: "/notifications", icon: BellIcon },
     { name: "Logs", href: "/logs", icon: ClockIcon },
     { name: "Settings", href: "/settings", icon: Cog6ToothIcon },
   ];
 
   const visibleItems = menuItems.filter((item) => {
-    if (ownerNavigation || item.href === "/settings") return true;
-    if (item.href === "/japanese/practice") return memberPermissions.includes("japanese.practice");
-    if (item.href === "/japanese/statistics")
-      return memberPermissions.includes("japanese.statistics.read");
-    return false;
+    return ownerNavigation || memberCanVisit(item.href, memberPermissions);
   });
   // Vocabulary-only members still need an entry point when practice is not granted.
   if (
@@ -60,6 +74,17 @@ export default function SideMenu({ memberPermissions }: { memberPermissions?: re
       icon: LanguageIcon,
     });
   }
+
+  if (
+    !ownerNavigation &&
+    memberPermissions.includes("japanese.history.read") &&
+    !memberPermissions.includes("japanese.practice")
+  )
+    visibleItems.splice(visibleItems.length - 1, 0, {
+      name: "Practice history",
+      href: "/japanese/practice/history",
+      icon: ClockIcon,
+    });
 
   const onMenuClick = () => {
     setIsOpen(false);
@@ -90,10 +115,13 @@ export default function SideMenu({ memberPermissions }: { memberPermissions?: re
             className="flex items-center justify-between p-4 border-b"
             style={{ borderColor: "var(--color-card-border)" }}
           >
-            <h1 className="text-lg font-bold" style={{ color: "var(--color-foreground)" }}>
+            <h1
+              className="text-lg font-bold"
+              style={{ color: "var(--color-foreground)" }}
+            >
               Dashboard Menu
             </h1>
-            {ownerNavigation && <NotificationBell />}
+            {notifications && <NotificationBell />}
             <button
               aria-label="Close navigation"
               className="md:hidden"
@@ -104,7 +132,7 @@ export default function SideMenu({ memberPermissions }: { memberPermissions?: re
             </button>
           </div>
 
-          {ownerNavigation && (
+          {search && (
             <div className="hidden px-4 pt-4 md:block">
               <SearchTrigger onOpen={() => setIsOpen(false)} />
             </div>
@@ -122,8 +150,12 @@ export default function SideMenu({ memberPermissions }: { memberPermissions?: re
                   href={item.href}
                   className="flex items-center p-2 rounded transition space-x-2"
                   style={{ color: "var(--color-foreground)" }}
-                  onMouseOver={(e) => (e.currentTarget.style.backgroundColor = "var(--accent)/10")}
-                  onMouseOut={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
+                  onMouseOver={(e) =>
+                    (e.currentTarget.style.backgroundColor = "var(--accent)/10")
+                  }
+                  onMouseOut={(e) =>
+                    (e.currentTarget.style.backgroundColor = "transparent")
+                  }
                   onClick={() => onMenuClick()}
                 >
                   <Icon className="w-5 h-5" />
@@ -135,8 +167,11 @@ export default function SideMenu({ memberPermissions }: { memberPermissions?: re
         </div>
       </div>
 
-      {ownerNavigation && (
-        <MobileQuickActions navigationOpen={isOpen} closeNavigation={() => setIsOpen(false)} />
+      {(search || notifications || ownerNavigation) && (
+        <MobileQuickActions
+          navigationOpen={isOpen}
+          closeNavigation={() => setIsOpen(false)}
+        />
       )}
       {/* Mobile hamburger button */}
       {!isOpen && (

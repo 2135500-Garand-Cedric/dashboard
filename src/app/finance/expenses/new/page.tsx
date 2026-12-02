@@ -1,4 +1,4 @@
-import { requireOwnerPage } from "@/lib/accounts/owner-page";
+import { requirePagePermission } from "@/lib/accounts/page-access";
 import { dashboardReturn } from "@/lib/dashboard-quick-add";
 import { statementPrefill } from "@/lib/finance/statement-prefill";
 import NewActivity from "@/components/finance/NewActivity";
@@ -8,7 +8,7 @@ export default async function NewActivityPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireOwnerPage();
+  await requirePagePermission("finance.create");
   const params = await searchParams;
   return (
     <NewActivity

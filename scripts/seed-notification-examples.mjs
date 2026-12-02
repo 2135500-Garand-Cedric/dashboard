@@ -7,7 +7,9 @@ if (
   process.env.ALLOW_NOTIFICATION_EXAMPLES !== "1" ||
   process.env.PUSH_ENABLED === "true"
 ) {
-  throw new Error("Run only in development with ALLOW_NOTIFICATION_EXAMPLES=1 and push disabled.");
+  throw new Error(
+    "Run only in development with ALLOW_NOTIFICATION_EXAMPLES=1 and push disabled.",
+  );
 }
 
 const db = new PrismaClient({ log: [] });
@@ -24,17 +26,22 @@ try {
     if (!state) throw new Error("The development owner is missing.");
     for (const category of ["events", "sessions", "deadlines", "followUps"]) {
       if (!state.settings[category]) {
-        throw new Error(`Enable ${category} reminders before adding these examples.`);
+        throw new Error(
+          `Enable ${category} reminders before adding these examples.`,
+        );
       }
     }
     const now = new Date();
     const minutes = (offset) => new Date(now.getTime() + offset * 60000);
-    const activity = await tx.activityType.findFirst({ where: { active: true } });
+    const activity = await tx.activityType.findFirst({
+      where: { userId, active: true },
+    });
     const project = await tx.workProject.create({
       data: {
         userId,
         name: "[Example] Notification inbox previews",
-        summary: "Fictional reminders for exploring the inbox. No real appointments or work.",
+        summary:
+          "Fictional reminders for exploring the inbox. No real appointments or work.",
         activityTypeId: activity?.id,
       },
     });
@@ -55,11 +62,17 @@ try {
         projectId: project.id,
         activityTypeId: activity?.id,
         title: "[Example] Follow up with the supplier",
-        description: "Fictional task used to preview follow-up and work-session reminders.",
+        description:
+          "Fictional task used to preview follow-up and work-session reminders.",
       },
     });
     const followUp = await tx.workFollowUp.create({
-      data: { todoId: task.id, at: minutes(-8), timeZone: state.zone, reason: "Example follow-up" },
+      data: {
+        todoId: task.id,
+        at: minutes(-8),
+        timeZone: state.zone,
+        reason: "Example follow-up",
+      },
     });
     async function event(title, offset, fields = {}) {
       return tx.event.create({
@@ -83,8 +96,12 @@ try {
     await tx.eventTaskLink.create({
       data: { eventId: session.id, todoId: task.id, role: "SESSION_TARGET" },
     });
-    const appointment = await event("Book a dentist appointment", -60, { reminderMinutes: 0 });
-    const completed = await event("Completed appointment", -120, { completed: true });
+    const appointment = await event("Book a dentist appointment", -60, {
+      reminderMinutes: 0,
+    });
+    const completed = await event("Completed appointment", -120, {
+      completed: true,
+    });
     async function notification(source, fields = {}) {
       const candidate = reminderCandidate(source, state.settings, state.zone);
       return tx.userNotification.create({
@@ -147,7 +164,13 @@ try {
         readAt: now,
       }),
     ]);
-    const summary = { notifications: rows.length, unread: 3, read: 1, snoozed: 1, history: 1 };
+    const summary = {
+      notifications: rows.length,
+      unread: 3,
+      read: 1,
+      snoozed: 1,
+      history: 1,
+    };
     await tx.workMutationReceipt.create({
       data: {
         userId,

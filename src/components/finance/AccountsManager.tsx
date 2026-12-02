@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 
 import { useState, type FormEvent } from "react";
 import {
@@ -38,11 +39,17 @@ const emptyAccount = () => ({
   active: true,
 });
 
-export default function AccountsManager({ currencies }: { currencies: string[] }) {
-  const { data, setData, loading, error, retry } = useFinanceData<{ accounts: FinanceAccount[] }>(
-    "/api/finance/accounts",
+export default function AccountsManager({
+  currencies,
+}: {
+  currencies: string[];
+}) {
+  const { data, setData, loading, error, retry } = useFinanceData<{
+    accounts: FinanceAccount[];
+  }>("/api/finance/accounts");
+  const balances = useFinanceData<{ balances: AccountBalance[] }>(
+    "/api/finance/balances",
   );
-  const balances = useFinanceData<{ balances: AccountBalance[] }>("/api/finance/balances");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [draft, setDraft] = useState(emptyAccount);
   const [busy, setBusy] = useState(false);
@@ -64,7 +71,9 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
     setActionError("");
     try {
       const { account } = await financeRequest<{ account: FinanceAccount }>(
-        editingId === null ? "/api/finance/accounts" : `/api/finance/accounts/${editingId}`,
+        editingId === null
+          ? "/api/finance/accounts"
+          : `/api/finance/accounts/${editingId}`,
         {
           method: editingId === null ? "POST" : "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -78,12 +87,15 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
         ].sort((a, b) => a.name.localeCompare(b.name)),
       }));
       showMessage(
-        editingId === null ? "Account created successfully." : "Account updated successfully.",
+        editingId === null
+          ? "Account created successfully."
+          : "Account updated successfully.",
       );
       reset();
       balances.retry();
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to save the account.";
+      const message =
+        error instanceof Error ? error.message : "Unable to save the account.";
       setActionError(message);
       showMessage(message);
     } finally {
@@ -96,23 +108,28 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
     setBusy(true);
     setActionError("");
     try {
-      const { account: updated } = await financeRequest<{ account: FinanceAccount }>(
-        `/api/finance/accounts/${account.id}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ active: !account.active }),
-        },
-      );
+      const { account: updated } = await financeRequest<{
+        account: FinanceAccount;
+      }>(`/api/finance/accounts/${account.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: !account.active }),
+      });
       setData((current) => ({
         accounts: (current?.accounts ?? []).map((item) =>
           item.id === updated.id ? updated : item,
         ),
       }));
-      if (editingId === updated.id) setDraft((current) => ({ ...current, active: updated.active }));
-      showMessage(updated.active ? "Account reactivated." : "Account deactivated.");
+      if (editingId === updated.id)
+        setDraft((current) => ({ ...current, active: updated.active }));
+      showMessage(
+        updated.active ? "Account reactivated." : "Account deactivated.",
+      );
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to update account status.";
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Unable to update account status.";
       setActionError(message);
       showMessage(message);
     } finally {
@@ -128,25 +145,34 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-semibold">Financial accounts</h2>
         <div className="flex flex-wrap gap-2">
-          <Link href="/finance/settings" className={`${settingsButton} border-card-border`}>
-            <ArrowLeftIcon className="h-4 w-4" aria-hidden="true" />
-            Finance settings
-          </Link>
-          <button
-            type="button"
-            className={`${settingsButton} border-blue-500/40`}
-            disabled={busy || loading}
-            onClick={() => {
-              reset();
-              setModalOpen(true);
-            }}
-          >
-            <PlusIcon className="h-4 w-4" aria-hidden="true" />
-            New account
-          </button>
+          <Can capability="finance.settings">
+            <Link
+              href="/finance/settings"
+              className={`${settingsButton} border-card-border`}
+            >
+              <ArrowLeftIcon className="h-4 w-4" aria-hidden="true" />
+              Finance settings
+            </Link>
+          </Can>
+          <Can capability="finance.settings">
+            <button
+              type="button"
+              className={`${settingsButton} border-blue-500/40`}
+              disabled={busy || loading}
+              onClick={() => {
+                reset();
+                setModalOpen(true);
+              }}
+            >
+              <PlusIcon className="h-4 w-4" aria-hidden="true" />
+              New account
+            </button>
+          </Can>
         </div>
       </div>
-      {balances.error && <FinanceLoadError error={balances.error} retry={balances.retry} />}
+      {balances.error && (
+        <FinanceLoadError error={balances.error} retry={balances.retry} />
+      )}
       {error && <FinanceLoadError error={error} retry={retry} />}
       {actionError && !modalOpen && (
         <p
@@ -181,7 +207,9 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
                   maxLength={100}
                   required
                   autoComplete="off"
-                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, name: event.target.value })
+                  }
                 />
               </label>
               <label className="block space-y-2">
@@ -190,7 +218,10 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
                   className={fieldClass}
                   value={draft.type}
                   onChange={(event) =>
-                    setDraft({ ...draft, type: event.target.value as AccountType })
+                    setDraft({
+                      ...draft,
+                      type: event.target.value as AccountType,
+                    })
                   }
                 >
                   {Object.entries(ACCOUNT_TYPES).map(([value, label]) => (
@@ -205,7 +236,9 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
                 <select
                   className={fieldClass}
                   value={draft.currency}
-                  onChange={(event) => setDraft({ ...draft, currency: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, currency: event.target.value })
+                  }
                 >
                   {currencies.map((currency) => (
                     <option key={currency} value={currency}>
@@ -216,7 +249,8 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
               </label>
               <label className="block space-y-2">
                 <span className="text-sm font-medium">
-                  Masked identifier <span className="font-normal text-gray-500">(optional)</span>
+                  Masked identifier{" "}
+                  <span className="font-normal text-gray-500">(optional)</span>
                 </span>
                 <input
                   className={fieldClass}
@@ -224,7 +258,9 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
                   maxLength={32}
                   autoComplete="off"
                   placeholder="**** 1234"
-                  onChange={(event) => setDraft({ ...draft, maskedIdentifier: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, maskedIdentifier: event.target.value })
+                  }
                 />
                 <span className="block text-xs text-gray-500">
                   Last four characters only, with optional masking symbols.
@@ -234,14 +270,23 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
                 <input
                   type="checkbox"
                   checked={draft.active}
-                  onChange={(event) => setDraft({ ...draft, active: event.target.checked })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, active: event.target.checked })
+                  }
                 />
                 Active
               </label>
               <div className="mt-auto flex flex-wrap gap-2">
-                <button type="submit" className={`${settingsButton} border-blue-500/40`}>
+                <button
+                  type="submit"
+                  className={`${settingsButton} border-blue-500/40`}
+                >
                   <CheckIcon className="h-4 w-4" aria-hidden="true" />
-                  {busy ? "Saving…" : editingId === null ? "Create account" : "Save account"}
+                  {busy
+                    ? "Saving…"
+                    : editingId === null
+                      ? "Create account"
+                      : "Save account"}
                 </button>
                 <button
                   type="button"
@@ -257,7 +302,9 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
         </TaskModal>
         <section className="space-y-4 min-w-0" aria-label="Account list">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-lg font-semibold">Your accounts ({accounts.length})</h3>
+            <h3 className="text-lg font-semibold">
+              Your accounts ({accounts.length})
+            </h3>
             <label className="flex items-center gap-2 text-sm">
               Show
               <select
@@ -285,15 +332,24 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
           )}
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {accounts.map((account) => (
-              <article key={account.id} className="card flex min-w-0 flex-col gap-4">
+              <article
+                key={account.id}
+                className="card flex min-w-0 flex-col gap-4"
+              >
                 <div className="flex items-start justify-between gap-3">
-                  <h4 className="min-w-0 break-words text-lg font-semibold">{account.name}</h4>
+                  <h4 className="min-w-0 break-words text-lg font-semibold">
+                    {account.name}
+                  </h4>
                   <FinanceStatus active={account.active} />
                 </div>
                 {balances.data?.balances
                   .filter((row) => row.id === account.id)
                   .map((balance) => (
-                    <BalanceControl key={balance.id} balance={balance} onSaved={balances.retry} />
+                    <BalanceControl
+                      key={balance.id}
+                      balance={balance}
+                      onSaved={balances.retry}
+                    />
                   ))}
                 <dl className="grid grid-cols-2 gap-4 text-sm">
                   <div>
@@ -306,31 +362,38 @@ export default function AccountsManager({ currencies }: { currencies: string[] }
                   </div>
                   <div className="col-span-2">
                     <dt className="text-gray-500">Masked identifier</dt>
-                    <dd className="mt-1">{account.maskedIdentifier || "Not provided"}</dd>
+                    <dd className="mt-1">
+                      {account.maskedIdentifier || "Not provided"}
+                    </dd>
                   </div>
                 </dl>
                 <div className="mt-auto flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className={`${settingsButton} border-sky-500/40`}
-                    aria-label={`Edit ${account.name}`}
-                    onClick={() => {
-                      setEditingId(account.id);
-                      setDraft({
-                        name: account.name,
-                        type: account.type,
-                        currency: account.currency,
-                        maskedIdentifier: account.maskedIdentifier ?? "",
-                        active: account.active,
-                      });
-                      setActionError("");
-                      setModalOpen(true);
-                    }}
-                  >
-                    <PencilSquareIcon className="h-4 w-4" aria-hidden="true" />
-                    Edit
-                  </button>
+                  <Can capability="finance.settings">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className={`${settingsButton} border-sky-500/40`}
+                      aria-label={`Edit ${account.name}`}
+                      onClick={() => {
+                        setEditingId(account.id);
+                        setDraft({
+                          name: account.name,
+                          type: account.type,
+                          currency: account.currency,
+                          maskedIdentifier: account.maskedIdentifier ?? "",
+                          active: account.active,
+                        });
+                        setActionError("");
+                        setModalOpen(true);
+                      }}
+                    >
+                      <PencilSquareIcon
+                        className="h-4 w-4"
+                        aria-hidden="true"
+                      />
+                      Edit
+                    </button>
+                  </Can>
                   <button
                     type="button"
                     disabled={busy}

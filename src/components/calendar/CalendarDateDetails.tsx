@@ -1,12 +1,23 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarDaysIcon, LinkIcon, PlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
-import { occasionHref, type OccasionDetails, type OccasionKind } from "@/lib/calendar-annual";
+import {
+  CalendarDaysIcon,
+  LinkIcon,
+  PlusIcon,
+  XMarkIcon,
+} from "@heroicons/react/24/outline";
+import {
+  occasionHref,
+  type OccasionDetails,
+  type OccasionKind,
+} from "@/lib/calendar-annual";
 import { workRead } from "@/lib/work-management/client";
 import { STATUS_LABELS, type WorkResults } from "@/lib/work-management/types";
-const input = "mt-1 w-full min-w-0 rounded-lg border border-card-border bg-card-bg p-3 text-sm";
+const input =
+  "mt-1 w-full min-w-0 rounded-lg border border-card-border bg-card-bg p-3 text-sm";
 const button =
   "inline-flex items-center justify-center gap-2 rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50";
 export default function CalendarDateDetails({ kind }: { kind: OccasionKind }) {
@@ -32,7 +43,8 @@ export default function CalendarDateDetails({ kind }: { kind: OccasionKind }) {
       );
       if (generation.current.value === version) setData(result);
     } catch (error) {
-      if (generation.current.value === version) setError((error as Error).message);
+      if (generation.current.value === version)
+        setError((error as Error).message);
     }
   }, [url, date]);
   useEffect(() => {
@@ -47,7 +59,9 @@ export default function CalendarDateDetails({ kind }: { kind: OccasionKind }) {
     let active = true;
     setChoiceError("");
     const timer = setTimeout(() => {
-      void workRead<WorkResults>(`/api/work-items?q=${encodeURIComponent(search)}`)
+      void workRead<WorkResults>(
+        `/api/work-items?q=${encodeURIComponent(search)}`,
+      )
         .then((result) => {
           if (active) setChoices(result);
         })
@@ -71,7 +85,8 @@ export default function CalendarDateDetails({ kind }: { kind: OccasionKind }) {
         body: JSON.stringify({ date: data.date, todoId: task }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Unable to update task links.");
+      if (!response.ok)
+        throw new Error(result.error || "Unable to update task links.");
       setTodoId("");
       await load();
     } catch (error) {
@@ -109,7 +124,10 @@ export default function CalendarDateDetails({ kind }: { kind: OccasionKind }) {
       {data && (
         <>
           <article className="overflow-hidden rounded-2xl border border-card-border bg-card-bg">
-            <header className="p-5 sm:p-8" style={{ backgroundColor: `${data.color}10` }}>
+            <header
+              className="p-5 sm:p-8"
+              style={{ backgroundColor: `${data.color}10` }}
+            >
               <span
                 className="inline-flex rounded-full border px-3 py-1 text-xs font-medium"
                 style={{ color: data.color, borderColor: `${data.color}60` }}
@@ -138,7 +156,9 @@ export default function CalendarDateDetails({ kind }: { kind: OccasionKind }) {
                 </p>
               </div>
               {data.sourceName && data.sourceName !== data.title && (
-                <p className="mt-4 text-sm text-muted">Based on {data.sourceName}</p>
+                <p className="mt-4 text-sm text-muted">
+                  Based on {data.sourceName}
+                </p>
               )}
             </header>
           </article>
@@ -147,14 +167,21 @@ export default function CalendarDateDetails({ kind }: { kind: OccasionKind }) {
             className="space-y-4 rounded-xl border border-card-border bg-card-bg p-5"
           >
             <header className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold">Linked tasks ({data.tasks.length})</h2>
-              <Link href={capture} className={`${button} border-blue-500/50 text-blue-300`}>
+              <h2 className="text-lg font-semibold">
+                Linked tasks ({data.tasks.length})
+              </h2>
+              <Link
+                href={capture}
+                className={`${button} border-blue-500/50 text-blue-300`}
+              >
                 <PlusIcon className="h-4 w-4" aria-hidden="true" />
                 New task
               </Link>
             </header>
             {data.tasks.length === 0 && (
-              <p className="text-sm text-muted">No tasks linked to this occurrence.</p>
+              <p className="text-sm text-muted">
+                No tasks linked to this occurrence.
+              </p>
             )}
             <ul className="space-y-3">
               {data.tasks.map((task) => (
@@ -173,16 +200,18 @@ export default function CalendarDateDetails({ kind }: { kind: OccasionKind }) {
                       {task.reference} · {STATUS_LABELS[task.status]}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`Unlink ${task.title}`}
-                    disabled={busy}
-                    className={button}
-                    onClick={() => void link(task.id, true)}
-                  >
-                    <XMarkIcon className="h-4 w-4" aria-hidden="true" />
-                    Unlink
-                  </button>
+                  <Can capability="calendar.update">
+                    <button
+                      type="button"
+                      aria-label={`Unlink ${task.title}`}
+                      disabled={busy}
+                      className={button}
+                      onClick={() => void link(task.id, true)}
+                    >
+                      <XMarkIcon className="h-4 w-4" aria-hidden="true" />
+                      Unlink
+                    </button>
+                  </Can>
                 </li>
               ))}
             </ul>
@@ -215,7 +244,9 @@ export default function CalendarDateDetails({ kind }: { kind: OccasionKind }) {
                 >
                   <option value="">Choose a task</option>
                   {choices?.items
-                    .filter((task) => !data.tasks.some((link) => link.id === task.id))
+                    .filter(
+                      (task) => !data.tasks.some((link) => link.id === task.id),
+                    )
                     .map((task) => (
                       <option key={task.id} value={task.id}>
                         {task.reference} · {task.title}

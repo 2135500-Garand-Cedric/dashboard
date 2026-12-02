@@ -39,7 +39,10 @@ export default function AccountForm({
       .then((value: Data) => {
         setData(value);
         setName(value.actor.name ?? "");
-        setZone(value.actor.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+        setZone(
+          value.actor.timeZone ||
+            Intl.DateTimeFormat().resolvedOptions().timeZone,
+        );
       })
       .catch((error) => {
         if (!controller.signal.aborted) setError(error.message);
@@ -53,11 +56,16 @@ export default function AccountForm({
       const response = await fetch(setup ? "/api/onboarding" : "/api/account", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "profile", name, timeZone: zone, choice }),
+        body: JSON.stringify({
+          action: "profile",
+          name,
+          timeZone: zone,
+          choice,
+        }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
-      if (setup) window.location.assign("/japanese/practice");
+      if (setup) window.location.assign("/");
       else {
         showMessage("Account saved.");
         router.refresh();
@@ -78,7 +86,8 @@ export default function AccountForm({
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
-      if (action === "link") await signIn(provider, { callbackUrl: "/settings/account" });
+      if (action === "link")
+        await signIn(provider, { callbackUrl: "/settings/account" });
       else {
         const channel = new BroadcastChannel("dashboard-auth");
         channel.postMessage("changed");
@@ -86,7 +95,11 @@ export default function AccountForm({
         window.location.replace("/signin");
       }
     } catch (error) {
-      showMessage(error instanceof Error ? error.message : "Unable to update sign-in methods.");
+      showMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to update sign-in methods.",
+      );
     } finally {
       setBusy(false);
     }
@@ -122,9 +135,12 @@ export default function AccountForm({
         </button>
       </header>
       {accessDenied && (
-        <p role="alert" className="rounded-lg border border-amber-500/40 p-4 text-amber-200">
-          This page is not available for your account. Contact the person who invited you if you
-          need access.
+        <p
+          role="alert"
+          className="rounded-lg border border-amber-500/40 p-4 text-amber-200"
+        >
+          This page is not available for your account. Contact the person who
+          invited you if you need access.
         </p>
       )}
       {error && (
@@ -240,7 +256,8 @@ export default function AccountForm({
             </button>
             {setup && busy && (
               <p role="status">
-                Copying your vocabulary. Keep this page open; retrying will not create duplicates.
+                Copying your vocabulary. Keep this page open; retrying will not
+                create duplicates.
               </p>
             )}
           </form>
@@ -248,11 +265,17 @@ export default function AccountForm({
             <section className="card space-y-4">
               <h2 className="text-lg font-semibold">Sign-in methods</h2>
               {data.providers.map((provider) => {
-                const linked = data.accounts.some((a) => a.provider === provider);
+                const linked = data.accounts.some(
+                  (a) => a.provider === provider,
+                );
                 return (
-                  <div key={provider} className="flex items-center justify-between gap-3">
+                  <div
+                    key={provider}
+                    className="flex items-center justify-between gap-3"
+                  >
                     <span>
-                      {provider === "github" ? "GitHub" : "Google"} {linked && "· Connected"}
+                      {provider === "github" ? "GitHub" : "Google"}{" "}
+                      {linked && "· Connected"}
                     </span>
                     <button
                       disabled={
@@ -261,7 +284,9 @@ export default function AccountForm({
                         (data.actor.role === "OWNER" && provider === "github")
                       }
                       className="rounded-lg border border-card-border px-3 py-2 disabled:opacity-40"
-                      onClick={() => method(provider, linked ? "unlink" : "link")}
+                      onClick={() =>
+                        method(provider, linked ? "unlink" : "link")
+                      }
                     >
                       {linked ? "Disconnect" : "Connect"}
                     </button>

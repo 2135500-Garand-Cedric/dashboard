@@ -72,11 +72,13 @@ async function main() {
     (await prisma.financialDeductionType.count({ where: { userId: 1 } })) === 0
   ) {
     await prisma.financialDeductionType.createMany({
-      data: ["Income tax", "QPP/CPP", "EI", "QPIP", "Other deductions"].map((name) => ({
-        userId: 1,
-        name,
-        normalizedName: name.toLocaleLowerCase("en-CA"),
-      })),
+      data: ["Income tax", "QPP/CPP", "EI", "QPIP", "Other deductions"].map(
+        (name) => ({
+          userId: 1,
+          name,
+          normalizedName: name.toLocaleLowerCase("en-CA"),
+        }),
+      ),
       skipDuplicates: true,
     });
   }
@@ -130,19 +132,33 @@ async function main() {
     { name: "Personal", color: "#22c55e" },
   ]) {
     await prisma.activityType.upsert({
-      where: { name: activityType.name },
+      where: { userId_name: { userId: user.id, name: activityType.name } },
       update: {},
-      create: activityType,
+      create: { ...activityType, userId: user.id },
     });
   }
 
   const quests = [];
   for (const questData of [
     { title: "Review five Japanese words", type: "daily", xp: 40, coins: 10 },
-    { title: "Complete one practice session", type: "daily", xp: 60, coins: 15 },
-    { title: "Finish three dashboard tasks", type: "weekly", xp: 150, coins: 40 },
+    {
+      title: "Complete one practice session",
+      type: "daily",
+      xp: 60,
+      coins: 15,
+    },
+    {
+      title: "Finish three dashboard tasks",
+      type: "weekly",
+      xp: 150,
+      coins: 40,
+    },
   ]) {
-    const quest = await findOrCreate(prisma.quest, { title: questData.title }, questData);
+    const quest = await findOrCreate(
+      prisma.quest,
+      { title: questData.title },
+      questData,
+    );
     quests.push(quest);
   }
 
@@ -168,19 +184,22 @@ async function main() {
   const todoData = [
     {
       title: "Review Japanese vocabulary",
-      description: "Review the new words and mark the difficult ones for another pass.",
+      description:
+        "Review the new words and mark the difficult ones for another pass.",
       status: "IN_PROGRESS",
       priority: 1,
     },
     {
       title: "Plan next week's goals",
-      description: "Choose a few realistic goals for Japanese practice and personal projects.",
+      description:
+        "Choose a few realistic goals for Japanese practice and personal projects.",
       status: "TODO",
       priority: 2,
     },
     {
       title: "Set up the dashboard database",
-      description: "Create the local database and verify the main dashboard workflows.",
+      description:
+        "Create the local database and verify the main dashboard workflows.",
       status: "DONE",
       priority: 3,
     },
@@ -384,7 +403,9 @@ async function main() {
       await ensureActivityVocab(
         index + 1,
         word.id,
-        index === 4 && word.categoryId !== categories.Kanji.id ? "WEAK" : statuses[index],
+        index === 4 && word.categoryId !== categories.Kanji.id
+          ? "WEAK"
+          : statuses[index],
       );
     }
   }
@@ -427,16 +448,44 @@ async function main() {
       },
     });
 
-    for (const [index, status] of ["PERFECT", "GOOD", "WEAK", "GOOD", "PERFECT"].entries()) {
+    for (const [index, status] of [
+      "PERFECT",
+      "GOOD",
+      "WEAK",
+      "GOOD",
+      "PERFECT",
+    ].entries()) {
       await ensureVerbActivityVocab(index + 1, verbForm.id, status);
     }
   }
 
-  const practiceDates = [daysFromNow(0, 8), daysFromNow(0, 13), daysFromNow(-2, 19)];
+  const practiceDates = [
+    daysFromNow(0, 8),
+    daysFromNow(0, 13),
+    daysFromNow(-2, 19),
+  ];
   const practiceData = [
-    { activityId: 1, wordCount: 8, perfectCount: 5, goodCount: 2, weakCount: 1 },
-    { activityId: 5, wordCount: 6, perfectCount: 3, goodCount: 2, weakCount: 1 },
-    { activityId: 3, wordCount: 10, perfectCount: 7, goodCount: 2, weakCount: 1 },
+    {
+      activityId: 1,
+      wordCount: 8,
+      perfectCount: 5,
+      goodCount: 2,
+      weakCount: 1,
+    },
+    {
+      activityId: 5,
+      wordCount: 6,
+      perfectCount: 3,
+      goodCount: 2,
+      weakCount: 1,
+    },
+    {
+      activityId: 3,
+      wordCount: 10,
+      perfectCount: 7,
+      goodCount: 2,
+      weakCount: 1,
+    },
   ];
 
   for (let index = 0; index < practiceData.length; index += 1) {
@@ -444,12 +493,20 @@ async function main() {
     const existing = await prisma.practice.findFirst({
       where: { activityId: data.activityId, date: practiceDates[index] },
     });
-    if (!existing) await prisma.practice.create({ data: { ...data, date: practiceDates[index] } });
+    if (!existing)
+      await prisma.practice.create({
+        data: { ...data, date: practiceDates[index] },
+      });
   }
 
   if (process.env.NODE_ENV === "development") {
     await require("./seed-calendar-demo")(prisma, user);
-    await require("./seed-statistics-demo")(prisma, user, categories, activities);
+    await require("./seed-statistics-demo")(
+      prisma,
+      user,
+      categories,
+      activities,
+    );
   }
 
   console.log(`Seed complete for ${user.email} (user id ${user.id}).`);

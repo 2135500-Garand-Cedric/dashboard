@@ -1,4 +1,5 @@
 "use client";
+import Can from "@/components/accounts/Can";
 import { useDateTime } from "@/context/SettingsContext";
 import FilterPanel from "@/components/shared/FilterPanel";
 import { useViewState } from "@/context/ViewStateContext";
@@ -26,7 +27,10 @@ import TaskModal from "@/components/shared/TaskModal";
 import EventForm from "@/components/calendar/EventForm";
 import CalendarAgenda from "@/components/calendar/CalendarAgenda";
 import MobileMonth from "@/components/calendar/MobileMonth";
-import { calendarAppearance, calendarItemTiming } from "@/lib/work-management/calendar-display";
+import {
+  calendarAppearance,
+  calendarItemTiming,
+} from "@/lib/work-management/calendar-display";
 import ActivityTypeSettings from "@/components/calendar/ActivityTypeSettings";
 const button =
   "scroll-mt-24 rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50";
@@ -40,7 +44,13 @@ const allLayers = [
   ["birthdays", "✧ Birthdays"],
 ];
 const defaultLayers = allLayers.map(([key]) => key);
-type Move = { id: number; revision: number; title: string; date: string; endDate: string };
+type Move = {
+  id: number;
+  revision: number;
+  title: string;
+  date: string;
+  endDate: string;
+};
 export default function EventsPage() {
   const { describeWorkDate } = useDateTime();
   const { timeZone } = useSettings();
@@ -51,13 +61,20 @@ export default function EventsPage() {
     eventEditor = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState(() => {
     const now = new Date(),
-      start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) - 7 * 86400000),
-      end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) + 7 * 86400000);
+      start = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) - 7 * 86400000,
+      ),
+      end = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) + 7 * 86400000,
+      );
     return { start: start.toISOString(), end: end.toISOString() };
   });
   const [data, setData] = useState<CalendarFeed | null>(null),
     [activityTypes, setActivityTypes] = useState<WorkActivityType[]>([]),
-    [layers, setLayers] = useViewState<string[]>("calendar:layers", defaultLayers),
+    [layers, setLayers] = useViewState<string[]>(
+      "calendar:layers",
+      defaultLayers,
+    ),
     [activityType, setActivityType] = useViewState("calendar:activityType", ""),
     [project, setProject] = useViewState("calendar:project", ""),
     [history, setHistory] = useViewState("calendar:history", false),
@@ -87,7 +104,10 @@ export default function EventsPage() {
       .catch((e) => setError(e.message));
     const query = new URLSearchParams(window.location.search);
     if (query.has("project")) setProject(query.get("project") || "");
-    if (query.get("new") === "session" && /^\d+$/.test(query.get("task") || "")) {
+    if (
+      query.get("new") === "session" &&
+      /^\d+$/.test(query.get("task") || "")
+    ) {
       void workRead<WorkTodo>(`/api/todos/${query.get("task")}`)
         .then((task) => {
           setInitialTask(task);
@@ -121,7 +141,8 @@ export default function EventsPage() {
   const datesSet = useCallback(
     (info: DatesSetArg) => {
       setRange((previous) =>
-        previous.start === info.start.toISOString() && previous.end === info.end.toISOString()
+        previous.start === info.start.toISOString() &&
+        previous.end === info.end.toISOString()
           ? previous
           : { start: info.start.toISOString(), end: info.end.toISOString() },
       );
@@ -154,7 +175,9 @@ export default function EventsPage() {
   useEffect(() => {
     if (move) dialog.current?.showModal();
   }, [move]);
-  const today = data ? localToday(new Date(), data.timeZone) : localToday(new Date(), timeZone),
+  const today = data
+      ? localToday(new Date(), data.timeZone)
+      : localToday(new Date(), timeZone),
     initialDate = `${get("calendar_currentYear", Number(today.slice(0, 4)))}-${String(get("calendar_currentMonth", Number(today.slice(5, 7)))).padStart(2, "0")}-01`;
   async function toggleCompleted(item: CalendarItem) {
     setSaving(true);
@@ -167,7 +190,9 @@ export default function EventsPage() {
       );
       setRefresh((value) => value + 1);
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Unable to save completion.");
+      setError(
+        error instanceof Error ? error.message : "Unable to save completion.",
+      );
     } finally {
       setSaving(false);
     }
@@ -179,21 +204,29 @@ export default function EventsPage() {
           <h1 className="text-2xl font-semibold">Calendar</h1>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setSettings(true)} className={button}>
-            Activity type settings
-          </button>
-          {!creating && (
+          <Can capability="calendar.settings">
             <button
               type="button"
-              onClick={() => {
-                setInitialTask(null);
-                setCreating(true);
-              }}
-              className={`${button} bg-blue-600 text-white`}
+              onClick={() => setSettings(true)}
+              className={button}
             >
-              New event
+              Activity type settings
             </button>
-          )}
+          </Can>
+          <Can capability="calendar.create">
+            {!creating && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInitialTask(null);
+                  setCreating(true);
+                }}
+                className={`${button} bg-blue-600 text-white`}
+              >
+                New event
+              </button>
+            )}
+          </Can>
         </div>
       </header>
       <FilterPanel
@@ -228,7 +261,9 @@ export default function EventsPage() {
                   checked={layers.includes(key)}
                   onChange={(e) => {
                     setLayers(
-                      e.target.checked ? [...layers, key] : layers.filter((item) => item !== key),
+                      e.target.checked
+                        ? [...layers, key]
+                        : layers.filter((item) => item !== key),
                     );
                     setPage(1);
                   }}
@@ -239,14 +274,16 @@ export default function EventsPage() {
           </div>
           <div className="flex flex-wrap items-center gap-4">
             <div className="w-full max-w-sm">
-              <ProjectPicker
-                label="Calendar project"
-                value={project}
-                onChange={(value) => {
-                  setProject(value);
-                  setPage(1);
-                }}
-              />
+              <Can capability="projects.read">
+                <ProjectPicker
+                  label="Calendar project"
+                  value={project}
+                  onChange={(value) => {
+                    setProject(value);
+                    setPage(1);
+                  }}
+                />
+              </Can>
             </div>
             <label className="text-sm">
               Activity type
@@ -287,7 +324,10 @@ export default function EventsPage() {
         </section>
       </FilterPanel>
       {error && (
-        <p role="alert" className="rounded-lg border border-rose-500/30 p-3 text-rose-500">
+        <p
+          role="alert"
+          className="rounded-lg border border-rose-500/30 p-3 text-rose-500"
+        >
           {error}
         </p>
       )}
@@ -346,7 +386,12 @@ export default function EventsPage() {
             >
               <FullCalendar
                 ref={calendar}
-                plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin, luxonPlugin]}
+                plugins={[
+                  dayGridPlugin,
+                  timeGridPlugin,
+                  interactionPlugin,
+                  luxonPlugin,
+                ]}
                 initialDate={savedDate || initialDate}
                 initialView={view}
                 timeZone={data.timeZone}
@@ -359,8 +404,16 @@ export default function EventsPage() {
                 dayMaxEvents={3}
                 eventDisplay="block"
                 displayEventTime={view !== "dayGridMonth"}
-                eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-                slotLabelFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
+                eventTimeFormat={{
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: false,
+                }}
+                slotLabelFormat={{
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: false,
+                }}
                 nextDayThreshold="00:00:00"
                 editable={false}
                 eventDrop={proposeMove}
@@ -384,22 +437,34 @@ export default function EventsPage() {
                         // the inner dot. Keep the outer accent in sync on edits.
                         node
                           ?.closest<HTMLElement>(".fc-event")
-                          ?.style.setProperty("border-left-color", style.color, "important");
+                          ?.style.setProperty(
+                            "border-left-color",
+                            style.color,
+                            "important",
+                          );
                       }}
                     >
                       {info.event.extendedProps.completed ? "✓ " : ""}
                       {style.historical ? "History · " : ""}
                       {style.symbol}{" "}
-                      {view !== "dayGridMonth" && info.timeText ? `${info.timeText} · ` : ""}
+                      {view !== "dayGridMonth" && info.timeText
+                        ? `${info.timeText} · `
+                        : ""}
                       {style.title}
                     </span>
                   );
                 }}
                 eventDidMount={(info) => {
-                  const item = data.items.find((item) => item.id === info.event.id);
+                  const item = data.items.find(
+                    (item) => item.id === info.event.id,
+                  );
                   const style = calendarAppearance(info.event);
                   const label = `${style.label} · ${style.title}${item ? ` · ${calendarItemTiming(item, data.timeZone)}` : ""}`;
-                  info.el.style.setProperty("border-left-color", style.color, "important");
+                  info.el.style.setProperty(
+                    "border-left-color",
+                    style.color,
+                    "important",
+                  );
                   info.el.title = label;
                   info.el.setAttribute("aria-label", label);
                 }}
@@ -426,7 +491,9 @@ export default function EventsPage() {
                   <Link
                     href={`/events/${event.id}`}
                     className="block space-y-1 rounded-lg border border-card-border border-l-4 p-3 transition-colors hover:bg-white/5"
-                    style={{ borderLeftColor: event.activityColor ?? "#3b82f6" }}
+                    style={{
+                      borderLeftColor: event.activityColor ?? "#3b82f6",
+                    }}
                   >
                     <span
                       className="flex items-center gap-2 text-xs"
@@ -444,7 +511,9 @@ export default function EventsPage() {
                       {event.completed ? "✓ " : ""}
                       {event.title}
                     </span>
-                    <span className="block text-xs text-gray-500">{eventTiming(event)}</span>
+                    <span className="block text-xs text-gray-500">
+                      {eventTiming(event)}
+                    </span>
                   </Link>
                 </li>
               ))}
@@ -460,7 +529,9 @@ export default function EventsPage() {
               </button>
               <button
                 type="button"
-                disabled={!data || data.tbdPage * data.tbdPageSize >= data.tbdTotal}
+                disabled={
+                  !data || data.tbdPage * data.tbdPageSize >= data.tbdTotal
+                }
                 onClick={() => setPage(page + 1)}
                 className={button}
               >
@@ -469,7 +540,9 @@ export default function EventsPage() {
             </div>
           </details>
         </div>
-        <aside className={`min-w-0 space-y-5 ${view === "dayGridMonth" ? "hidden md:block" : ""}`}>
+        <aside
+          className={`min-w-0 space-y-5 ${view === "dayGridMonth" ? "hidden md:block" : ""}`}
+        >
           <CalendarAgenda
             items={data?.items ?? null}
             timeZone={data?.timeZone || timeZone}
@@ -483,7 +556,9 @@ export default function EventsPage() {
         title="New event"
         busy={eventSaving}
         onClose={() =>
-          eventEditor.current?.querySelector<HTMLButtonElement>("[data-event-cancel]")?.click()
+          eventEditor.current
+            ?.querySelector<HTMLButtonElement>("[data-event-cancel]")
+            ?.click()
         }
       >
         <div ref={eventEditor}>
@@ -523,11 +598,21 @@ export default function EventsPage() {
           <h2 className="font-medium">Move only this work session?</h2>
           <p className="break-words">{move.title}</p>
           <p className="break-words text-sm">
-            {describeWorkDate({ date: null, at: move.date, timeZone: data!.timeZone })} →{" "}
-            {describeWorkDate({ date: null, at: move.endDate, timeZone: data!.timeZone })}
+            {describeWorkDate({
+              date: null,
+              at: move.date,
+              timeZone: data!.timeZone,
+            })}{" "}
+            →{" "}
+            {describeWorkDate({
+              date: null,
+              at: move.endDate,
+              timeZone: data!.timeZone,
+            })}
           </p>
           <p className="text-sm text-gray-500">
-            The task deadline, follow-up, other sessions and task status remain unchanged.
+            The task deadline, follow-up, other sessions and task status remain
+            unchanged.
           </p>
           {moveError && (
             <p role="alert" className="text-rose-500">
@@ -551,7 +636,9 @@ export default function EventsPage() {
                   setMove(null);
                   setRefresh((value) => value + 1);
                 } catch (e) {
-                  setMoveError(e instanceof Error ? e.message : "Unable to move session.");
+                  setMoveError(
+                    e instanceof Error ? e.message : "Unable to move session.",
+                  );
                 } finally {
                   setSaving(false);
                 }

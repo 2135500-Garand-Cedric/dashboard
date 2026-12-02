@@ -12,11 +12,19 @@ export class WorkValidationError extends Error {
 }
 export function workId(value: unknown): number {
   if (typeof value === "string" && /^\d+$/.test(value)) value = Number(value);
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 2147483647)
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    value > 2147483647
+  )
     throw new WorkValidationError("Choose a valid record.");
   return value;
 }
-export function workBody(value: unknown, allowed: string[]): Record<string, unknown> {
+export function workBody(
+  value: unknown,
+  allowed: string[],
+): Record<string, unknown> {
   if (
     !value ||
     typeof value !== "object" ||
@@ -33,19 +41,36 @@ export function workText(
   nullable = false,
 ): string | null {
   if (nullable && value === null) return null;
-  if (typeof value !== "string" || value.length > max || (!nullable && !value.trim()))
-    throw new WorkValidationError(`Enter a valid ${label} (${max} characters maximum).`);
+  if (
+    typeof value !== "string" ||
+    value.length > max ||
+    (!nullable && !value.trim())
+  )
+    throw new WorkValidationError(
+      `Enter a valid ${label} (${max} characters maximum).`,
+    );
   return nullable ? value : value.trim();
 }
 export function workInteger(value: unknown, label: string): number {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 2147483647)
-    throw new WorkValidationError(`Enter a nonnegative whole number for ${label}.`);
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > 2147483647
+  )
+    throw new WorkValidationError(
+      `Enter a nonnegative whole number for ${label}.`,
+    );
   return value;
 }
 export type WorkCommand = { requestKey: string; revision?: number };
 export function workCommand(request: Request, existing = true): WorkCommand {
   const requestKey = request.headers.get("Idempotency-Key") || "";
-  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(requestKey))
+  if (
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(
+      requestKey,
+    )
+  )
     throw new WorkValidationError(
       "A valid request identifier is required. Reload the page and try again.",
       428,
@@ -69,16 +94,27 @@ export async function workResponse(
     return await withUserTimeZone(async () =>
       NextResponse.json(await action(), {
         status,
-        headers: { "Cache-Control": "no-store", "X-App-Time-Zone": getAppTimeZone() },
+        headers: {
+          "Cache-Control": "no-store",
+          "X-App-Time-Zone": getAppTimeZone(),
+        },
       }),
     );
   } catch (error) {
+    if (error instanceof Error && "status" in error && error.status === 403)
+      return NextResponse.json(
+        { error: error.message },
+        { status: 403, headers: { "Cache-Control": "no-store" } },
+      );
     if (error instanceof WorkValidationError)
       return NextResponse.json(
         { error: error.message },
         {
           status: error.status,
-          headers: { "Cache-Control": "no-store", "X-App-Time-Zone": getAppTimeZone() },
+          headers: {
+            "Cache-Control": "no-store",
+            "X-App-Time-Zone": getAppTimeZone(),
+          },
         },
       );
     if (error instanceof SyntaxError)
@@ -86,7 +122,10 @@ export async function workResponse(
         { error: "Enter a valid request." },
         {
           status: 400,
-          headers: { "Cache-Control": "no-store", "X-App-Time-Zone": getAppTimeZone() },
+          headers: {
+            "Cache-Control": "no-store",
+            "X-App-Time-Zone": getAppTimeZone(),
+          },
         },
       );
     // Never log request bodies, Prisma errors/parameters, notes or contact data.
@@ -100,7 +139,10 @@ export async function workResponse(
       },
       {
         status: 500,
-        headers: { "Cache-Control": "no-store", "X-App-Time-Zone": getAppTimeZone() },
+        headers: {
+          "Cache-Control": "no-store",
+          "X-App-Time-Zone": getAppTimeZone(),
+        },
       },
     );
   }
