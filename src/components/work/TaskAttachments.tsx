@@ -14,7 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { createWorkWriter } from "@/lib/work-management/client";
+import { createWorkWriter, uploadWorkAttachment } from "@/lib/work-management/client";
 import type {
   SupportEditorHandle,
   SupportEditorState,
@@ -27,45 +27,7 @@ const drafts = new Map<
     string,
     { file: File; replacement: WorkAttachment | null }
   >(),
-  uploadKeys = new WeakMap<File, Map<string, string>>(),
   writer = createWorkWriter();
-async function upload(
-  basePath: string,
-  file: File,
-  previous: WorkAttachment | null,
-) {
-  const url = previous
-      ? `${basePath}/attachments/${previous.id}`
-      : `${basePath}/attachments`,
-    identity = `${url}:${previous?.revision ?? "new"}`;
-  let pending = uploadKeys.get(file);
-  if (!pending) {
-    pending = new Map();
-    uploadKeys.set(file, pending);
-  }
-  const key = pending.get(identity) ?? crypto.randomUUID();
-  pending.set(identity, key);
-  const form = new FormData();
-  form.set("file", file);
-  const response = await fetch(url, {
-    method: previous ? "PATCH" : "POST",
-    headers: {
-      "Idempotency-Key": key,
-      ...(previous ? { "If-Match": `"${previous.revision}"` } : {}),
-    },
-    body: form,
-  });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || data === null) {
-    if (!response.ok && response.status < 500) pending.delete(identity);
-    throw new Error(
-      data?.error ||
-        "The upload could not be confirmed. Try uploading again; the same request will be retried safely.",
-    );
-  }
-  pending.delete(identity);
-  return data as WorkAttachment;
-}
 const TaskAttachments = forwardRef<
   SupportEditorHandle,
   {
@@ -281,7 +243,7 @@ const TaskAttachments = forwardRef<
               disabled={busy}
               onClick={() =>
                 void perform(async () => {
-                  const result = await upload(basePath, file, replacement);
+                  const result = await uploadWorkAttachment(basePath, file, replacement);
                   discard();
                   setPreview(null);
                   setPage(1);

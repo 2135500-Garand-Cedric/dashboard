@@ -15,7 +15,7 @@ import type {
 export const routineOpenAIProfile = {
   provider: "openai",
   model: "gpt-6-luna",
-  maxInput: 12_000,
+  maxInput: 17_500,
   maxOutput: 512,
   timeoutMs: 8_000,
 } as const;

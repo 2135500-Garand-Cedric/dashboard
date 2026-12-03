@@ -18,6 +18,8 @@ export function assistantEvaluationFingerprint(root = process.cwd()) {
     "src/lib/knowledge/publications.ts",
     "src/lib/knowledge/server.ts",
     "src/lib/assistant/proposals.ts",
+    "src/lib/assistant/task-proposals.ts",
+    "src/lib/assistant/task-files.ts",
     "src/lib/work-management/task-foundation.ts",
     "src/lib/work-management/note-input.ts",
     "src/lib/notepad/input.ts",

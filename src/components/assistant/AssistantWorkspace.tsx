@@ -16,11 +16,13 @@ export default function AssistantWorkspace({
   owner,
   unavailable,
   knowledge,
+  canAttachTaskFiles,
 }: {
   canReadUsage: boolean;
   owner: boolean;
   unavailable: string | null;
   knowledge: boolean;
+  canAttachTaskFiles: boolean;
 }) {
   const [tab, setTab] = useViewState<"chat" | "usage">("assistant-tab", "chat");
   const viewingUsage = canReadUsage && tab === "usage";
@@ -50,7 +52,7 @@ export default function AssistantWorkspace({
       {viewingUsage ? (
         <UsagePanel />
       ) : owner ? (
-        <AssistantLiveChat unavailable={unavailable} knowledge={knowledge} />
+        <AssistantLiveChat unavailable={unavailable} knowledge={knowledge} canAttachTaskFiles={canAttachTaskFiles} />
       ) : (
         <p role="status">{unavailable}</p>
       )}

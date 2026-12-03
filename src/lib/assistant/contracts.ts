@@ -34,6 +34,13 @@ export type AssistantSourceLink = {
   reference: string;
   title: string;
   href: string;
+  taskFiles?:
+    | { mode: "attach" }
+    | {
+        mode: "show";
+        items: { id: number; name: string; image: boolean }[];
+        hasMore: boolean;
+      };
 };
 export type AssistantLiveTurnView = {
   key: string;
@@ -78,6 +85,9 @@ export type AssistantProposalKind =
   | "task-create"
   | "task-update"
   | "task-note"
+  | "task-people"
+  | "task-checklist-add"
+  | "task-checklist-check"
   | "task-deadline"
   | "task-followup"
   | "task-session"
@@ -111,3 +121,5 @@ export type AssistantProposalView = {
   resultHref: string | null;
   error: string | null;
 };
+
+export type AssistantChatProposal = AssistantProposalView & { requestKey: string };

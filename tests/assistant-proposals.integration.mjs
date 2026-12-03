@@ -296,6 +296,73 @@ test(
         1,
       );
 
+      const contact = await db.workContact.create({
+        data: { userId: member.id, name: "Task Contact", email: "not-needed@example.test" },
+      });
+      const people = await draft(member, "task-people", task.id, {
+        requester: contact.name,
+        affectedPeople: `#${contact.id}`,
+      });
+      assert.equal(people.after.requester, `Task Contact (#${contact.id})`);
+      assert.equal((await change(member, people.id, { action: "approve", version: 1 })).status, "APPLIED");
+      assert.equal((await db.todo.findUniqueOrThrow({ where: { id: task.id } })).requesterId, contact.id);
+      assert.equal(await db.todoAffectedContact.count({ where: { todoId: task.id, contactId: contact.id } }), 1);
+
+      const add = await draft(member, "task-checklist-add", task.id, { item: "Review photo" });
+      assert.equal(await db.subtask.count({ where: { todoId: task.id } }), 0);
+      assert.equal((await change(member, add.id, { action: "approve", version: 1 })).status, "APPLIED");
+      const item = await db.subtask.findFirstOrThrow({ where: { todoId: task.id } });
+      await assert.rejects(draft(member, "task-checklist-check", foreignTask.id, { item: `#${item.id}` }), { status: 404 });
+      const check = await draft(member, "task-checklist-check", task.id, { item: "Review photo" });
+      assert.equal((await change(member, check.id, { action: "approve", version: 1 })).status, "APPLIED");
+      assert.equal((await db.subtask.findUniqueOrThrow({ where: { id: item.id } })).done, true);
+
+      const photo = await db.workAttachment.create({
+        data: {
+          userId: owner.id,
+          todoId: saved[0].id,
+          originalName: "private-filename.png",
+          mimeType: "image/png",
+          byteSize: 64,
+          contentHash: "9".repeat(64),
+          storageKey: `${randomUUID()}.png`,
+        },
+      });
+      for (const attach of [true, false]) {
+        const key = randomUUID();
+        keys.push(key);
+        const fileTool = attach ? "prepare_task_file_attachment" : "show_task_files";
+        const result = await sendLiveMessage(owner, {
+          key,
+          message: attach ? `Attach my photo to TASK-${saved[0].id}` : `Show the photos for TASK-${saved[0].id}`,
+          ...(attach ? { attachFile: true } : {}),
+        }, signal, {
+          sources: ["tasks"],
+          provider: {
+            async generate(generation) {
+              assert.ok(!JSON.stringify(generation.exchanges).includes(photo.originalName));
+              assert.ok(!JSON.stringify(generation.exchanges).includes(photo.storageKey));
+              const step = generation.exchanges.length;
+              if (step === 0)
+                return { ...response, text: "", toolCalls: [{ id: "find", name: "find_tasks", arguments: { id: saved[0].id, query: null, detail: "summary" } }] };
+              if (step === 1)
+                return { ...response, text: "", toolCalls: [{ id: "files", name: fileTool, arguments: attach
+                  ? { target: "S1" }
+                  : { target: "S1", filename: null, imagesOnly: true, latestOnly: false },
+                }] };
+              assert.equal(JSON.parse(generation.exchanges.at(-1).outputJson).status, attach ? "awaiting_user_upload" : "displayed_in_chat");
+              return { ...response, text: "See the task file card [S2]." };
+            },
+          },
+        });
+        assert.equal(result.status, "SUCCEEDED");
+        assert.deepEqual(result.sources[0].taskFiles, attach
+          ? { mode: "attach" }
+          : { mode: "show", items: [{ id: photo.id, name: photo.originalName, image: true }], hasMore: false },
+        );
+        assert.equal(await db.workAttachment.count({ where: { todoId: saved[0].id } }), 1);
+      }
+
       const project = await db.workProject.create({
         data: { userId: member.id, name: "Target project" },
       });
@@ -410,6 +477,9 @@ test(
         where: { note: { userId: { in: userIds } } },
       });
       await db.workNote.deleteMany({ where: { userId: { in: userIds } } });
+      await db.workAttachment.deleteMany({ where: { todoId: { in: ownerTasks } } });
+      await db.subtask.deleteMany({ where: { todo: { userId: { in: userIds } } } });
+      await db.todoAffectedContact.deleteMany({ where: { todo: { userId: { in: userIds } } } });
       await db.todo.deleteMany({
         where: {
           OR: [{ userId: { in: userIds } }, { id: { in: ownerTasks } }],
@@ -419,6 +489,7 @@ test(
         where: { project: { userId: { in: userIds } } },
       });
       await db.workProject.deleteMany({ where: { userId: { in: userIds } } });
+      await db.workContact.deleteMany({ where: { userId: { in: userIds } } });
       await db.workMutationReceipt.deleteMany({
         where: { userId: { in: userIds } },
       });

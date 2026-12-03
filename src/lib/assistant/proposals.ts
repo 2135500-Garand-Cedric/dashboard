@@ -13,7 +13,12 @@ import {
 } from "@/lib/accounts/policy";
 import { APP_TIME_ZONE } from "@/lib/app-time-zone";
 import { runInTimeZone } from "@/lib/time-zone-context";
-import { createTodo, patchTodo } from "@/lib/work-management/server";
+import {
+  changeSubtask,
+  createSubtask,
+  createTodo,
+  patchTodo,
+} from "@/lib/work-management/server";
 import { taskMembership } from "@/lib/work-management/project-server";
 import { createNote as createTaskNote } from "@/lib/work-management/supporting";
 import { createNote as createNotepadNote } from "@/lib/notepad/server";
@@ -46,6 +51,11 @@ import {
   isCalendarProposal,
   type CalendarCommand,
 } from "./calendar-proposals";
+import {
+  inspectTaskDetailDraft,
+  isTaskDetailProposal,
+  type TaskDetailCommand,
+} from "./task-proposals";
 
 type DB = Prisma.TransactionClient;
 export type ProposalDraft = {
@@ -62,12 +72,15 @@ type Revisions = {
   linkedTask?: number;
   followUp?: number;
   article?: number;
+  checklist?: number;
+  people?: string;
 };
 type Stored = {
   targetId: number | null;
   values: AssistantProposalValues;
   revisions: Revisions;
   calendar?: CalendarCommand;
+  taskDetail?: TaskDetailCommand;
 };
 type Preview = Pick<AssistantProposalView, "target" | "before" | "after">;
 
@@ -76,6 +89,9 @@ const domainGrants = {
   "task-create": "work.create",
   "task-update": "work.update",
   "task-note": "work.update",
+  "task-people": "work.update",
+  "task-checklist-add": "work.update",
+  "task-checklist-check": "work.update",
   "task-deadline": "work.update",
   "task-followup": "work.update",
   "task-session": "work.schedule",
@@ -171,6 +187,8 @@ async function inspectDraft(
     return withDomainActor(actor, () =>
       inspectCalendarDraft(db, actor, { ...draft, kind }),
     );
+  if (isTaskDetailProposal(kind))
+    return inspectTaskDetailDraft(db, actor.id, draft.targetId, kind, draft.values);
   const values = valuesFor(draft);
   const task =
     draft.targetId === null
@@ -287,7 +305,12 @@ async function authorize(
 ) {
   const stamp = await assertWriteAccess(
     db,
-    ["assistant.use", "assistant.actions", domainGrants[kind]],
+    [
+      "assistant.use",
+      "assistant.actions",
+      domainGrants[kind],
+      ...(kind === "task-people" ? ["people.read" as const] : []),
+    ],
     actor,
   );
   const policy = await readPolicy(db);
@@ -414,6 +437,8 @@ function sameRevisions(original: Revisions, current: Revisions) {
     "linkedTask",
     "followUp",
     "article",
+    "checklist",
+    "people",
   ] as const;
   if (keys.some((key) => original[key] !== current[key]))
     throw new AccessError(failureMessages.stale, 409);
@@ -456,6 +481,21 @@ async function apply(
       return `/todos/${result.id}`;
     }
     const targetId = args.targetId!;
+    if (args.taskDetail) {
+      const detail = args.taskDetail;
+      if (detail.kind === "people") {
+        const { requesterId, affectedContactIds } = detail;
+        await patchTodo(targetId, {
+          ...(requesterId === undefined ? {} : { requesterId }),
+          ...(affectedContactIds === undefined ? {} : { affectedContactIds }),
+        }, command);
+      } else if (detail.kind === "checklist-add") {
+        await createSubtask(targetId, { title: detail.title }, command);
+      } else {
+        await changeSubtask(detail.id, { done: true }, { ...command, revision: detail.revision });
+      }
+      return `/todos/${targetId}`;
+    }
     if (kind === "task-note") {
       await createTaskNote(
         targetId,

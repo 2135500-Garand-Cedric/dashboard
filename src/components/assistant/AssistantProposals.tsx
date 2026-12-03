@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   fieldClass,
   primaryButton,
@@ -9,6 +9,7 @@ import {
 } from "@/components/finance/shared";
 import { WORK_PRIORITIES, WORK_STATUSES } from "@/lib/work-management/types";
 import type {
+  AssistantChatProposal,
   AssistantProposalKind,
   AssistantProposalValues,
   AssistantProposalView,
@@ -19,6 +20,9 @@ const titles: Record<AssistantProposalKind, string> = {
   "task-create": "Create task",
   "task-update": "Update task",
   "task-note": "Add task note",
+  "task-people": "Update task people",
+  "task-checklist-add": "Add checklist item",
+  "task-checklist-check": "Check off checklist item",
   "task-deadline": "Set task deadline",
   "task-followup": "Schedule task follow-up",
   "task-session": "Schedule work session",
@@ -36,6 +40,9 @@ const labels: Record<string, string> = {
   projectId: "Project",
   stageId: "Stage",
   body: "Note",
+  requester: "Requester",
+  affectedPeople: "Affected people (one contact name or #ID per line)",
+  item: "Checklist item",
   timingKind: "Timing",
   date: "Date",
   start: "Start",
@@ -73,50 +80,67 @@ const calendarChoices: Record<string, Record<string, string>> = {
   },
 };
 
-export default function AssistantProposals({ revision }: { revision: number }) {
-  const [rows, setRows] = useState<AssistantProposalView[]>([]);
+export function useAssistantProposals(revision: number) {
+  const [rows, setRows] = useState<AssistantChatProposal[]>([]);
   const [error, setError] = useState<string>();
   const [refresh, setRefresh] = useState(0);
+  const loadVersion = useRef(0);
   useEffect(() => {
     let active = true;
-    assistantFetch<{ proposals: AssistantProposalView[] }>("/proposals").then(
+    const version = ++loadVersion.current;
+    assistantFetch<{ proposals: AssistantChatProposal[] }>("/proposals").then(
       ({ proposals }) => {
-        if (active) {
+        if (active && version === loadVersion.current) {
           setRows(proposals);
           setError(undefined);
         }
       },
       (failure: Error) => {
-        if (active) setError(failure.message);
+        if (active && version === loadVersion.current) setError(failure.message);
       },
     );
     return () => {
       active = false;
     };
   }, [revision, refresh]);
-  if (!rows.length && !error) return null;
+
+  function update(id: string, next: AssistantProposalView) {
+    loadVersion.current++;
+    setRows((current) =>
+      current.map((row) => row.id === id ? { ...next, requestKey: row.requestKey } : row),
+    );
+    reload();
+  }
+
+  function reload() {
+    setRefresh((value) => value + 1);
+  }
+
+  function clear() {
+    loadVersion.current++;
+    setRows([]);
+    setError(undefined);
+  }
+
+  return { rows, error, update, reload, clear };
+}
+
+export default function AssistantProposals({ rows, update, reload }: {
+  rows: AssistantChatProposal[];
+  update: (id: string, next: AssistantProposalView) => void;
+  reload: () => void;
+}) {
+  if (!rows.length) return null;
   return (
-    <section className="space-y-3">
-      <h2 className="text-lg font-semibold">Proposed actions</h2>
-      <p className="text-sm text-foreground/65">
-        Review and approve each action separately. Each approval saves that
-        action.
-      </p>
-      {error && <p role="alert">{error}</p>}
-      <div className="grid gap-3">
-        {rows.map((row) => (
-          <ProposalCard
-            key={row.id}
-            row={row}
-            update={(next) =>
-              setRows((current) =>
-                current.map((item) => (item.id === row.id ? next : item)),
-              )
-            }
-            reload={() => setRefresh((value) => value + 1)}
-          />
-        ))}
-      </div>
+    <section aria-label="Proposed actions" className="grid gap-3">
+      {rows.map((row) => (
+        <ProposalCard
+          key={row.id}
+          row={row}
+          update={(next) => update(row.id, next)}
+          reload={reload}
+        />
+      ))}
     </section>
   );
 }
@@ -203,7 +227,7 @@ function ProposalCard({
                   ? " ID"
                   : ""}
               </span>
-              {key === "body" || key === "description" ? (
+              {["body", "description", "affectedPeople"].includes(key) ? (
                 <textarea
                   className={fieldClass}
                   rows={3}

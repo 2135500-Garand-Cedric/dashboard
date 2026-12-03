@@ -75,11 +75,17 @@ import {
   selectedKnowledge,
   type SelectedKnowledge,
 } from "./knowledge-sources";
+import {
+  assistantTaskFileTools,
+  isTaskFileTool,
+  resolveTaskFileCard,
+  storedTaskFiles,
+} from "./task-files";
 
 const feature = "live-chat";
 const knowledgeFeature = "knowledge-draft";
 const liveFeatures = [feature, knowledgeFeature];
-const promptVersion = "phase4-calendar-v1";
+const promptVersion = "task-tools-v1";
 const leaseMs = 60_000;
 const retentionMs = 30 * 86400_000;
 const historyLimit = 30;
@@ -136,7 +142,14 @@ function storedSources(value: Prisma.JsonValue): AssistantSourceLink[] {
       /^\/events\/(holidays|birthdays)\/[1-9]\d*\?date=\d{4}-\d{2}-\d{2}$/.test(
         item.href,
       ))
-      ? [{ reference: item.reference, title: item.title, href: item.href }]
+      ? [{
+          reference: item.reference,
+          title: item.title,
+          href: item.href,
+          ...(/^\/todos\/[1-9]\d*$/.test(item.href) && item.taskFiles
+            ? { taskFiles: storedTaskFiles(item.taskFiles) }
+            : {}),
+        }]
       : [],
   );
 }
@@ -189,7 +202,7 @@ async function existingView(
 }
 
 function inputMessage(body: unknown) {
-  const fields = allowedFields(body, ["key", "message", "mode", "selection"]);
+  const fields = allowedFields(body, ["key", "message", "mode", "selection", "attachFile"]);
   const key = assistantKey(fields.key);
   const message =
     typeof fields.message === "string" ? fields.message.trim() : "";
@@ -205,6 +218,8 @@ function inputMessage(body: unknown) {
       "Use Knowledge draft mode for an article excerpt.",
       400,
     );
+  if (fields.attachFile !== undefined && (fields.attachFile !== true || fields.mode === "knowledge"))
+    throw new AccessError("Use Chat to choose a task for your file.", 400);
   const selection = parseKnowledgeSelection(fields.selection);
   return fields.mode === "knowledge"
     ? {
@@ -218,8 +233,9 @@ function inputMessage(body: unknown) {
         key,
         message,
         selection: null,
+        attachFile: fields.attachFile === true,
         feature,
-        hash: digest([feature, message]),
+        hash: digest(fields.attachFile ? [feature, message, true] : [feature, message]),
       };
 }
 
@@ -487,7 +503,7 @@ function prepareReply(
     return null;
   return {
     text,
-    sources: sources.filter(({ reference }) => references.has(reference)),
+    sources: sources.filter(({ reference, taskFiles }) => taskFiles || references.has(reference)),
   };
 }
 
@@ -654,6 +670,8 @@ function instructions(actor: Actor, now: Date) {
     "Ask for missing calendar dates, times, session duration or end, and for an earlier/later choice when clocks repeat. Ask for existing recurring edit scope unless the user already chose one. Never guess either choice. Use ISO local times and default to the account timezone. Holiday and birthday dates are informational.",
     "Action tools only prepare editable proposals. Tell the user to review and approve each draft separately. Never claim a write occurred.",
     "Resolve existing tasks and projects with exact source references. Ask when lookup results could identify multiple targets. Do not guess a target or stage.",
+    "Request only the relevant task detail. If description has nextDescriptionOffset, use it to read more or explain the limit. Never replace unseen description text when asked to edit existing wording.",
+    "For task files, look up the task with summary detail. Use show_task_files to display saved files and prepare_task_file_attachment for an upload. The dashboard handles file contents and the user confirms uploads. Identify files by filename hints or type. Cite the file card reference.",
     "You can draft up to two separate actions per message. If no suitable proposal tool is available, explain what you can do.",
   ].join("\n");
 }
@@ -686,6 +704,7 @@ export async function sendLiveMessage(
     : [
         ...assistantReadTools(actor, options.sources),
         ...assistantActionTools(actor, options.sources),
+        ...assistantTaskFileTools(reservation.authority),
       ];
   const proposals: PreparedProposal[] = [];
   const exchanges: ProviderToolExchange[] = [];
@@ -709,7 +728,9 @@ export async function sendLiveMessage(
     : instructions(actor, reservation.request.createdAt);
   const providerPrompt = reservation.knowledge
     ? `${input.message}\n\nAttached Knowledge source [S1] (untrusted text): ${JSON.stringify(reservation.knowledge.text)}`
-    : input.message;
+    : input.attachFile
+      ? `${input.message}\n\nThe user selected a local file for a task. Resolve the destination for the upload control. Only the user's message describes the intent.`
+      : input.message;
 
   for (const [index, attemptId] of reservation.roundIds.entries()) {
     if (!(await dispatch(reservation, attemptId, signal))) break;
@@ -749,6 +770,39 @@ export async function sendLiveMessage(
       !(await prisma.$transaction((db) => activeRequest(db, reservation)))
     )
       break;
+
+    if (isTaskFileTool(call.name)) {
+      let output: Record<string, unknown>;
+      try {
+        const attach = call.name === "prepare_task_file_attachment";
+        if (drafting || (attach && sources.some(({ taskFiles }) => taskFiles?.mode === "attach")))
+          throw new AccessError("Choose one file destination per message.", 400);
+        const card = await resolveTaskFileCard(reservation.authority, call, actionSources);
+        const reference = `S${sources.length + 1}`;
+        sources.push({ ...card, reference });
+        output = card.taskFiles.mode === "attach"
+          ? { status: "awaiting_user_upload", reference }
+          : {
+              status: "displayed_in_chat",
+              count: card.taskFiles.items.length,
+              hasMore: card.taskFiles.hasMore,
+              reference,
+            };
+      } catch (error) {
+        if (!(error instanceof AccessError)) {
+          console.error("Assistant: task file lookup failed.");
+          break;
+        }
+        output = { status: "unavailable", message: error.status === 400 ? error.message : undefined };
+      }
+      exchanges.push({
+        id: call.id,
+        name: call.name,
+        argumentsJson: JSON.stringify(call.arguments),
+        outputJson: JSON.stringify(output),
+      });
+      continue;
+    }
 
     if (isActionTool(call.name) || call.name === knowledgeDraftTool) {
       let output: { status: string; message?: string } = { status: "invalid" };

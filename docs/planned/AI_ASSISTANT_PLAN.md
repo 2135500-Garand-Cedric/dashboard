@@ -10,7 +10,7 @@ Build a reusable, server-side AI service with an **Assistant** page, starting wi
 typed requests and a small set of authorized tools. Use OpenAI's Responses API and
 the official Node SDK initially. Start with one inexpensive text model, measure its
 quality on dashboard examples, and introduce a stronger model only where useful.
-Short recorded voice messages can follow. No additional container, GPU, vector
+Apple keyboard Dictation can provide voice input. No additional container, GPU, vector
 database, hosted computer agent, or permanent microphone connection is required.
 The existing Next.js server and PostgreSQL are sufficient for the initial phases.
 
@@ -64,14 +64,14 @@ this document is not a substitute for their validation rules.
 Proposed layout, not files that already exist:
 
 - `src/lib/ai/`: provider interface, OpenAI and fake adapters, model profiles,
-  metering, budgets, transcription, and evaluation fixtures.
+  metering, budgets, and evaluation fixtures.
 - `src/lib/assistant/`: bounded retrieval, prompt versions, tool schemas, action
   proposals, and adapters to existing domain commands.
 - Assistant page with **Chat** and **Usage** tabs; owner-only AI administration
   accessible through Settings. Reuse the app shell rather than adding another
   permanent floating control over the existing phone quick-actions menu.
-- Authenticated API endpoints for requests, history, approval/rejection, usage,
-  and later transcription. Provider credentials remain server-side.
+- Authenticated API endpoints for requests, history, approval/rejection, and usage.
+  Provider credentials remain server-side.
 
 ```mermaid
 flowchart TD
@@ -193,7 +193,7 @@ relevant to future integration; this plan does not authorize finance write tools
 
 My recommendation is **OpenAI**, using the
 [Responses API and official Node SDK](https://developers.openai.com/api/docs/quickstart).
-It provides the tool interface and a separate transcription API needed here.
+It provides the tool interface for Chat.
 This is a starting choice to validate on this dashboard's examples, not a claim
 that any model has already passed our tests. Keep a small provider interface so
 a future provider change does not rewrite domain commands; do not implement
@@ -203,12 +203,10 @@ multiple providers before there is a reason.
 | ------------------ | ----------------- | ---------------------------------------------------------- |
 | Routine            | `gpt-6-luna`      | Short requests, record lookup, structured proposals        |
 | Stronger, optional | `gpt-6.2-sol`     | More involved drafting or requests that justify extra cost |
-| Transcription      | `gpt-transcribe`  | Short audio files converted to editable text               |
 
 Current capabilities/prices are documented on the
-[Luna](https://developers.openai.com/api/docs/models/gpt-6-luna),
-[Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol), and
-[transcription](https://developers.openai.com/api/docs/models/gpt-transcribe) pages.
+[Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) and
+[Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) pages.
 Recheck model availability in the actual project before enabling a profile.
 
 Start with the routine profile only. If it fails the quality gate, test/configure
@@ -235,11 +233,11 @@ Show monthly estimated spend, budget remaining, pending reservations, request
 count, daily cost bars, breakdown by feature/model, and failures/blocked requests.
 Provide date filters and usage details without exposing prompts. Members see their
 own usage; the owner can see aggregate spending and administer budgets. Reuse
-Recharts and responsive dashboard cards. Include transcription when introduced.
+Recharts and responsive dashboard cards.
 
 Record each provider attempt, not just each chat message: requested/resolved model,
-feature, provider request ID, input/output/cached tokens, audio duration when
-applicable, status, timing, rate version, and estimated USD cost. Include all
+feature, provider request ID, input/output/cached tokens, status, timing, rate version,
+and estimated USD cost. Include all
 round trips and retries. Reasoning tokens included in output totals must not be
 counted twice. Record cache-specific charges when applicable. Use exact decimal
 costs with enough precision for fractions of a cent, not binary floating-point
@@ -269,10 +267,10 @@ Standard short-context rates checked December 2, 2026:
 See the linked model pages above for pricing. For a completed command whose
 **combined calls** consume 6,000 input and 1,000 output tokens, the simple estimate
 is USD 0.0011 with Luna or USD 0.022 with Sol. At 600 such commands, that is
-USD 0.66 or USD 13.20. Transcribing 300 minutes at USD 0.0045/minute adds USD 1.35.
+USD 0.66 or USD 13.20.
 
 These examples exclude cache writes, other processing tiers, tax, exchange rates,
-and additional features. Actual tokens, retries, and audio duration vary. A token
+and additional features. Actual tokens and retries vary. A token
 is a unit of text processing, not necessarily one word; use returned usage rather
 than guessing charges from word counts.
 
@@ -355,8 +353,7 @@ tests; do not pretend it already exists or log every streamed token.
 ## Testing: routine checks are free; live evaluation is deliberate
 
 Real API credentials are **not needed** for most development or CI. They **are
-needed** to establish actual model/transcription quality before enabling those
-live features. Mock tests prove our code's behavior, not the model's reliability.
+needed** to establish actual model quality before enabling live Chat. Mock tests prove our code's behavior, not the model's reliability.
 This follows the need for application-specific evaluation described in
 [OpenAI evaluation guidance](https://developers.openai.com/api/docs/guides/evaluation-best-practices).
 
@@ -366,7 +363,7 @@ This follows the need for application-specific evaluation described in
 | Database/domain integration, retries, audit and access revocation | No; scripted provider / none                                                    | Ordinary CI with disposable PostgreSQL                         |
 | Chat, preview, approval, error and mobile UI checks               | No; deterministic fake / none                                                   | Relevant UI changes; CI where practical                        |
 | Actual model/tool quality                                         | Yes / bounded cost                                                              | Before first live release, then meaningful AI behavior changes |
-| Actual transcription and device microphone behavior               | Yes for provider transcription; device recording alone can use fake transcripts | Before voice release, then meaningful voice changes            |
+| Apple keyboard Dictation on iPhone or iPad                         | No / none for dictating and editing the draft                                    | Before rollout or after changes to the chat composer           |
 | Unrelated dashboard changes or normal deployments                 | No paid test                                                                    | Continue normal application tests only                         |
 
 ### Offline suite and default deployment workflow
@@ -435,11 +432,11 @@ stop after the assigned phase. The app must remain usable at every stopping poin
 | [3. Approved task and Notepad actions](ai-assistant/phases/03-approved-task-and-notepad-actions.md)     | Reviewed task creation/edits/notes and quick note capture      | Only for targeted live acceptance                        |
 | [4. Approved calendar actions](ai-assistant/phases/04-approved-calendar-actions.md)                     | Events, deadlines, follow-ups, and work sessions               | Only for targeted live acceptance                        |
 | [5. Knowledge drafting](ai-assistant/phases/05-knowledge-drafting.md)                                   | Editable articles linked to permitted tasks/projects           | Only for targeted live acceptance                        |
-| [6. Recorded voice](ai-assistant/phases/06-recorded-voice.md)                                           | Short recordings, editable transcripts, then explicit Send     | Yes for transcription acceptance                         |
+| [6. Apple keyboard Dictation](ai-assistant/phases/06-recorded-voice.md)                                 | Dictate and edit text in the iPhone or iPad Chat composer       | No for dictation                                         |
 | [7. Invited-member rollout](ai-assistant/phases/07-member-rollout.md)                                   | Role grants, individual allowances, member-facing controls     | No extra provider requirement; bounded pilot smoke check |
 | [8. Optional model routing and billing comparison](ai-assistant/phases/08-model-routing-and-billing.md) | Different profiles by feature; optional bill comparison        | Yes for model comparison; billing API only if chosen     |
 | [9. Optional selective automation](ai-assistant/phases/09-selective-automation.md)                      | Explicit opt-in for a very small set of low-risk actions       | Only for enabled AI behavior acceptance                  |
-| [10. Optional live voice](ai-assistant/phases/10-live-voice.md)                                         | Live conversation after recorded voice/actions are reliable    | Yes; separately budgeted                                 |
+| [10. Optional live voice](ai-assistant/phases/10-live-voice.md)                                         | Live conversation with separate controls and budget    | Yes; separately budgeted                                 |
 
 Phases 1–5 deliver the main typed assistant. Voice and member rollout are separate
 extensions; phases 8–10 are optional. Their numbers do not authorize implementing

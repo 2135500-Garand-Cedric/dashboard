@@ -100,6 +100,10 @@ test(
               "propose_task_create",
               "propose_task_update",
               "propose_task_note",
+              "propose_task_people",
+              "propose_task_checklist",
+              "show_task_files",
+              "prepare_task_file_attachment",
             ],
           );
           assert.match(generation.instructions, /America\/Toronto/);

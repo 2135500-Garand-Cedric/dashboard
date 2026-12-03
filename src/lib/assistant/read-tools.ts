@@ -41,6 +41,7 @@ const lookupFields = {
   id: idField,
   query: { type: ["string", "null"], maxLength: searchLimit },
 };
+const descriptionPageSize = 1600;
 
 function tool(
   name: string,
@@ -65,8 +66,15 @@ const registry = {
     capability: "work.read",
     definition: tool(
       "find_tasks",
-      "Look up a non-archived dashboard task by ID or search its title. Set the unused field to null. Ask which record the user means if the results are ambiguous.",
-      lookupFields,
+      "Look up a non-archived task by ID or title. Ask if ambiguous. For a unique task, select description, people, checklist, or summary (dates and status). Use no offset unless continuing a partial description.",
+      {
+        ...lookupFields,
+        detail: {
+          type: ["string", "null"],
+          enum: [null, "summary", "description", "people", "checklist"],
+        },
+        descriptionOffset: { type: ["integer", "null"], minimum: 0, maximum: 50000 },
+      },
     ),
   },
   find_projects: {
@@ -120,6 +128,13 @@ type SourceRecord = {
   dueDate?: string | null;
   dueLocal?: string | null;
   dueAt?: string | null;
+  description?: string | null;
+  nextDescriptionOffset?: number;
+  activeFollowUp?: { date: string | null; local: string | null } | null;
+  requester?: { id: number; name: string } | null;
+  affectedPeople?: { id: number; name: string }[];
+  checklist?: { id: number; title: string; done: boolean }[];
+  checklistHasMore?: boolean;
   targetDate?: string | null;
   stages?: { id: number; name: string }[];
   startDate?: string | null;
@@ -267,13 +282,25 @@ async function recordsFor(
   db: Prisma.TransactionClient,
   name: Exclude<ToolName, "find_calendar_events">,
   args: unknown,
-  userId: number,
+  actor: Actor,
   timeZone: string,
 ): Promise<SourceRecord[]> {
+  const userId = actor.id;
   const local = (instant: Date | null) =>
     instant ? localParts(instant, timeZone) : null;
   if (name === "find_tasks") {
-    const selector = lookup(args);
+    const { id, query, detail, descriptionOffset } = allowedFields(args, [
+      "id", "query", "detail", "descriptionOffset",
+    ]);
+    const selector = lookup({ id, query });
+    if (detail != null && (typeof detail !== "string" || !["summary", "description", "people", "checklist"].includes(detail)))
+      throw new AccessError("Choose a supported task detail.", 400);
+    const offset = descriptionOffset ?? 0;
+    if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > 50000)
+      throw new AccessError("Choose a valid description offset.", 400);
+    const includeDescription = detail === "description";
+    const canReadPeople = detail === "people" && actorCan("people.read", actor);
+    const includeChecklist = detail === "checklist";
     const rows = await db.todo.findMany({
       where: {
         userId,
@@ -283,10 +310,30 @@ async function recordsFor(
       select: {
         id: true,
         title: true,
+        description: includeDescription,
         status: true,
         deadlineDate: true,
         deadlineAt: true,
         recurrenceId: true,
+        followUps: {
+          where: { status: "ACTIVE" },
+          take: 1,
+          select: { date: true, at: true },
+        },
+        requester: canReadPeople
+          ? { select: { id: true, name: true, userId: true } }
+          : false,
+        affectedPeople: {
+          where: { contact: { userId }, ...(canReadPeople ? {} : { contactId: 0 }) },
+          orderBy: { contactId: "asc" },
+          take: 30,
+          select: { contact: { select: { id: true, name: true } } },
+        },
+        subtasks: includeChecklist ? {
+          orderBy: { id: "asc" },
+          take: 17,
+          select: { id: true, title: true, done: true },
+        } : false,
       },
       orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
       take: resultLimit + 1,
@@ -300,6 +347,38 @@ async function recordsFor(
       dueLocal: local(row.deadlineAt),
       dueAt: row.deadlineAt?.toISOString() ?? null,
       recurring: row.recurrenceId !== null,
+      ...(rows.length === 1
+        ? {
+            ...(includeDescription
+              ? {
+                  description: row.description?.slice(offset, offset + descriptionPageSize) ?? null,
+                  ...((row.description?.length ?? 0) > offset + descriptionPageSize
+                    ? { nextDescriptionOffset: offset + descriptionPageSize }
+                    : {}),
+                }
+              : {}),
+            activeFollowUp: row.followUps[0]
+              ? { date: row.followUps[0].date, local: local(row.followUps[0].at) }
+              : null,
+            ...(canReadPeople
+              ? {
+                  requester: row.requester?.userId === userId
+                    ? { id: row.requester.id, name: row.requester.name }
+                    : null,
+                  affectedPeople: row.affectedPeople.map(({ contact }) => contact),
+                }
+              : {}),
+            ...(includeChecklist
+              ? {
+                  checklist: row.subtasks.slice(0, 16).map((item) => ({
+                    ...item,
+                    title: item.title.slice(0, titleLimit),
+                  })),
+                  checklistHasMore: row.subtasks.length > 16,
+                }
+              : {}),
+          }
+        : {}),
     }));
   }
   const selector = lookup(args);
@@ -472,7 +551,7 @@ export async function executeAssistantReadTool(
         db,
         name,
         call.arguments,
-        actor.id,
+        actor,
         timeZone,
       );
       return {

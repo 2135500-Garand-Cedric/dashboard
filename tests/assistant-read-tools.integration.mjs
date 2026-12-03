@@ -120,8 +120,14 @@ test(
           dueLocal: null,
           dueAt: null,
           recurring: false,
+          activeFollowUp: null,
         },
       ]);
+      const details = await execute(authority, {
+        name: "find_tasks",
+        arguments: { id: task.id, query: null, detail: "description" },
+      });
+      assert.equal(details.records[0].description, task.description);
       assert.deepEqual(
         (await lookup("find_projects", foreignProject.id)).records,
         [],

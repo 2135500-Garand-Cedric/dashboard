@@ -9,12 +9,14 @@ import {
 } from "@/components/finance/shared";
 import {
   MAX_MESSAGE_LENGTH,
+  type AssistantChatProposal,
   type AssistantLiveTurnView,
   type AssistantRequestView,
   type KnowledgeSelection,
 } from "@/lib/assistant/contracts";
-import AssistantProposals from "./AssistantProposals";
+import AssistantProposals, { useAssistantProposals } from "./AssistantProposals";
 import AssistantKnowledgeSource from "./AssistantKnowledgeSource";
+import AssistantTaskFiles, { TaskFilePicker } from "./AssistantTaskFiles";
 import { AssistantFetchError, assistantFetch } from "./client";
 
 type Pending = {
@@ -24,18 +26,23 @@ type Pending = {
   missing?: boolean;
   mode?: "knowledge";
   selection?: KnowledgeSelection;
+  file?: File;
 };
 
 export default function AssistantLiveChat({
   unavailable,
   knowledge,
+  canAttachTaskFiles,
 }: {
   unavailable: string | null;
   knowledge: boolean;
+  canAttachTaskFiles: boolean;
 }) {
   const [turns, setTurns] = useState<AssistantLiveTurnView[]>([]);
   const [pending, setPending] = useState<Pending>();
   const [draft, setDraft] = useState("");
+  const [draftFile, setDraftFile] = useState<File>();
+  const [turnFiles, setTurnFiles] = useState<Record<string, File>>({});
   const [knowledgeMode, setKnowledgeMode] = useState(false);
   const [selection, setSelection] = useState<KnowledgeSelection>();
   const [error, setError] = useState<string>();
@@ -44,7 +51,34 @@ export default function AssistantLiveChat({
   const [checking, setChecking] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [proposalRevision, refreshProposals] = useState(0);
-  const lastItem = useRef<HTMLDivElement>(null);
+  const { rows, error: proposalError, update, reload, clear: clearProposals } =
+    useAssistantProposals(proposalRevision);
+  const [appleMobile, setAppleMobile] = useState(false);
+  const chatLog = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  const proposalsByRequest = new Map<string, AssistantChatProposal[]>();
+  for (const row of rows) {
+    const proposals = proposalsByRequest.get(row.requestKey);
+    if (proposals) proposals.push(row);
+    else proposalsByRequest.set(row.requestKey, [row]);
+  }
+  const latestTurn = turns.at(-1);
+  const latestProposalCount = latestTurn
+    ? proposalsByRequest.get(latestTurn.key)?.length ?? 0
+    : 0;
+  const olderProposals = loadingHistory
+    ? []
+    : rows.filter((row) =>
+        (row.status === "PENDING" || row.status === "UNKNOWN") &&
+        !turns.some((turn) => turn.key === row.requestKey),
+      );
+
+  useEffect(() => {
+    setAppleMobile(
+      /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
+    );
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -68,14 +102,18 @@ export default function AssistantLiveChat({
   }, []);
 
   useEffect(() => {
-    if (turns.length || pending) {
-      const container = lastItem.current?.parentElement;
-      if (container) container.scrollTop = container.scrollHeight;
-    }
-  }, [turns, pending]);
+    const container = chatLog.current;
+    if (container && followLatest.current)
+      container.scrollTop = container.scrollHeight;
+  }, [turns, pending, latestProposalCount]);
 
   function remember(turn: Pending, result: AssistantRequestView) {
     if (result.status === "SUCCEEDED") {
+      if (turn.file && result.sources?.some(({ taskFiles }) => taskFiles?.mode === "attach")) {
+        const file = turn.file;
+        setTurnFiles((current) => Object.fromEntries([...Object.entries(current), [turn.key, file]].slice(-30)));
+        setDraftFile((current) => current === file ? undefined : current);
+      }
       refreshProposals((value) => value + 1);
       setTurns((current) => {
         if (current.some((item) => item.key === turn.key)) return current;
@@ -109,6 +147,7 @@ export default function AssistantLiveChat({
           message: turn.prompt,
           mode: turn.mode,
           selection: turn.selection,
+          ...(turn.file ? { attachFile: true } : {}),
         }),
       });
       remember(turn, result);
@@ -142,10 +181,12 @@ export default function AssistantLiveChat({
       (pending && (!pending.result || pending.result.status === "PENDING"))
     )
       return;
+    followLatest.current = true;
     const turn: Pending = {
       key: crypto.randomUUID(),
       prompt: draft.trim(),
       ...(knowledge && knowledgeMode ? { mode: "knowledge", selection } : {}),
+      ...(canAttachTaskFiles && !knowledgeMode && draftFile ? { file: draftFile } : {}),
     };
     setDraft("");
     setSelection(undefined);
@@ -192,7 +233,8 @@ export default function AssistantLiveChat({
     try {
       await assistantFetch("/live", { method: "DELETE" });
       setTurns([]);
-      refreshProposals((value) => value + 1);
+      setTurnFiles({});
+      clearProposals();
       setConfirmClear(false);
     } catch (failure) {
       setError(
@@ -221,7 +263,31 @@ export default function AssistantLiveChat({
           {error}
         </p>
       )}
-      <div role="log" className="max-h-[55vh] space-y-5 overflow-auto">
+      {proposalError && (
+        <div className="space-y-2 text-sm">
+          <p role="alert">{proposalError}</p>
+          <button type="button" className={secondaryButton} onClick={reload}>
+            Reload proposed actions
+          </button>
+        </div>
+      )}
+      <div
+        ref={chatLog}
+        role="log"
+        className="max-h-[55vh] space-y-5 overflow-auto"
+        onScroll={(event) => {
+          const { scrollHeight, clientHeight, scrollTop } = event.currentTarget;
+          followLatest.current = scrollHeight - clientHeight - scrollTop < 40;
+        }}
+      >
+        {olderProposals.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-sm text-foreground/65">
+              Pending proposals from messages outside the saved chat history
+            </p>
+            <AssistantProposals rows={olderProposals} update={update} reload={reload} />
+          </div>
+        )}
         {turns.map((turn) => (
           <article className="space-y-2" key={turn.key}>
             <p className="ml-auto max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-accent/10 px-3 py-2">
@@ -232,13 +298,30 @@ export default function AssistantLiveChat({
               <ul className="space-y-1 text-sm">
                 {turn.sources.map((source) => (
                   <li key={source.reference}>
-                    <Link className="text-accent underline" href={source.href}>
-                      [{source.reference}] {source.title}
-                    </Link>
+                    {source.taskFiles ? (
+                      <AssistantTaskFiles
+                        source={source}
+                        selected={turnFiles[turn.key]}
+                        onRelease={() => setTurnFiles((current) => {
+                          const next = { ...current };
+                          delete next[turn.key];
+                          return next;
+                        })}
+                      />
+                    ) : (
+                      <Link className="text-accent underline" href={source.href}>
+                        [{source.reference}] {source.title}
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>
             )}
+            <AssistantProposals
+              rows={proposalsByRequest.get(turn.key) ?? []}
+              update={update}
+              reload={reload}
+            />
           </article>
         ))}
         {pending && (
@@ -252,7 +335,6 @@ export default function AssistantLiveChat({
             </p>
           </article>
         )}
-        <div ref={lastItem} />
       </div>
       {pending && (
         <div className="flex flex-wrap gap-2">
@@ -322,6 +404,11 @@ export default function AssistantLiveChat({
         </label>
         <textarea
           id="assistant-live-message"
+          aria-describedby={
+            appleMobile && !unavailable
+              ? "assistant-keyboard-dictation"
+              : undefined
+          }
           className={fieldClass}
           rows={3}
           value={draft}
@@ -330,6 +417,28 @@ export default function AssistantLiveChat({
           maxLength={MAX_MESSAGE_LENGTH}
           onChange={(event) => setDraft(event.target.value)}
         />
+        {appleMobile && !unavailable && (
+          <p
+            id="assistant-keyboard-dictation"
+            className="text-sm text-foreground/65"
+          >
+            Tap Message, then tap the microphone on your Apple keyboard to
+            dictate. Review the text before sending.
+          </p>
+        )}
+        {canAttachTaskFiles && !knowledgeMode && (
+          <div className="space-y-2">
+            <TaskFilePicker disabled={!!unavailable || busy || !!waiting} onSelect={setDraftFile} />
+            {draftFile && (
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <p className="break-all">{draftFile.name} · Saved to the task after you confirm the destination.</p>
+                <button type="button" className={secondaryButton} disabled={busy || !!waiting} onClick={() => setDraftFile(undefined)}>
+                  Remove file
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         <button
           className={primaryButton}
           type="submit"
@@ -373,7 +482,6 @@ export default function AssistantLiveChat({
             Clear history
           </button>
         ))}
-      <AssistantProposals revision={proposalRevision} />
     </section>
   );
 }

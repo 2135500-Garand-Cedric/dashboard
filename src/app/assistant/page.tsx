@@ -26,6 +26,10 @@ export default async function AssistantPage() {
       owner={owner}
       unavailable={unavailable}
       knowledge={config.ready && config.sources.includes("knowledge")}
+      canAttachTaskFiles={
+        config.ready && config.sources.includes("tasks") &&
+        hasPermission(actor, "assistant.actions") && hasPermission(actor, "work.files.manage")
+      }
     />
   );
 }

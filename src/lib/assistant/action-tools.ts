@@ -96,6 +96,20 @@ const definitions = {
       status: taskFields.status,
     },
   },
+  propose_task_people: {
+    kinds: ["task-people"],
+    source: "tasks",
+    description:
+      "Draft changes to the requester or affected people. Use exact existing contact names or #ID from the task lookup. Null leaves a field unchanged. An empty requester clears it. The affected people list replaces the whole list, so preserve existing people when adding or removing individuals unless asked to replace everyone. Use one contact per line or an empty string to clear the list.",
+    properties: { target, requester: optionalText, affectedPeople: optionalText },
+  },
+  propose_task_checklist: {
+    kinds: ["task-checklist-add", "task-checklist-check"],
+    source: "tasks",
+    description:
+      "Draft adding a checklist item to a looked-up task or checking one off. For add, item is the new title. For check, use the exact title or #ID of an existing item.",
+    properties: { action: target, target, item: { type: "string" } },
+  },
   propose_notepad_note: {
     kinds: ["notepad-create"],
     source: "notepad",
@@ -156,6 +170,7 @@ export function assistantActionTools(
       (kind) =>
         (!["task-deadline", "task-followup", "task-session"].includes(kind) ||
           sources.includes("tasks")) &&
+        (kind !== "task-people" || actorCan("people.read", actor)) &&
         actorCan(proposalCapability(kind), actor),
     );
     if (!kinds.length) return [];
@@ -230,6 +245,22 @@ export function parseActionTool(
           ? { status: input.status ?? null }
           : {}),
       } as AssistantProposalValues,
+    };
+  if (proposalKind === "task-people")
+    return {
+      kind: proposalKind,
+      targetId,
+      values: Object.fromEntries(
+        ["requester", "affectedPeople"]
+          .filter((key) => input[key] != null)
+          .map((key) => [key, input[key]]),
+      ) as AssistantProposalValues,
+    };
+  if (proposalKind === "task-checklist-add" || proposalKind === "task-checklist-check")
+    return {
+      kind: proposalKind,
+      targetId,
+      values: { item: input.item } as AssistantProposalValues,
     };
 
   const values = Object.fromEntries(
