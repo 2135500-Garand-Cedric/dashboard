@@ -4,8 +4,10 @@ The live Chat implementation is ready for an approved test. Chat requires a serv
 per-attempt metering and private chat history.
 
 Chat checks permissions before looking up non-archived tasks and projects or
-saved calendar events. Calendar ranges use the account timezone. Work sessions
-and future occurrences that have yet to be created remain for later work.
+Calendar entries. Date searches use the account timezone and include events,
+work sessions, task deadlines, follow-ups, project targets and milestones,
+birthdays, and selected holidays. Chat reads existing recurring entries and
+settings. The Calendar app and worker continue to prepare future occurrences.
 [Phase 3](03-approved-task-and-notepad-actions.md) adds reviewed proposals.
 
 ## Prepare the owner live test

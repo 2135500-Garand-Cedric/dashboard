@@ -73,6 +73,9 @@ export interface CalendarFeed {
       kind?: string;
       href: string;
       eventId?: number;
+      taskId?: number;
+      projectId?: number;
+      sessionTaskStatus?: string | null;
       revision?: number;
       completed?: boolean;
       marker?: boolean;

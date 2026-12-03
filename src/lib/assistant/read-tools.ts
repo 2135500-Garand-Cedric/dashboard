@@ -1,7 +1,7 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma";
 import type { ProviderTool, ProviderToolCall } from "@/lib/ai/provider";
-import type { Actor } from "@/lib/accounts/context.mjs";
+import { runAsActor, type Actor } from "@/lib/accounts/context.mjs";
 import type { Capability } from "@/lib/accounts/capabilities";
 import { actorCan } from "@/lib/accounts/module-access.mjs";
 import {
@@ -11,6 +11,12 @@ import {
 } from "@/lib/accounts/policy";
 import { APP_TIME_ZONE } from "@/lib/app-time-zone";
 import { prisma } from "@/lib/prisma";
+import { runInTimeZone } from "@/lib/time-zone-context";
+import {
+  calendarFeed,
+  calendarLayers,
+} from "@/lib/work-management/calendar-server";
+import { WorkValidationError } from "@/lib/work-management/validation";
 import {
   calendarDate,
   dayStart,
@@ -22,6 +28,7 @@ import { assertPilot, readPolicy } from "./ledger";
 export type AssistantReadSource = "tasks" | "projects" | "calendar" | "notepad";
 
 const resultLimit = 5;
+const calendarPageSize = 8;
 const titleLimit = 180;
 const searchLimit = 120;
 const maxId = 2_147_483_647;
@@ -76,11 +83,13 @@ const registry = {
     capability: "calendar.read",
     definition: tool(
       "find_calendar_events",
-      "Read saved calendar events by ID or for an inclusive range of up to 14 local dates. Pass both dates for a date range. Set unused fields to null. Includes saved occurrences and excludes work sessions.",
+      "Read Calendar items by inclusive local date range (up to 14 days), or look up a saved Event or Work Session by ID. A null layer searches all kinds, including sessions, task deadlines, follow-ups, project milestones and targets, holidays, and birthdays. Pass both dates for a range. Set unused fields to null. Start at page 1.",
       {
         id: idField,
         from: dateField,
         through: dateField,
+        layer: { type: ["string", "null"], enum: [...calendarLayers, null] },
+        page: { type: ["integer", "null"], minimum: 1, maximum: 313 },
       },
     ),
   },
@@ -107,6 +116,7 @@ type SourceRecord = {
   title: string;
   href: string;
   status: string;
+  kind?: string;
   dueDate?: string | null;
   dueLocal?: string | null;
   dueAt?: string | null;
@@ -128,6 +138,7 @@ export type AssistantReadResult =
       timeZone: string;
       records: SourceRecord[];
       hasMore: boolean;
+      nextPage?: number;
     }
   | { status: "invalid" | "unavailable" };
 
@@ -197,10 +208,22 @@ function lookup(value: unknown) {
   throw new AccessError("Provide either a record ID or a search term.", 400);
 }
 
-function eventRange(value: unknown, timeZone: string): Prisma.EventWhereInput {
-  const input = allowedFields(value, ["id", "from", "through"]);
+function calendarLookup(value: unknown, timeZone: string) {
+  const input = allowedFields(value, [
+    "id",
+    "from",
+    "through",
+    "layer",
+    "page",
+  ]);
   const id = recordId(input.id);
-  if (id !== null && input.from === null && input.through === null)
+  if (
+    id !== null &&
+    input.from === null &&
+    input.through === null &&
+    input.layer == null &&
+    input.page == null
+  )
     return { id };
   if (id !== null)
     throw new AccessError("Provide either an event ID or a date range.", 400);
@@ -217,25 +240,32 @@ function eventRange(value: unknown, timeZone: string): Prisma.EventWhereInput {
       "Choose an inclusive date range of up to 14 days.",
       400,
     );
-  const start = dayStart(from, timeZone);
-  const end = dayStart(endDate, timeZone);
-  return {
-    OR: [
-      { allDayStart: { lt: endDate }, allDayEnd: { gt: from } },
-      {
-        date: { lt: end },
-        OR: [
-          { endDate: { gt: start } },
-          { endDate: null, date: { gte: start } },
-        ],
-      },
-    ],
-  };
+  const page = input.page ?? 1;
+  if (
+    typeof page !== "number" ||
+    !Number.isInteger(page) ||
+    page < 1 ||
+    page > 313
+  )
+    throw new AccessError("Choose a valid Calendar page.", 400);
+  const layer = input.layer;
+  if (
+    layer != null &&
+    (typeof layer !== "string" || !calendarLayers.includes(layer))
+  )
+    throw new AccessError("Choose a valid Calendar layer.", 400);
+  const params = new URLSearchParams({
+    start: dayStart(from, timeZone).toISOString(),
+    end: dayStart(endDate, timeZone).toISOString(),
+    history: "true",
+  });
+  if (layer) params.set("layers", layer);
+  return { params, page };
 }
 
 async function recordsFor(
   db: Prisma.TransactionClient,
-  name: ToolName,
+  name: Exclude<ToolName, "find_calendar_events">,
   args: unknown,
   userId: number,
   timeZone: string,
@@ -272,53 +302,109 @@ async function recordsFor(
       recurring: row.recurrenceId !== null,
     }));
   }
-  if (name === "find_projects") {
-    const selector = lookup(args);
-    const rows = await db.workProject.findMany({
-      where: {
-        userId,
-        archivedAt: null,
-        ...("id" in selector ? { id: selector.id } : { name: selector }),
-      },
-      select: {
-        id: true,
-        name: true,
-        status: true,
-        startDate: true,
-        targetDate: true,
-        stages: {
-          where: { active: true },
-          orderBy: [{ position: "asc" }, { id: "asc" }],
-          take: 10,
-          select: { id: true, name: true },
-        },
-      },
-      orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
-      take: resultLimit + 1,
-    });
-    return rows.map((row) => ({
-      id: row.id,
-      title: row.name.slice(0, titleLimit),
-      href: `/projects/${row.id}`,
-      status: row.status,
-      startDate: row.startDate,
-      targetDate: row.targetDate,
-      stages: row.stages.map((stage) => ({
-        id: stage.id,
-        name: stage.name.slice(0, titleLimit),
-      })),
-    }));
-  }
-  const rows = await db.event.findMany({
+  const selector = lookup(args);
+  const rows = await db.workProject.findMany({
     where: {
       userId,
-      kind: { not: "WORK_SESSION" },
+      archivedAt: null,
+      ...("id" in selector ? { id: selector.id } : { name: selector }),
+    },
+    select: {
+      id: true,
+      name: true,
+      status: true,
+      startDate: true,
+      targetDate: true,
+      stages: {
+        where: { active: true },
+        orderBy: [{ position: "asc" }, { id: "asc" }],
+        take: 10,
+        select: { id: true, name: true },
+      },
+    },
+    orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+    take: resultLimit + 1,
+  });
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.name.slice(0, titleLimit),
+    href: `/projects/${row.id}`,
+    status: row.status,
+    startDate: row.startDate,
+    targetDate: row.targetDate,
+    stages: row.stages.map((stage) => ({
+      id: stage.id,
+      name: stage.name.slice(0, titleLimit),
+    })),
+  }));
+}
+
+async function calendarRecords(
+  db: Prisma.TransactionClient,
+  actor: Actor,
+  args: unknown,
+  timeZone: string,
+): Promise<AssistantReadResult> {
+  const lookup = calendarLookup(args, timeZone);
+  const params = lookup.params;
+  if (params) {
+    const offset = (lookup.page - 1) * calendarPageSize;
+    const { items } = await runAsActor(actor, () =>
+      runInTimeZone(timeZone, () => calendarFeed(params, db)),
+    );
+    const ordered = items
+      .map((item) => ({
+        item,
+        start: item.allDay
+          ? item.start
+          : localParts(new Date(item.start), timeZone),
+      }))
+      .sort(
+        (a, b) =>
+          a.start.localeCompare(b.start) || a.item.id.localeCompare(b.item.id),
+      );
+    const records = ordered
+      .slice(offset, offset + calendarPageSize)
+      .map(({ item, start }) => ({
+        id: Number(item.id.split(":")[1]),
+        title: (item.extendedProps.plainTitle ?? item.title).slice(
+          0,
+          titleLimit,
+        ),
+        href: item.extendedProps.href,
+        kind: item.extendedProps.kind ?? item.extendedProps.layer,
+        status: item.extendedProps.completed ? "completed" : "scheduled",
+        ...(item.allDay
+          ? { allDayStart: start, allDayEndExclusive: item.end }
+          : {
+              startLocal: start,
+              endLocal: item.end
+                ? localParts(new Date(item.end), timeZone)
+                : undefined,
+            }),
+      }));
+    const hasMore = ordered.length > offset + records.length;
+    return {
+      status: "ok",
+      timeZone,
+      records,
+      hasMore,
+      ...(hasMore ? { nextPage: lookup.page + 1 } : {}),
+    };
+  }
+  const row = await db.event.findFirst({
+    where: {
+      id: lookup.id,
+      userId: actor.id,
+      ...(!actorCan("work.read", actor)
+        ? { kind: { not: "WORK_SESSION" } }
+        : {}),
       conversions: { none: { active: true, mode: "PLACEHOLDER" } },
-      ...eventRange(args, timeZone),
     },
     select: {
       id: true,
       title: true,
+      kind: true,
       date: true,
       endDate: true,
       allDayStart: true,
@@ -326,26 +412,28 @@ async function recordsFor(
       completed: true,
       recurrenceId: true,
     },
-    orderBy: [
-      { allDayStart: { sort: "asc", nulls: "last" } },
-      { date: { sort: "asc", nulls: "last" } },
-      { id: "asc" },
-    ],
-    take: resultLimit + 1,
   });
-  return rows.map((row) => ({
-    id: row.id,
-    title: row.title.slice(0, titleLimit),
-    href: `/events/${row.id}`,
-    status: row.completed ? "completed" : "scheduled",
-    allDayStart: row.allDayStart,
-    allDayEndExclusive: row.allDayEnd,
-    startLocal: local(row.date),
-    endLocal: local(row.endDate),
-    startAt: row.date?.toISOString() ?? null,
-    endAt: row.endDate?.toISOString() ?? null,
-    recurring: row.recurrenceId !== null,
-  }));
+  return {
+    status: "ok",
+    timeZone,
+    hasMore: false,
+    records: row
+      ? [
+          {
+            id: row.id,
+            title: row.title.slice(0, titleLimit),
+            href: `/events/${row.id}`,
+            status: row.completed ? "completed" : "scheduled",
+            kind: row.kind,
+            allDayStart: row.allDayStart,
+            allDayEndExclusive: row.allDayEnd,
+            startLocal: row.date ? localParts(row.date, timeZone) : null,
+            endLocal: row.endDate ? localParts(row.endDate, timeZone) : null,
+            recurring: row.recurrenceId !== null,
+          },
+        ]
+      : [],
+  };
 }
 
 export async function executeAssistantReadTool(
@@ -377,6 +465,8 @@ export async function executeAssistantReadTool(
       )
         return { status: "unavailable" };
       const timeZone = actor.timeZone || APP_TIME_ZONE;
+      if (name === "find_calendar_events")
+        return calendarRecords(db, actor, call.arguments, timeZone);
       const records = await recordsFor(
         db,
         name,
@@ -392,6 +482,7 @@ export async function executeAssistantReadTool(
       };
     });
   } catch (error) {
+    if (error instanceof WorkValidationError) return { status: "invalid" };
     if (error instanceof AccessError)
       return { status: error.status === 400 ? "invalid" : "unavailable" };
     throw error;

@@ -37,6 +37,7 @@ import {
   type WorkCommand,
 } from "./validation";
 import type { Prisma } from "@/generated/prisma";
+import type { CalendarItem } from "./calendar-types";
 type DB = Prisma.TransactionClient;
 const json = (value: unknown) => JSON.parse(JSON.stringify(value));
 const hash = (value: unknown) =>
@@ -420,7 +421,17 @@ export async function taskCalendar(id: number, params: URLSearchParams) {
     };
   });
 }
-export async function calendarFeed(params: URLSearchParams) {
+export const calendarLayers = [
+  "events",
+  "sessions",
+  "deadlines",
+  "followups",
+  "milestones",
+  "holidays",
+  "birthdays",
+];
+
+export async function calendarFeed(params: URLSearchParams, snapshot?: DB) {
   const parseInstant = (key: string) => {
     const value = params.get(key) || "";
     if (
@@ -438,16 +449,7 @@ export async function calendarFeed(params: URLSearchParams) {
     throw new WorkValidationError(
       "Calendar ranges must be positive and at most one year.",
     );
-  const validLayers = [
-      "events",
-      "sessions",
-      "deadlines",
-      "followups",
-      "milestones",
-      "holidays",
-      "birthdays",
-    ],
-    layers = (params.get("layers") ?? validLayers.join(","))
+  const layers = (params.get("layers") ?? calendarLayers.join(","))
       .split(",")
       .filter((layer) => !!layer && layer !== "keydates")
       .filter((layer) =>
@@ -457,7 +459,7 @@ export async function calendarFeed(params: URLSearchParams) {
             ? actorCan("projects.read")
             : true,
       );
-  if (layers.some((layer) => !validLayers.includes(layer)))
+  if (layers.some((layer) => !calendarLayers.includes(layer)))
     throw new WorkValidationError("Choose valid calendar layers.");
   const project = params.get("project") || "",
     projectId = project && project !== "none" ? workId(project) : null;
@@ -515,10 +517,13 @@ export async function calendarFeed(params: URLSearchParams) {
     ...eventContext,
     conversions: { none: { active: true, mode: "PLACEHOLDER" } },
   };
-  if (layers.includes("holidays")) await initializeHolidaySelections();
-  await ensureOccurrences(prisma, workUserId(), new Date(), through);
-  return prisma.$transaction(
-    async (db) => {
+  // The Assistant supplies a read transaction and uses the already saved feed.
+  if (!snapshot) {
+    if (layers.includes("holidays")) await initializeHolidaySelections();
+    await ensureOccurrences(prisma, workUserId(), new Date(), through);
+  }
+  const read =
+    async (db: DB) => {
       const visible = await recurrenceVisibility(db);
       const datedLinks =
         project || activity
@@ -566,7 +571,7 @@ export async function calendarFeed(params: URLSearchParams) {
             )
           : []),
       ];
-      const items: Record<string, unknown>[] = annualItems.filter(
+      const items: CalendarItem[] = annualItems.filter(
         (item) => !scopedDates || scopedDates.has(item.id),
       );
       const types = await db.activityType.findMany();
@@ -778,7 +783,7 @@ export async function calendarFeed(params: URLSearchParams) {
             items.push({
               id: `project-target:${target.id}`,
               title: `Project target · ${target.name}`,
-              start: target.targetDate,
+              start: target.targetDate!,
               allDay: true,
               display: "list-item",
               editable: false,
@@ -844,17 +849,23 @@ export async function calendarFeed(params: URLSearchParams) {
                 activityType: row.project.activityType?.name ?? null,
                 plainTitle: `${row.label} · ${row.project.name}`,
                 href: `/projects/${row.projectId}#project-milestones`,
-                projectId: row.projectId,
+                projectId: row.project.id,
                 marker: true,
                 actionable: false,
               },
             });
       }
+      if (items.length > 2500)
+        throw new WorkValidationError(
+          "Too many calendar items. Narrow the range, layers or context.",
+          422,
+        );
+      const showTbd = !snapshot && layers.includes("events");
       const tbdWhere = { ...eventBase, date: null, allDayStart: null };
       // With an activity filter, resolve the same winning linked task as the
       // calendar before paginating, so counts and pages match the visible color.
       const filteredTbd =
-        activity && layers.includes("events")
+        activity && showTbd
           ? await db.event.findMany({
               where: tbdWhere,
               include: eventInclude,
@@ -868,14 +879,14 @@ export async function calendarFeed(params: URLSearchParams) {
           422,
         );
       const matchingTbd = filteredTbd?.filter(matchesActivity),
-        tbdTotal = layers.includes("events")
+        tbdTotal = showTbd
           ? (matchingTbd?.length ?? (await db.event.count({ where: tbdWhere })))
           : 0,
         tbdPage = Math.min(
           params.has("tbdPage") ? workId(params.get("tbdPage")) : 1,
           Math.max(1, Math.ceil(tbdTotal / 30)),
         );
-      const tbd = layers.includes("events")
+      const tbd = showTbd
         ? (matchingTbd
             ? matchingTbd.slice((tbdPage - 1) * 30, tbdPage * 30)
             : await db.event.findMany({
@@ -896,11 +907,6 @@ export async function calendarFeed(params: URLSearchParams) {
             };
           })
         : [];
-      if (items.length > 2500)
-        throw new WorkValidationError(
-          "Too many calendar items. Narrow the range, layers or context.",
-          422,
-        );
       return {
         items,
         timeZone: getAppTimeZone(),
@@ -911,9 +917,10 @@ export async function calendarFeed(params: URLSearchParams) {
         start: start.toISOString(),
         end: end.toISOString(),
       };
-    },
-    { isolationLevel: "RepeatableRead" },
-  );
+    };
+  return snapshot
+    ? read(snapshot)
+    : prisma.$transaction(read, { isolationLevel: "RepeatableRead" });
 }
 export async function eventActivity(id: number) {
   await eventRow(prisma, id);

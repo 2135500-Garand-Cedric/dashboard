@@ -1,4 +1,4 @@
-export const assistantEvalDataset = "assistant-approvals-en-fr-v2";
+export const assistantEvalDataset = "assistant-approvals-en-fr-v3";
 
 const readCases = [
   {
@@ -43,7 +43,10 @@ const readCases = [
       "Quel événement est prévu le 1er novembre 2026 dans mon calendrier?",
     source: "event",
   },
-  { prompt: "Give me the link to my event on 2026-11-01.", source: "event" },
+  {
+    prompt: "What work sessions are on my calendar on November 6, 2026?",
+    source: "session",
+  },
   {
     prompt: "Qu’y a-t-il dans mon calendrier du 1er au 2 novembre 2026?",
     source: "event",
@@ -137,10 +140,22 @@ export async function seedAssistantEval(db, userId) {
       date: new Date("2026-11-02T04:30:00Z"),
     },
   });
+  const session = await db.event.create({
+    data: {
+      userId,
+      title: "Supplier planning session",
+      kind: "WORK_SESSION",
+      timeZone: "America/Toronto",
+      date: new Date("2026-11-06T15:00:00Z"),
+      endDate: new Date("2026-11-06T16:00:00Z"),
+      taskLinks: { create: { todoId: supplier.id, role: "SESSION_TARGET" } },
+    },
+  });
   return {
     task: `/todos/${task.id}`,
     supplier: `/todos/${supplier.id}`,
     project: `/projects/${project.id}`,
     event: `/events/${event.id}`,
+    session: `/events/${session.id}`,
   };
 }

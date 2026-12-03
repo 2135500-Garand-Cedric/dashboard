@@ -282,6 +282,51 @@ test(
       assert.equal((await readOwnUsage(actor)).reservedUsd, "0.000000000");
       assert.equal((await readOwnUsage(actor)).settledUsd, "0.000098900");
 
+      const birthday = await db.calendarBirthday.create({
+        data: { userId: actor.id, name: title, month: 12, day: 15 },
+      });
+      try {
+        const calendar = input("What is on the Calendar on December 15?");
+        const result = await sendLiveMessage(actor, calendar, signal, {
+          sources: ["calendar"],
+          provider: {
+            async generate({ exchanges }) {
+              if (!exchanges.length)
+                return response("", {
+                  toolCalls: [
+                    {
+                      id: "call_calendar",
+                      name: "find_calendar_events",
+                      arguments: {
+                        id: null,
+                        from: "2026-12-15",
+                        through: "2026-12-15",
+                        layer: "birthdays",
+                        page: 1,
+                      },
+                    },
+                  ],
+                });
+              const { records } = JSON.parse(exchanges[0].outputJson);
+              const item = records.find(({ id }) => id === birthday.id);
+              assert.equal(item.kind, "BIRTHDAY");
+              assert.equal(item.proposalTarget, false);
+              return response(
+                `A birthday is on the calendar. [${item.reference}]`,
+              );
+            },
+          },
+        });
+        assert.equal(result.status, "SUCCEEDED");
+        assert.equal(
+          result.sources[0].href,
+          `/events/birthdays/${birthday.id}?date=2026-12-15`,
+        );
+        assert.deepEqual(await liveRequest(actor, calendar.key), result);
+      } finally {
+        await db.calendarBirthday.delete({ where: { id: birthday.id } });
+      }
+
       const before = { ...process.env };
       try {
         Object.assign(process.env, {

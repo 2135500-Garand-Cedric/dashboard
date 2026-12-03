@@ -13,6 +13,12 @@ export function assistantEvaluationFingerprint(root = process.cwd()) {
     "src/lib/work-management/note-input.ts",
     "src/lib/notepad/input.ts",
     "src/lib/assistant/read-tools.ts",
+    "src/lib/work-management/calendar-server.ts",
+    "src/lib/work-management/recurrence-visibility.ts",
+    "src/lib/birthday-server.ts",
+    "src/lib/calendar-annual.ts",
+    "src/lib/holiday-server.ts",
+    "src/lib/holidays.ts",
     "src/lib/assistant/live-metering.ts",
     "src/lib/work-management/dates.ts",
     "src/lib/work-management/date-format.ts",
@@ -30,5 +36,6 @@ export function assistantEvaluationFingerprint(root = process.cwd()) {
     readFileSync(resolve(root, "package-lock.json"), "utf8"),
   );
   hash.update(lock.packages["node_modules/openai"].version);
+  hash.update(lock.packages["node_modules/date-holidays"].version);
   return hash.digest("hex");
 }

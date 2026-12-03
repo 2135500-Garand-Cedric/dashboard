@@ -163,16 +163,37 @@ test(
           },
         ],
       });
-      await db.event.create({
+      const session = await db.event.create({
         data: {
           userId: alice.id,
-          title: "Work session outside this tool",
+          title: "Scheduled work session",
           kind: "WORK_SESSION",
           date: new Date("2026-11-01T16:00:00Z"),
           endDate: new Date("2026-11-01T17:00:00Z"),
           timeZone: "America/Toronto",
           taskLinks: { create: { todoId: task.id, role: "SESSION_TARGET" } },
         },
+      });
+      const birthday = await db.calendarBirthday.create({
+        data: { userId: alice.id, name: "Calendar fixture", month: 11, day: 1 },
+      });
+      const holiday = await db.calendarHoliday.create({
+        data: {
+          userId: alice.id,
+          key: "test-holiday",
+          country: "CA",
+          location: "Canada",
+          name: "Calendar fixture holiday",
+          type: "public",
+          rule: "11-01",
+          options: { name: "Calendar fixture holiday", type: "public" },
+        },
+      });
+      await db.workFollowUp.create({
+        data: { todoId: task.id, date: "2026-11-01" },
+      });
+      await db.workKeyDate.create({
+        data: { projectId: project.id, label: "Review", date: "2026-11-01" },
       });
       const calendar = (args) =>
         execute(authority, { name: "find_calendar_events", arguments: args });
@@ -183,8 +204,52 @@ test(
       });
       assert.equal(day.timeZone, "America/Toronto");
       assert.deepEqual(
-        day.records.map(({ href, startLocal }) => [href, startLocal]),
-        [[`/events/${event.id}`, "2026-11-01T23:30:00"]],
+        day.records.map(({ href }) => href).sort(),
+        [
+          `/events/${event.id}`,
+          `/events/${session.id}`,
+          `/events/birthdays/${birthday.id}?date=2026-11-01`,
+          `/events/holidays/${holiday.id}?date=2026-11-01`,
+          `/projects/${project.id}#project-milestones`,
+          `/todos/${task.id}#task-dates`,
+        ].sort(),
+      );
+      assert.equal(
+        day.records.find(
+          ({ id, href }) => id === event.id && href === `/events/${event.id}`,
+        ).startLocal,
+        "2026-11-01T23:30:00",
+      );
+      assert.deepEqual(
+        (
+          await calendar({
+            id: null,
+            from: "2026-11-01",
+            through: "2026-11-02",
+            layer: "deadlines",
+          })
+        ).records.map(({ href, allDayStart }) => [href, allDayStart]),
+        [[`/todos/${task.id}#task-dates`, "2026-11-02"]],
+      );
+      await db.event.createMany({
+        data: Array.from({ length: 4 }, (_, index) => ({
+          userId: alice.id,
+          title: `Additional calendar fixture ${index}`,
+          allDayStart: "2026-11-01",
+          allDayEnd: "2026-11-02",
+        })),
+      });
+      const range = { id: null, from: "2026-11-01", through: "2026-11-01" };
+      const firstPage = await calendar(range);
+      const secondPage = await calendar({ ...range, page: firstPage.nextPage });
+      assert.equal(firstPage.records.length, 8);
+      assert.equal(secondPage.records.length, 2);
+      assert.equal(secondPage.hasMore, false);
+      assert.equal(
+        new Set(
+          [...firstPage.records, ...secondPage.records].map(({ href }) => href),
+        ).size,
+        10,
       );
       assert.deepEqual(
         (await calendar({ id: foreignEvent.id, from: null, through: null }))
@@ -223,6 +288,53 @@ test(
 
       await db.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(94740, 1)`;
+        await tx.accessRoleCapability.deleteMany({
+          where: {
+            roleId: fixture.role.id,
+            capability: { in: ["work.read", "projects.read"] },
+          },
+        });
+        await tx.accessRole.update({
+          where: { id: fixture.role.id },
+          data: { revision: { increment: 1 } },
+        });
+      });
+      const calendarMember = await db.user.findUniqueOrThrow({
+        where: { id: alice.id },
+        include: { accessRole: true },
+      });
+      const restricted = await prepare(
+        {
+          ...actor,
+          permissions: actor.permissions.filter(
+            (permission) =>
+              !["work.read", "projects.read"].includes(permission),
+          ),
+          accessStamp: accountAccessStamp(calendarMember),
+        },
+        ["calendar"],
+      );
+      assert.deepEqual(
+        (
+          await execute(restricted.authority, {
+            name: "find_calendar_events",
+            arguments: { ...range, layer: "sessions" },
+          })
+        ).records,
+        [],
+      );
+      assert.deepEqual(
+        (
+          await execute(restricted.authority, {
+            name: "find_calendar_events",
+            arguments: { id: session.id, from: null, through: null },
+          })
+        ).records,
+        [],
+      );
+
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(94740, 1)`;
         await tx.accessRoleCapability.delete({
           where: {
             roleId_capability: {
@@ -247,8 +359,13 @@ test(
         await tx.eventTaskLink.deleteMany({ where: { event: scope } });
         await tx.event.deleteMany({ where: scope });
       });
-      await db.todo.deleteMany({ where: { userId: { in: workUsers } } });
-      await db.workProject.deleteMany({ where: { userId: { in: workUsers } } });
+      const scope = { userId: { in: workUsers } };
+      await db.workFollowUp.deleteMany({ where: { todo: scope } });
+      await db.workKeyDate.deleteMany({ where: { project: scope } });
+      await db.calendarBirthday.deleteMany({ where: scope });
+      await db.calendarHoliday.deleteMany({ where: scope });
+      await db.todo.deleteMany({ where: scope });
+      await db.workProject.deleteMany({ where: scope });
       await fixture.cleanup();
     }
   },
