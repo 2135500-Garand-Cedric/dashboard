@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma";
 import { NextResponse } from "next/server";
 import { withUserTimeZone } from "@/lib/user-settings";
 import { getAppTimeZone } from "@/lib/time-zone-context";
@@ -63,7 +64,12 @@ export function workInteger(value: unknown, label: string): number {
     );
   return value;
 }
-export type WorkCommand = { requestKey: string; revision?: number };
+export type WorkCommand = {
+  requestKey: string;
+  revision?: number;
+  transaction?: Prisma.TransactionClient;
+  assistantProposalId?: string;
+};
 export function workCommand(request: Request, existing = true): WorkCommand {
   const requestKey = request.headers.get("Idempotency-Key") || "";
   if (

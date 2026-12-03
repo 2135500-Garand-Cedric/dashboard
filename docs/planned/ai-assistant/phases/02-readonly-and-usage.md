@@ -1,14 +1,12 @@
 # Phase 2 — Read-only assistant and Usage
 
-The live Chat implementation is ready for an approved test. The offline pilot
-remains the default. Migration `20261206120000_assistant_live_chat` adds
+The live Chat implementation is ready for an approved test. Chat requires a server-side API key and a reviewed evaluation. Migration `20261206120000_assistant_live_chat` adds
 per-attempt metering and private chat history.
 
-The owner can try local tools from **Assistant → Read preview**. Live Chat uses
-the same authorization rules for non-archived tasks, non-archived projects, and
-saved calendar events. Calendar ranges use the account timezone. The preview
-and live calendar tools cover saved occurrences. Work sessions and future
-occurrences that have yet to be created remain for later work.
+Chat checks permissions before looking up non-archived tasks and projects or
+saved calendar events. Calendar ranges use the account timezone. Work sessions
+and future occurrences that have yet to be created remain for later work.
+[Phase 3](03-approved-task-and-notepad-actions.md) adds reviewed proposals.
 
 ## Prepare the owner live test
 
@@ -19,7 +17,7 @@ occurrences that have yet to be created remain for later work.
 2. On the default branch, manually dispatch **Evaluate live Assistant** and
    confirm the paid run. It uses a fresh disposable database, runs three smoke
    cases before the English/French suite, and stops at 50 calls or USD 0.50.
-   Regular CI and image publication use offline mocks.
+   Regular CI and image publication use mocked responses.
 3. Review the evaluation artifact and its outcomes before approving the
    fingerprint. Select **Include synthetic replies** if reviewers need to read
    the replies in the artifact. To inspect synthetic replies locally, run the same
@@ -27,17 +25,16 @@ occurrences that have yet to be created remain for later work.
    database with `RUN_AI_LIVE_TESTS=1`, `WORK_MANAGEMENT_DISPOSABLE=1`, the
    dedicated evaluation key, and `ASSISTANT_EVAL_KEEP_SYNTHETIC_REPLIES=1`. The
    local report is written to ignored `assistant-evaluation.json`.
-4. After a passing review, set `ASSISTANT_PROVIDER=openai`,
-   `ASSISTANT_LIVE_ENABLED=true`, `ASSISTANT_LIVE_SOURCES` to a comma-separated
-   selection from `tasks,projects,calendar`, and
+4. After a passing review, set `ASSISTANT_LIVE_ENABLED=true`, `ASSISTANT_LIVE_SOURCES` to a comma-separated
+   selection from `tasks,projects,calendar,notepad`, and
    `ASSISTANT_EVALUATION_FINGERPRINT` to the artifact fingerprint. Set
    `OPENAI_API_KEY` server-side to the development-project chat key. Recreate
-   the development app container to pick up the settings. The owner pilot must
-   be enabled in Settings. Sending a message starts the first paid call.
+   the development app container to pick up the settings. Turn on **Enable live
+   Chat** in Assistant settings. Sending a message starts the first paid call.
 5. Check **Usage** for estimated API cost, metered tokens, and reservations.
    Provider-reported token estimates are checked against the dashboard ledger
    during evaluation. The provider bill is authoritative. Unknown charges
-   stay reserved until the owner verifies the amount in **Assistant pilot settings**.
+   stay reserved until the owner verifies the amount in **Assistant settings**.
 
 Live Chat retains the most recent 30 completed turns for up to 30 days. History
 can be cleared in Chat. Expired content is excluded immediately and the
@@ -77,7 +74,7 @@ request usage and estimated costs. The model cannot change application records.
 ## Credentials and paid-test policy
 
 Real development-project credentials are required only for live generation and
-manual evaluation. Offline development and CI still use the fake adapter.
+manual evaluation. Automated tests mock the provider and block outbound requests.
 Run three smoke cases followed by the bounded English/French evaluation described
 in the main plan before enabling the owner pilot. Never use real finance records
 or production data as evaluation fixtures.

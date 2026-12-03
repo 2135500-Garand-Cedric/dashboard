@@ -1,17 +1,3 @@
-export const offlineScenarios = {
-  reply: "Reply",
-  clarification: "Ask for clarification",
-  delayed: "Delayed reply",
-  streamed: "Streamed provider fixture",
-  "tool-call": "Unsupported tool request",
-  failure: "Provider failure",
-  malformed: "Invalid response",
-  "rate-limit": "Rate limit",
-  unknown: "Unknown outcome",
-} as const;
-
-export type OfflineScenario = keyof typeof offlineScenarios;
-
 export const MAX_MESSAGE_LENGTH = 1600;
 
 export type AssistantRequestView = {
@@ -42,7 +28,6 @@ export type AssistantLiveTurnView = {
 
 export type AssistantUsage = {
   month: string;
-  basis?: "live" | "synthetic";
   requests?: number;
   pending?: number;
   attempts: number;
@@ -71,4 +56,35 @@ export type AssistantSettings = {
   monthlyGlobalUsd: string;
   monthlyUserUsd: string;
   maxRequestUsd: string;
+};
+
+export type AssistantProposalKind =
+  | "task-create"
+  | "task-update"
+  | "task-note"
+  | "notepad-create";
+export type AssistantProposalState =
+  | "PENDING"
+  | "APPLYING"
+  | "APPLIED"
+  | "REJECTED"
+  | "EXPIRED"
+  | "FAILED"
+  | "UNKNOWN"
+  | "SUPERSEDED";
+
+export type AssistantProposalValues = Record<string, string | number | null>;
+
+export type AssistantProposalView = {
+  id: string;
+  version: number;
+  kind: AssistantProposalKind;
+  status: AssistantProposalState;
+  expiresAt: string;
+  target: { title: string; href: string } | null;
+  before: AssistantProposalValues;
+  after: AssistantProposalValues;
+  values: AssistantProposalValues;
+  resultHref: string | null;
+  error: string | null;
 };

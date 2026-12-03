@@ -27,7 +27,7 @@ function boundedRequest(
 ): ResponseCreateParamsNonStreaming | null {
   if (
     input.model !== routineOpenAIProfile.model ||
-    (input.exchanges?.length ?? 0) > 2
+    (input.exchanges?.length ?? 0) > 3
   )
     return null;
   const messages: ResponseInput = [

@@ -243,7 +243,7 @@ export const CAPABILITY_GROUPS = [
     capabilities: [
       { key: "assistant.use", label: "Use the Assistant pilot" },
       { key: "assistant.usage.read", label: "Read own Assistant usage" },
-      { key: "assistant.actions", label: "Approve Assistant actions (future phase)" },
+      { key: "assistant.actions", label: "Approve Assistant actions" },
       { key: "assistant.transcribe", label: "Transcribe recordings (future phase)" },
     ],
   },

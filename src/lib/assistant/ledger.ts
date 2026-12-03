@@ -9,21 +9,9 @@ import {
   assertOwnerAdministration,
   assertWriteAccess,
 } from "@/lib/accounts/policy";
-import { fakeProfile } from "@/lib/ai/fake";
 import type { AssistantSettings, AssistantUsage } from "./contracts";
 
 const zero = new Prisma.Decimal(0);
-
-export function syntheticCost(inputTokens: number, outputTokens: number) {
-  return new Prisma.Decimal(fakeProfile.inputUsd)
-    .mul(inputTokens)
-    .plus(new Prisma.Decimal(fakeProfile.outputUsd).mul(outputTokens));
-}
-
-export const reservationUsd = syntheticCost(
-  fakeProfile.maxInput,
-  fakeProfile.maxOutput,
-);
 
 export function isAssistantOwner(actor: Actor) {
   return actor.id === OWNER_DATABASE_USER_ID && actor.role === "OWNER";
@@ -118,7 +106,6 @@ export async function budgetTotals(
   db: Prisma.TransactionClient,
   now: Date,
   userId?: number,
-  provider: "fake" | "openai" = "fake",
 ): Promise<BudgetTotals> {
   const scope = userId ?? null;
   // Keep the tagged query static so it works with a Prisma client retained
@@ -132,7 +119,7 @@ export async function budgetTotals(
       COALESCE(SUM("reservedUsd") FILTER (WHERE "status" IN ('PENDING', 'UNKNOWN')
         AND NOT ("outcomeCode" IS NOT DISTINCT FROM 'held' AND "leaseUntil" <= ${now})), 0) AS reserved
     FROM "AssistantAttempt"
-    WHERE "period" = ${currentMonth(now).toISOString().slice(0, 10)}::date AND "provider" = ${provider}
+    WHERE "period" = ${currentMonth(now).toISOString().slice(0, 10)}::date AND "provider" = 'openai'
       AND (${scope}::int IS NULL OR "userId" = ${scope})
   `;
   return total ?? emptyBudget;
@@ -155,12 +142,10 @@ async function usageView(
   now: Date,
   limit: Prisma.Decimal,
   userId?: number,
-  provider: "fake" | "openai" = "fake",
   month = currentMonth(now),
 ): Promise<AssistantUsage> {
   const scope = userId ?? null;
-  const live = provider === "openai";
-  const digits = live ? 9 : 8;
+  const digits = 9;
   const groups = await db.$queryRaw<UsageRow[]>`
     WITH usage AS (
       SELECT a."status", a."leaseUntil", a."costUsd", a."reservedUsd",
@@ -170,7 +155,7 @@ async function usageView(
         COALESCE(a."resolvedModel", a."requestedModel") AS model
       FROM "AssistantAttempt" a
       JOIN "AssistantRequest" r ON r."id" = a."requestId" AND r."userId" = a."userId"
-      WHERE a."period" = ${month.toISOString().slice(0, 10)}::date AND a."provider" = ${provider}
+      WHERE a."period" = ${month.toISOString().slice(0, 10)}::date AND a."provider" = 'openai'
         AND (${scope}::int IS NULL OR a."userId" = ${scope})
     )
     SELECT day, model, "feature",
@@ -202,7 +187,6 @@ async function usageView(
       ).getUTCDate();
   return {
     month: month.toISOString().slice(0, 7),
-    basis: live ? "live" : "synthetic",
     requests: summary?.requests ?? 0,
     pending: summary?.pending ?? 0,
     attempts: totals.attempts,
@@ -243,7 +227,8 @@ async function usageView(
                 attempts,
                 inputTokens,
                 outputTokens,
-                ...(live ? { cachedInputTokens, cacheWriteInputTokens } : {}),
+                cachedInputTokens,
+                cacheWriteInputTokens,
                 settledUsd: settled.toFixed(digits),
               },
             ]
@@ -252,13 +237,7 @@ async function usageView(
   };
 }
 
-export function readOwnUsage(
-  actor: Actor,
-  live = false,
-  monthValue: string | null = null,
-) {
-  if (live && !isAssistantOwner(actor))
-    throw new AccessError("Live Usage is available to the owner only.");
+export function readOwnUsage(actor: Actor, monthValue: string | null = null) {
   const now = new Date();
   const month =
     monthValue === null
@@ -275,15 +254,7 @@ export function readOwnUsage(
   return prisma.$transaction(async (db) => {
     await assertWriteAccess(db, "assistant.usage.read", actor);
     const policy = await readPolicy(db);
-    assertPilot(policy);
-    return usageView(
-      db,
-      now,
-      policy.monthlyUserUsd,
-      actor.id,
-      live ? "openai" : "fake",
-      month,
-    );
+    return usageView(db, now, policy.monthlyUserUsd, actor.id, month);
   });
 }
 
@@ -303,56 +274,38 @@ function policyView(
   };
 }
 
-export function readAssistantAdmin(actor: Actor, live = false) {
+export function readAssistantAdmin(actor: Actor) {
   if (!isAssistantOwner(actor))
     throw new AccessError("Owner access is required.");
   return prisma.$transaction(async (db) => {
     await assertWriteAccess(db, "assistant.use", actor);
     const policy = await readPolicy(db);
     const now = new Date();
-    const usage = await usageView(
-      db,
-      now,
-      policy.monthlyGlobalUsd,
-      undefined,
-      live ? "openai" : "fake",
-    );
-    const unresolved = await db.assistantAttempt.count({
+    const usage = await usageView(db, now, policy.monthlyGlobalUsd);
+    const liveReservations = await db.assistantAttempt.findMany({
       where: {
-        provider: fakeProfile.provider,
+        provider: "openai",
         OR: [
           { status: "UNKNOWN" },
-          { status: "PENDING", leaseUntil: { lte: now } },
+          {
+            status: "PENDING",
+            leaseUntil: { lte: now },
+            OR: [{ outcomeCode: null }, { outcomeCode: { not: "held" } }],
+          },
         ],
       },
+      orderBy: [{ startedAt: "asc" }, { id: "asc" }],
+      take: 20,
+      select: {
+        id: true,
+        startedAt: true,
+        reservedUsd: true,
+        providerRequestId: true,
+      },
     });
-    const liveReservations = live
-      ? await db.assistantAttempt.findMany({
-          where: {
-            provider: "openai",
-            OR: [
-              { status: "UNKNOWN" },
-              {
-                status: "PENDING",
-                leaseUntil: { lte: now },
-                OR: [{ outcomeCode: null }, { outcomeCode: { not: "held" } }],
-              },
-            ],
-          },
-          orderBy: [{ startedAt: "asc" }, { id: "asc" }],
-          take: 20,
-          select: {
-            id: true,
-            startedAt: true,
-            reservedUsd: true,
-            providerRequestId: true,
-          },
-        })
-      : [];
     return {
       settings: policyView(policy),
       usage,
-      unresolved,
       liveReservations: liveReservations.map((row) => ({
         id: row.id,
         startedAt: row.startedAt.toISOString(),
@@ -414,24 +367,6 @@ export function updateAssistantSettings(actor: Actor, input: unknown) {
       },
     });
     return policyView(policy);
-  });
-}
-
-export function reconcileSyntheticReservations(actor: Actor) {
-  if (!isAssistantOwner(actor))
-    throw new AccessError("Owner access is required.");
-  return prisma.$transaction(async (db) => {
-    await assertOwnerAdministration(db, actor);
-    await lockPolicy(db);
-    const now = new Date();
-    const count = await db.$executeRaw`
-      UPDATE "AssistantAttempt"
-      SET "status" = 'RECONCILED', "costUsd" = "reservedUsd",
-          "outcomeCode" = 'reconciled', "finishedAt" = ${now}
-      WHERE "provider" = ${fakeProfile.provider}
-        AND ("status" = 'UNKNOWN' OR ("status" = 'PENDING' AND "leaseUntil" <= ${now}))
-    `;
-    return { count };
   });
 }
 

@@ -19,7 +19,7 @@ import {
 import { localParts } from "@/lib/work-management/date-format";
 import { assertPilot, readPolicy } from "./ledger";
 
-export type AssistantReadSource = "tasks" | "projects" | "calendar";
+export type AssistantReadSource = "tasks" | "projects" | "calendar" | "notepad";
 
 const resultLimit = 5;
 const titleLimit = 180;
@@ -111,6 +111,7 @@ type SourceRecord = {
   dueLocal?: string | null;
   dueAt?: string | null;
   targetDate?: string | null;
+  stages?: { id: number; name: string }[];
   startDate?: string | null;
   allDayStart?: string | null;
   allDayEndExclusive?: string | null;
@@ -285,6 +286,12 @@ async function recordsFor(
         status: true,
         startDate: true,
         targetDate: true,
+        stages: {
+          where: { active: true },
+          orderBy: [{ position: "asc" }, { id: "asc" }],
+          take: 10,
+          select: { id: true, name: true },
+        },
       },
       orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
       take: resultLimit + 1,
@@ -296,6 +303,10 @@ async function recordsFor(
       status: row.status,
       startDate: row.startDate,
       targetDate: row.targetDate,
+      stages: row.stages.map((stage) => ({
+        id: stage.id,
+        name: stage.name.slice(0, titleLimit),
+      })),
     }));
   }
   const rows = await db.event.findMany({

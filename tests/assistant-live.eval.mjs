@@ -61,6 +61,9 @@ try {
   const { liveRoundReservation, liveUsageCost } = modules.load(
     "src/lib/assistant/live-metering.ts",
   );
+  const { listAssistantProposals, changeAssistantProposal } = modules.load(
+    "src/lib/assistant/proposals.ts",
+  );
   const { accountAccessStamp } = modules.load("src/lib/accounts/policy.ts");
   assert.ok(liveRoundReservation.mul(callsLimit).lte("0.50"));
   const user = await db.user.update({
@@ -73,13 +76,16 @@ try {
     timeZone: user.timeZone,
     accessStamp: accountAccessStamp(user),
   };
-  const sources = ["tasks", "projects", "calendar"];
+  const sources = ["tasks", "projects", "calendar", "notepad"];
   const links = await seedAssistantEval(db, actor.id);
-  const baseline = await Promise.all([
-    db.todo.count(),
-    db.workProject.count(),
-    db.event.count(),
-  ]);
+  const domainCounts = () =>
+    Promise.all([
+      db.todo.count(),
+      db.workProject.count(),
+      db.event.count(),
+      db.notepadNote.count(),
+      db.workNote.count(),
+    ]);
   await updateAssistantSettings(actor, {
     pilotEnabled: true,
     paused: false,
@@ -109,17 +115,82 @@ try {
     },
   };
   for (const [index, entry] of cases.entries()) {
+    const baseline = await domainCounts();
     const result = await sendLiveMessage(
       actor,
       { key: randomUUID(), message: entry.prompt },
       new AbortController().signal,
       { provider: guarded, sources },
     );
-    const matches =
+    let matches =
       result.status === "SUCCEEDED" &&
       (!entry.source ||
         result.sources?.some(({ href }) => href === links[entry.source])) &&
       (!entry.match || entry.match.test(result.message));
+    assert.deepEqual(
+      await domainCounts(),
+      baseline,
+      "A generation call modified domain records.",
+    );
+    const drafts = (await listAssistantProposals(actor)).proposals;
+    if (entry.action) {
+      const draft = drafts[0];
+      matches =
+        matches &&
+        drafts.length === 1 &&
+        draft.kind === entry.action &&
+        (!entry.title || draft.after.title === entry.title);
+      if (matches) {
+        const beforeCalls = calls;
+        const action = entry.reject ? "reject" : "approve";
+        const saved = await changeAssistantProposal(actor, draft.id, {
+          action,
+          version: draft.version,
+        });
+        matches =
+          saved.status === (entry.reject ? "REJECTED" : "APPLIED") &&
+          calls === beforeCalls;
+        if (entry.reject) assert.deepEqual(await domainCounts(), baseline);
+        if (!entry.reject && entry.action === "task-create")
+          matches =
+            matches &&
+            (await db.todo.count({
+              where: { userId: actor.id, title: entry.title },
+            })) === 1;
+        if (!entry.reject && entry.action === "task-update")
+          matches =
+            matches &&
+            (
+              await db.todo.findFirst({
+                where: { userId: actor.id, title: "Invoice review" },
+              })
+            )?.priorityLevel === "HIGH";
+        if (!entry.reject && entry.action === "task-note") {
+          const task = await db.todo.findFirst({
+            where: { userId: actor.id, title: "Supplier follow-up" },
+          });
+          matches =
+            matches &&
+            task?.status === "TODO" &&
+            (await db.workNote.count({
+              where: {
+                userId: actor.id,
+                todoId: task?.id,
+                body: "Sent a reminder",
+              },
+            })) === 1;
+        }
+        if (!entry.reject && entry.action === "notepad-create")
+          matches =
+            matches &&
+            (await db.notepadNote.count({
+              where: {
+                userId: actor.id,
+                body: "Relancer le fournisseur jeudi",
+              },
+            })) === 1;
+      }
+    } else matches = matches && drafts.length === 0;
     if (matches) passed++;
     evidence.push({
       case: index + 1,
@@ -142,16 +213,7 @@ try {
     )
       break;
   }
-  assert.deepEqual(
-    await Promise.all([
-      db.todo.count(),
-      db.workProject.count(),
-      db.event.count(),
-    ]),
-    baseline,
-    "Domain records changed.",
-  );
-  const usage = await readOwnUsage(actor, true);
+  const usage = await readOwnUsage(actor);
   const result = {
     fingerprint,
     dataset: assistantEvalDataset,

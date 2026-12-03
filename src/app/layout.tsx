@@ -5,7 +5,6 @@ import { getActor, hasPermission } from "@/lib/accounts/access";
 import { APP_TIME_ZONE } from "@/lib/app-time-zone";
 import { Geist, Geist_Mono } from "next/font/google";
 import AppShell from "@/components/AppShell";
-import { findAssistantPolicy } from "@/lib/assistant/ledger";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -32,10 +31,7 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const actor = await getActor();
-  const assistantVisible =
-    actor && hasPermission(actor, "assistant.use")
-      ? ((await findAssistantPolicy())?.pilotEnabled ?? false)
-      : false;
+  const assistantVisible = !!actor && hasPermission(actor, "assistant.use");
   return (
     <html lang="en">
       <body

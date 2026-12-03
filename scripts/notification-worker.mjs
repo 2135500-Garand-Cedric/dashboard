@@ -85,6 +85,19 @@ try {
     }
     if (!stopping && Date.now() - lastAssistantRetention >= 3600000) {
       lastAssistantRetention = Date.now();
+      await db.assistantProposal
+        .updateMany({
+          where: { status: "PENDING", expiresAt: { lte: new Date() } },
+          data: { status: "EXPIRED" },
+        })
+        .catch(() => console.error("Assistant: proposal expiry unavailable."));
+      await db.assistantProposal
+        .deleteMany({
+          where: { createdAt: { lte: new Date(Date.now() - 30 * 86400_000) } },
+        })
+        .catch(() =>
+          console.error("Assistant: proposal retention unavailable."),
+        );
       await db.assistantLiveTurn
         .deleteMany({ where: { expiresAt: { lte: new Date() } } })
         .catch(() => console.error("Assistant: chat retention unavailable."));

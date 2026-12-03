@@ -25,7 +25,6 @@ type LiveReservation = {
 type AdminData = {
   settings: AssistantSettings;
   usage: AssistantUsage;
-  unresolved: number;
   liveReservations: LiveReservation[];
 };
 const amountFields = [
@@ -35,21 +34,16 @@ const amountFields = [
 ] as const;
 
 export default function AssistantSettingsPanel({
-  providerReady,
   liveModel,
-  liveRequested,
-  liveReady,
+  setupMessage,
 }: {
-  providerReady: boolean;
   liveModel: string;
-  liveRequested: boolean;
-  liveReady: boolean;
+  setupMessage: string | null;
 }) {
   const router = useRouter();
   const { showMessage } = useSnackbar();
   const [settings, setSettings] = useState<AssistantSettings>();
   const [usage, setUsage] = useState<AssistantUsage>();
-  const [unresolved, setUnresolved] = useState(0);
   const [liveReservations, setLiveReservations] = useState<LiveReservation[]>(
     [],
   );
@@ -61,15 +55,12 @@ export default function AssistantSettingsPanel({
   function apply(data: AdminData) {
     setSettings(data.settings);
     setUsage(data.usage);
-    setUnresolved(data.unresolved);
     setLiveReservations(data.liveReservations ?? []);
   }
 
   useEffect(() => {
     let active = true;
-    assistantFetch<AdminData>(
-      liveRequested ? "/settings?basis=live" : "/settings",
-    ).then(
+    assistantFetch<AdminData>("/settings").then(
       (result) => {
         if (active) apply(result);
       },
@@ -80,33 +71,19 @@ export default function AssistantSettingsPanel({
     return () => {
       active = false;
     };
-  }, [liveRequested]);
+  }, []);
 
-  async function update(reconcile = false) {
+  async function update() {
     setBusy(true);
     setError(undefined);
     try {
-      if (reconcile) {
-        const { count } = await assistantFetch<{ count: number }>(
-          "/reconcile",
-          { method: "POST" },
-        );
-        showMessage(`Settled ${count} synthetic reservations.`);
-      } else {
-        await assistantFetch<AssistantSettings>("/settings", {
-          method: "PUT",
-          body: JSON.stringify(settings),
-        });
-        router.refresh();
-        showMessage("Assistant pilot settings saved.");
-      }
-      const data = await assistantFetch<AdminData>(
-        liveRequested ? "/settings?basis=live" : "/settings",
-      );
-      if (!reconcile) setSettings(data.settings);
-      setUsage(data.usage);
-      setUnresolved(data.unresolved);
-      setLiveReservations(data.liveReservations ?? []);
+      await assistantFetch<AssistantSettings>("/settings", {
+        method: "PUT",
+        body: JSON.stringify(settings),
+      });
+      router.refresh();
+      apply(await assistantFetch<AdminData>("/settings"));
+      showMessage("Assistant settings saved.");
     } catch (failure) {
       setError(
         failure instanceof Error
@@ -124,7 +101,7 @@ export default function AssistantSettingsPanel({
     setBusy(true);
     setError(undefined);
     try {
-      await assistantFetch("/reconcile?basis=live", {
+      await assistantFetch("/reconcile", {
         method: "POST",
         body: JSON.stringify({
           attemptId: review.id,
@@ -133,7 +110,7 @@ export default function AssistantSettingsPanel({
       });
       setLiveReservations((rows) => rows.filter((row) => row.id !== review.id));
       setReview(undefined);
-      const data = await assistantFetch<AdminData>("/settings?basis=live");
+      const data = await assistantFetch<AdminData>("/settings");
       setUsage(data.usage);
       setLiveReservations(data.liveReservations);
       showMessage("Live reservation reconciled.");
@@ -156,21 +133,12 @@ export default function AssistantSettingsPanel({
   return (
     <div className="mx-auto w-full max-w-4xl space-y-5 pb-12 pt-8 md:pt-2">
       <header>
-        <h1 className="text-2xl font-bold">Assistant pilot settings</h1>
+        <h1 className="text-2xl font-bold">Assistant settings</h1>
         <p className="mt-1 text-sm text-foreground/65">
-          {liveRequested
-            ? liveReady
-              ? "Live provider ready for the owner pilot."
-              : "Live Chat needs configuration and a matching reviewed evaluation."
-            : providerReady
-              ? "Fake provider ready. All usage is synthetic."
-              : "Offline provider unavailable. Set ASSISTANT_PROVIDER to fake or leave it unset."}
+          {setupMessage ?? "OpenAI is configured."}
         </p>
         <p className="mt-1 text-sm text-foreground/65">
-          OpenAI model <span className="font-mono">{liveModel}</span>
-          {liveReady
-            ? " · Reviewed evaluation configured"
-            : " · Evaluation required"}
+          Model <span className="font-mono">{liveModel}</span>
         </p>
       </header>
       {error && (
@@ -193,13 +161,11 @@ export default function AssistantSettingsPanel({
                     })
                   }
                 />
-                {liveRequested
-                  ? "Enable Assistant pilot"
-                  : "Enable offline pilot"}
+                Enable live Chat
               </label>
               <p className="mt-1 text-sm text-foreground/65">
-                The owner and members explicitly granted Assistant access can
-                open the pilot.
+                Live Chat is available to the owner. Members with Usage access
+                can view their own API usage.
               </p>
             </div>
             <div>
@@ -219,7 +185,7 @@ export default function AssistantSettingsPanel({
                 className="mt-1 text-sm text-foreground/65"
               >
                 Stops new replies and discards replies still in progress. Chat
-                and Usage stay available while the pilot is on.
+                history and Usage stay available.
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -308,25 +274,6 @@ export default function AssistantSettingsPanel({
               </button>
             </form>
           )}
-        </section>
-      )}
-      {unresolved > 0 && (
-        <section className="card space-y-3">
-          <h2 className="font-semibold">
-            Unresolved synthetic reservations ({unresolved})
-          </h2>
-          <p className="text-sm text-foreground/65">
-            Settle outstanding reservations at their full synthetic amount
-            across all months.
-          </p>
-          <button
-            type="button"
-            className={secondaryButton}
-            disabled={busy}
-            onClick={() => void update(true)}
-          >
-            Settle synthetic reservations
-          </button>
         </section>
       )}
     </div>

@@ -132,7 +132,7 @@ test("the adapter rejects oversized requests and unknown models prior to transpo
     { ...input, prompt: "é".repeat(12000) },
     {
       ...input,
-      exchanges: Array.from({ length: 3 }, () => ({
+      exchanges: Array.from({ length: 4 }, () => ({
         id: "1",
         name: "find_tasks",
         argumentsJson: "{}",

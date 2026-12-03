@@ -1751,6 +1751,7 @@ model AssistantRequest {
   liveStatus    AssistantAttemptStatus?
   liveCancelAt  DateTime? @db.Timestamptz(3)
   liveTurn      AssistantLiveTurn?
+  proposals     AssistantProposal[]
 
   @@unique([userId, requestKey])
   @@unique([userId, id])
@@ -1811,4 +1812,38 @@ model AssistantLiveTurn {
   @@id([userId, requestId])
   @@index([userId, createdAt])
   @@index([expiresAt])
+}
+
+enum AssistantProposalStatus {
+  PENDING
+  APPLYING
+  APPLIED
+  REJECTED
+  EXPIRED
+  FAILED
+  UNKNOWN
+  SUPERSEDED
+}
+
+model AssistantProposal {
+  id              String                  @id @default(uuid()) @db.Uuid
+  userId          Int
+  requestId       String                  @db.Uuid
+  request         AssistantRequest        @relation(fields: [userId, requestId], references: [userId, id], onDelete: Cascade, onUpdate: Restrict)
+  groupId         String                  @db.Uuid
+  version         Int
+  kind            String                  @db.VarChar(24)
+  arguments       Json
+  preview         Json
+  accessStamp     String                  @db.VarChar(128)
+  gateVersion     Int
+  status          AssistantProposalStatus @default(PENDING)
+  createdAt       DateTime                @default(now()) @db.Timestamptz(3)
+  expiresAt       DateTime                @db.Timestamptz(3)
+  resultHref      String?                 @db.VarChar(128)
+  failureCode     String?                 @db.VarChar(24)
+
+  @@unique([userId, groupId, version])
+  @@index([userId, status, expiresAt])
+  @@index([userId, requestId])
 }

@@ -95,10 +95,15 @@ test(
           calls++;
           assert.deepEqual(
             generation.tools.map(({ name }) => name),
-            ["find_tasks"],
+            [
+              "find_tasks",
+              "propose_task_create",
+              "propose_task_update",
+              "propose_task_note",
+            ],
           );
           assert.match(generation.instructions, /America\/Toronto/);
-          const current = await readOwnUsage(actor, true);
+          const current = await readOwnUsage(actor);
           assert.ok(Number(current.reservedUsd) > 0);
           if (calls === 1)
             return response("", {
@@ -144,12 +149,11 @@ test(
       assert.equal(saved.attempts[1].providerRequestId, "req_mock_2");
       assert.ok(saved.attempts.every(({ dispatchedAt }) => dispatchedAt));
       assert.equal(saved.attempts[0].costUsd.toFixed(9), "0.000019755");
-      const live = await readOwnUsage(actor, true);
+      const live = await readOwnUsage(actor);
       assert.equal(live.requests, 1);
       assert.equal(live.attempts, 2);
       assert.equal(live.settledUsd, "0.000039510");
       assert.equal(live.reservedUsd, "0.000000000");
-      assert.equal((await readOwnUsage(actor)).attempts, 0);
       assert.throws(() => liveHistory(other), { status: 403 });
       assert.throws(() => liveRequest(other, request.key), { status: 403 });
 
@@ -192,7 +196,7 @@ test(
         "UNKNOWN",
       );
       assert.equal(
-        (await readOwnUsage(actor, true)).reservedUsd,
+        (await readOwnUsage(actor)).reservedUsd,
         liveRoundReservation.toFixed(9),
       );
       await updateAssistantSettings(actor, {
@@ -227,7 +231,7 @@ test(
       await liveRequest(actor, canceled.key, true);
       assert.equal((await inFlight).status, "CANCELED");
       assert.equal((await liveHistory(actor)).turns.length, 0);
-      assert.equal((await readOwnUsage(actor, true)).settledUsd, "0.000079020");
+      assert.equal((await readOwnUsage(actor)).settledUsd, "0.000079020");
 
       const obsolete = input("Access changes during a paid turn");
       let dispatched = false;
@@ -258,7 +262,7 @@ test(
       assert.equal((await liveHistory(actor)).turns.length, 0);
       await updateAssistantSettings(actor, policy);
 
-      const { liveReservations } = await readAssistantAdmin(actor, true);
+      const { liveReservations } = await readAssistantAdmin(actor);
       assert.equal(liveReservations.length, 1);
       assert.equal(
         liveReservations[0].reservedUsd,
@@ -275,11 +279,8 @@ test(
         attemptId: liveReservations[0].id,
         settledUsd: "0.000000125",
       });
-      assert.equal(
-        (await readOwnUsage(actor, true)).reservedUsd,
-        "0.000000000",
-      );
-      assert.equal((await readOwnUsage(actor, true)).settledUsd, "0.000098900");
+      assert.equal((await readOwnUsage(actor)).reservedUsd, "0.000000000");
+      assert.equal((await readOwnUsage(actor)).settledUsd, "0.000098900");
 
       const before = { ...process.env };
       try {

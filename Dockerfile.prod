@@ -23,6 +23,9 @@ COPY --from=builder /app/src/generated/prisma ./src/generated/prisma
 # The owner pilot checks the reviewed evaluation against the built source.
 COPY --from=builder /app/src/lib/assistant ./src/lib/assistant
 COPY --from=builder /app/src/lib/ai ./src/lib/ai
+COPY --from=builder /app/src/lib/notepad/input.ts ./src/lib/notepad/input.ts
+COPY --from=builder /app/src/lib/work-management/task-foundation.ts ./src/lib/work-management/task-foundation.ts
+COPY --from=builder /app/src/lib/work-management/note-input.ts ./src/lib/work-management/note-input.ts
 COPY --from=builder /app/src/lib/work-management/dates.ts ./src/lib/work-management/dates.ts
 COPY --from=builder /app/src/lib/work-management/date-format.ts ./src/lib/work-management/date-format.ts
 COPY --from=builder /app/tests/helpers/assistant-eval-fixtures.mjs ./tests/helpers/assistant-eval-fixtures.mjs

@@ -4,10 +4,9 @@ import { createOpenAIProvider } from "@/lib/ai/openai";
 import type { AssistantReadSource } from "./read-tools";
 import { assistantEvaluationFingerprint } from "./evaluation-fingerprint.mjs";
 
-const available = ["tasks", "projects", "calendar"] as const;
+const available = ["tasks", "projects", "calendar", "notepad"] as const;
 
 export function liveChatConfiguration() {
-  const requested = process.env.ASSISTANT_PROVIDER === "openai";
   const sources = [
     ...new Set(
       (process.env.ASSISTANT_LIVE_SOURCES ?? "")
@@ -16,38 +15,50 @@ export function liveChatConfiguration() {
         .filter(Boolean),
     ),
   ];
-  const validSources =
-    sources.length > 0 &&
-    sources.every((source) =>
+  if (!process.env.OPENAI_API_KEY?.trim())
+    return {
+      ready: false as const,
+      message:
+        "OpenAI API key is missing. Set OPENAI_API_KEY on the server to use Chat.",
+    };
+  if (process.env.ASSISTANT_LIVE_ENABLED !== "true")
+    return {
+      ready: false as const,
+      message:
+        "Live Chat is disabled. Complete the reviewed evaluation before enabling it.",
+    };
+  if (
+    !sources.length ||
+    !sources.every((source) =>
       available.includes(source as AssistantReadSource),
-    );
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!requested) return { requested, ready: false as const };
-  if (process.env.ASSISTANT_LIVE_ENABLED !== "true" || !validSources || !apiKey)
-    return { requested, ready: false as const };
+    )
+  )
+    return {
+      ready: false as const,
+      message: "Choose valid Assistant sources in the server configuration.",
+    };
   try {
     if (
-      process.env.ASSISTANT_EVALUATION_FINGERPRINT !==
+      process.env.ASSISTANT_EVALUATION_FINGERPRINT ===
       assistantEvaluationFingerprint()
     )
-      return { requested, ready: false as const };
+      return {
+        ready: true as const,
+        message: null,
+        sources: (sources as AssistantReadSource[]).sort(),
+      };
   } catch {
-    return { requested, ready: false as const };
+    // Missing deployed behavior files prevent activation.
   }
   return {
-    requested,
-    ready: true as const,
-    sources: (sources as AssistantReadSource[]).sort(),
+    ready: false as const,
+    message: "Live Chat requires a matching reviewed evaluation fingerprint.",
   };
 }
 
 export function configuredLiveChat() {
   const config = liveChatConfiguration();
-  if (!config.ready)
-    throw new AccessError(
-      "Live Chat needs explicit setup and a matching reviewed evaluation.",
-      503,
-    );
+  if (!config.ready) throw new AccessError(config.message, 503);
   return {
     sources: config.sources,
     provider: createOpenAIProvider(process.env.OPENAI_API_KEY!.trim()),

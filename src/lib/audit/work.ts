@@ -283,6 +283,7 @@ export async function finishWorkAudit(
   result: unknown,
   key: string,
   context: Awaited<ReturnType<typeof prepareWorkAudit>>,
+  assistantProposalId?: string,
 ) {
   if (!context) return;
   const { spec, before, intent, related, relationshipKind } = context;
@@ -343,8 +344,8 @@ export async function finishWorkAudit(
     after: afterState,
     operationKey: key,
     eventKey: `work:${key}`,
-    originType: "work-command",
-    originId: key,
+    originType: assistantProposalId ? "assistant-proposal" : "work-command",
+    originId: assistantProposalId ?? key,
     related: [
       ...related,
       ...(typeof value.taskId === "number"

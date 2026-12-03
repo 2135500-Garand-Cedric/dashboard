@@ -1,0 +1,430 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import test from "node:test";
+import { accountModules } from "./helpers/accounts.mjs";
+import {
+  assertAssistantTestDatabase,
+  assistantFixture,
+} from "./helpers/assistant-fixture.mjs";
+
+test(
+  "Assistant drafts require approval and apply domain writes once with audit and live authority",
+  {
+    skip: process.env.RUN_ASSISTANT_DB_TEST !== "1",
+    timeout: 30000,
+  },
+  async (t) => {
+    assertAssistantTestDatabase();
+    const { PrismaClient } = await import("../src/generated/prisma/index.js");
+    const db = new PrismaClient();
+    t.after(() => db.$disconnect());
+    const fixture = await assistantFixture(db, [
+      "assistant.actions",
+      "activity.read",
+      "work.read",
+      "work.create",
+      "work.update",
+      "people.read",
+      "projects.read",
+      "notepad.read",
+      "notepad.create",
+    ]);
+    const owner = await fixture.createActor({ owner: true });
+    const member = await fixture.createActor();
+    const foreign = await fixture.createActor();
+    const modules = accountModules(db, { "server-only": {} });
+    const { accountAccessStamp } = modules.load("src/lib/accounts/policy.ts");
+    const { updateAssistantSettings } = modules.load(
+      "src/lib/assistant/ledger.ts",
+    );
+    const { sendLiveMessage } = modules.load("src/lib/assistant/live.ts");
+    const {
+      validateProposalDraft,
+      storeProposals,
+      changeAssistantProposal: change,
+      listAssistantProposals: list,
+    } = modules.load("src/lib/assistant/proposals.ts");
+    const { assistantActionTools, parseActionTool } = modules.load(
+      "src/lib/assistant/action-tools.ts",
+    );
+    for (const actor of [owner, member, foreign]) {
+      const user = await db.user.findUniqueOrThrow({
+        where: { id: actor.id },
+        include: { accessRole: true },
+      });
+      actor.accessStamp = accountAccessStamp(user);
+    }
+    const keys = [];
+    const ownerTasks = [];
+    const response = {
+      status: "completed",
+      model: "gpt-6-luna",
+      inputTokens: 100,
+      outputTokens: 20,
+    };
+    const signal = new AbortController().signal;
+    async function draft(actor, kind, targetId, values) {
+      const policy = await db.assistantPolicy.findUniqueOrThrow({
+        where: { id: 1 },
+      });
+      const checked = await validateProposalDraft(
+        actor,
+        { kind, targetId, values },
+        actor.accessStamp,
+        policy.gateVersion,
+      );
+      const key = randomUUID();
+      keys.push(key);
+      const request = await db.assistantRequest.create({
+        data: {
+          userId: actor.id,
+          requestKey: key,
+          inputHash: "1".repeat(64),
+          feature: "live-chat",
+          promptVersion: "fixture",
+        },
+      });
+      await db.$transaction((tx) =>
+        storeProposals(
+          tx,
+          actor,
+          request.id,
+          actor.accessStamp,
+          policy.gateVersion,
+          [{ ...checked, kind }],
+        ),
+      );
+      const row = await db.assistantProposal.findFirstOrThrow({
+        where: { requestId: request.id },
+      });
+      return (await list(actor)).proposals.find((item) => item.id === row.id);
+    }
+    try {
+      await updateAssistantSettings(owner, {
+        pilotEnabled: true,
+        paused: false,
+        monthlyGlobalUsd: "1",
+        monthlyUserUsd: "1",
+        maxRequestUsd: "0.1",
+      });
+      let calls = 0;
+      const suffix = randomUUID();
+      const original = `Draft fixture ${suffix}`;
+      const revised = `Approved fixture ${suffix}`;
+      const provider = {
+        async generate(generation) {
+          calls++;
+          if (calls === 1)
+            return {
+              ...response,
+              text: "",
+              toolCalls: [
+                {
+                  id: "call_create",
+                  name: "propose_task_create",
+                  arguments: { title: original },
+                },
+              ],
+            };
+          assert.equal(
+            JSON.parse(generation.exchanges.at(-1).outputJson).status,
+            "drafted",
+          );
+          return { ...response, text: "Review the proposed task." };
+        },
+      };
+      const key = randomUUID();
+      keys.push(key);
+      const input = { key, message: "Draft a task" };
+      assert.equal(
+        (
+          await sendLiveMessage(owner, input, signal, {
+            provider,
+            sources: ["tasks"],
+          })
+        ).status,
+        "SUCCEEDED",
+      );
+      assert.equal(
+        await db.todo.count({ where: { userId: owner.id, title: original } }),
+        0,
+      );
+      const proposed = (await list(owner)).proposals[0];
+      assert.equal(proposed.after.title, original);
+      await assert.rejects(
+        change(owner, proposed.id, {
+          action: "approve",
+          version: 1,
+          values: { title: "Forged" },
+        }),
+        { status: 400 },
+      );
+      await assert.rejects(
+        change(foreign, proposed.id, { action: "approve", version: 1 }),
+        { status: 404 },
+      );
+      const edited = await change(owner, proposed.id, {
+        action: "edit",
+        version: 1,
+        values: { title: revised },
+      });
+      assert.equal(edited.version, 2);
+      assert.equal(
+        (await change(owner, proposed.id, { action: "approve", version: 1 }))
+          .status,
+        "SUPERSEDED",
+      );
+      const applied = await Promise.all(
+        [1, 2].map(() =>
+          change(owner, edited.id, { action: "approve", version: 2 }),
+        ),
+      );
+      assert.deepEqual(
+        applied.map(({ status }) => status),
+        ["APPLIED", "APPLIED"],
+      );
+      const saved = await db.todo.findMany({
+        where: { userId: owner.id, title: revised },
+      });
+      ownerTasks.push(...saved.map(({ id }) => id));
+      assert.equal(saved.length, 1);
+      assert.equal(
+        await db.workMutationReceipt.count({
+          where: { userId: owner.id, requestKey: edited.id },
+        }),
+        1,
+      );
+      assert.equal(
+        await db.auditEvent.count({
+          where: {
+            userId: owner.id,
+            actorUserId: owner.id,
+            originType: "assistant-proposal",
+            originId: edited.id,
+          },
+        }),
+        1,
+      );
+      await sendLiveMessage(owner, input, signal, {
+        provider,
+        sources: ["tasks"],
+      });
+      assert.equal(calls, 2);
+
+      const task = await db.todo.create({
+        data: { userId: member.id, title: "Member task" },
+      });
+      const foreignTask = await db.todo.create({
+        data: { userId: foreign.id, title: "Foreign task" },
+      });
+      assert.deepEqual(assistantActionTools(member, ["calendar"]), []);
+      assert.throws(() =>
+        parseActionTool(
+          {
+            name: "propose_task_update",
+            arguments: { target: "S1", title: "x" },
+          },
+          [],
+        ),
+      );
+      await assert.rejects(
+        draft(member, "task-update", foreignTask.id, { title: "Forbidden" }),
+        { status: 404 },
+      );
+
+      const rejected = await draft(member, "notepad-create", null, {
+        body: "Never saved",
+      });
+      assert.equal(
+        (await change(member, rejected.id, { action: "reject", version: 1 }))
+          .status,
+        "REJECTED",
+      );
+      assert.equal(
+        await db.notepadNote.count({ where: { userId: member.id } }),
+        0,
+      );
+      const notepad = await draft(member, "notepad-create", null, {
+        body: "Approved capture",
+      });
+      assert.equal(
+        (await change(member, notepad.id, { action: "approve", version: 1 }))
+          .resultHref,
+        "/notepad",
+      );
+      assert.equal(
+        await db.notepadNote.count({
+          where: { userId: member.id, creationKey: notepad.id },
+        }),
+        1,
+      );
+      assert.equal(
+        await db.auditEvent.count({
+          where: {
+            userId: member.id,
+            actorUserId: member.id,
+            originId: notepad.id,
+          },
+        }),
+        1,
+      );
+
+      const note = await draft(member, "task-note", task.id, {
+        body: "Followed up",
+        status: "WAITING",
+      });
+      assert.equal(
+        (await change(member, note.id, { action: "approve", version: 1 }))
+          .status,
+        "APPLIED",
+      );
+      assert.equal(
+        (await db.todo.findUnique({ where: { id: task.id } })).status,
+        "WAITING",
+      );
+      assert.equal(
+        await db.workNote.count({
+          where: { todoId: task.id, userId: member.id },
+        }),
+        1,
+      );
+      assert.equal(
+        await db.workNoteRevision.count({
+          where: { note: { todoId: task.id } },
+        }),
+        1,
+      );
+
+      const project = await db.workProject.create({
+        data: { userId: member.id, name: "Target project" },
+      });
+      const stage = await db.workProjectStage.create({
+        data: { projectId: project.id, name: "Review", position: 0 },
+      });
+      const move = await draft(member, "task-update", task.id, {
+        title: "Moved title",
+        projectId: project.id,
+        stageId: stage.id,
+      });
+      assert.equal(move.after.stageId, "Review");
+      assert.equal(
+        (await change(member, move.id, { action: "approve", version: 1 }))
+          .status,
+        "APPLIED",
+      );
+      const moved = await db.todo.findUnique({ where: { id: task.id } });
+      assert.deepEqual(
+        [moved.title, moved.projectId, moved.stageId],
+        ["Moved title", project.id, stage.id],
+      );
+      const stale = await draft(member, "task-update", task.id, {
+        title: "Stale change",
+      });
+      await db.todo.update({
+        where: { id: task.id },
+        data: { revision: { increment: 1 } },
+      });
+      assert.equal(
+        (await change(member, stale.id, { action: "approve", version: 1 }))
+          .status,
+        "FAILED",
+      );
+
+      const revoked = await draft(member, "task-update", task.id, {
+        title: "Revoked change",
+      });
+      const concurrent = await draft(member, "task-update", task.id, {
+        title: "Approved before revocation",
+      });
+      let release;
+      let acquired;
+      const locked = new Promise((resolve) => {
+        acquired = resolve;
+      });
+      const waitForRelease = new Promise((resolve) => {
+        release = resolve;
+      });
+      const priorCommand = db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(62019, ${member.id}::integer)`;
+        acquired();
+        await waitForRelease;
+      });
+      await locked;
+      const approval = change(member, concurrent.id, {
+        action: "approve",
+        version: 1,
+      });
+      let adminChange;
+      try {
+        let queued = false;
+        for (let attempt = 0; attempt < 80 && !queued; attempt++) {
+          const [result] = await db.$queryRaw`SELECT EXISTS(
+            SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+              AND classid = 62019 AND objid::bigint = ${member.id}
+          ) AS waiting`;
+          queued = result.waiting;
+          if (!queued) await delay(20);
+        }
+        assert.equal(queued, true);
+        adminChange = db.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(94740, 1)`;
+          await tx.accessRoleCapability.delete({
+            where: {
+              roleId_capability: {
+                roleId: fixture.role.id,
+                capability: "work.update",
+              },
+            },
+          });
+          await tx.accessRole.update({
+            where: { id: fixture.role.id },
+            data: { revision: { increment: 1 } },
+          });
+        });
+      } finally {
+        release();
+        await priorCommand;
+      }
+      assert.equal((await approval).status, "APPLIED");
+      await adminChange;
+      await assert.rejects(
+        change(member, revoked.id, { action: "approve", version: 1 }),
+        { status: 403 },
+      );
+      assert.equal(
+        (await db.todo.findUnique({ where: { id: task.id } })).title,
+        "Approved before revocation",
+      );
+    } finally {
+      const userIds = [member.id, foreign.id];
+      await db.assistantRequest.deleteMany({
+        where: { userId: owner.id, requestKey: { in: keys } },
+      });
+      await db.workActivity.deleteMany({
+        where: {
+          OR: [{ userId: { in: userIds } }, { todoId: { in: ownerTasks } }],
+        },
+      });
+      await db.workNoteRevision.deleteMany({
+        where: { note: { userId: { in: userIds } } },
+      });
+      await db.workNote.deleteMany({ where: { userId: { in: userIds } } });
+      await db.todo.deleteMany({
+        where: {
+          OR: [{ userId: { in: userIds } }, { id: { in: ownerTasks } }],
+        },
+      });
+      await db.workProjectStage.deleteMany({
+        where: { project: { userId: { in: userIds } } },
+      });
+      await db.workProject.deleteMany({ where: { userId: { in: userIds } } });
+      await db.workMutationReceipt.deleteMany({
+        where: { userId: { in: userIds } },
+      });
+      await db.auditEvent.deleteMany({ where: { userId: { in: userIds } } });
+      await db.notepadNote.deleteMany({ where: { userId: { in: userIds } } });
+      await fixture.cleanup();
+    }
+  },
+);

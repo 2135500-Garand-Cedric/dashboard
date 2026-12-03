@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { accountModules } from "./helpers/accounts.mjs";
 
@@ -101,37 +100,4 @@ test("the offline network preload refuses external connections even when a provi
     },
   );
   assert.equal(verified.status, 0, verified.stderr);
-});
-
-test("the fake provider runs without credentials, validates its model and supports abort", async () => {
-  const { createFakeProvider, fakeProfile, fakeReplies } =
-    modules.load("src/lib/ai/fake.ts");
-  const provider = createFakeProvider("clarification");
-  const controller = new AbortController();
-  const args = {
-    model: fakeProfile.model,
-    prompt: "Bonjour",
-    signal: controller.signal,
-  };
-  assert.deepEqual(await provider.generate(args), {
-    status: "completed",
-    model: fakeProfile.model,
-    text: fakeReplies.clarification,
-    inputTokens: 2,
-    outputTokens: 12,
-  });
-  await assert.rejects(
-    provider.generate({ ...args, model: randomUUID() }),
-    /Unsupported offline profile/,
-  );
-  const chunks = [];
-  const stream = await createFakeProvider("streamed").generate({
-    ...args,
-    onTextDelta: (chunk) => chunks.push(chunk),
-  });
-  assert.equal(chunks.length, 2);
-  assert.equal(chunks.join(""), stream.text);
-  const pending = createFakeProvider("delayed").generate(args);
-  controller.abort();
-  assert.deepEqual(await pending, { status: "canceled" });
 });

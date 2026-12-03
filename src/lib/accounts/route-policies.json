@@ -67,35 +67,24 @@
       "scope": "owner"
     }
   },
-  "/api/assistant/read-preview": {
+  "/api/assistant/proposals/[id]": {
     "POST": {
-      "guard": "requireOwner",
-      "scope": "owner"
+      "guard": "requirePermission",
+      "capability": "assistant.actions",
+      "scope": "own"
+    }
+  },
+  "/api/assistant/proposals": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "assistant.actions",
+      "scope": "own"
     }
   },
   "/api/assistant/reconcile": {
     "POST": {
       "guard": "requireOwner",
       "scope": "owner"
-    }
-  },
-  "/api/assistant/requests/[key]": {
-    "GET": {
-      "guard": "requirePermission",
-      "capability": "assistant.use",
-      "scope": "own"
-    },
-    "DELETE": {
-      "guard": "requirePermission",
-      "capability": "assistant.use",
-      "scope": "own"
-    }
-  },
-  "/api/assistant/requests": {
-    "POST": {
-      "guard": "requirePermission",
-      "capability": "assistant.use",
-      "scope": "own"
     }
   },
   "/api/assistant/settings": {

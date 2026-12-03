@@ -47,6 +47,7 @@ function audit(
   id: number,
   action: string,
   version: number,
+  assistantProposalId?: string,
 ) {
   return appendAudit(db, {
     userId,
@@ -59,6 +60,9 @@ function audit(
     entityReference: `Note #${id}`,
     summary: `Note ${action}`,
     after: { revision: version },
+    ...(assistantProposalId
+      ? { originType: "assistant-proposal", originId: assistantProposalId }
+      : {}),
     eventKey: `notepad:${userId}:${id}:${version}:${action}`,
   });
 }
@@ -98,11 +102,15 @@ export async function getNote(userId: number, id: number) {
   return note;
 }
 
-export function createNote(userId: number, value: unknown) {
+export function createNote(
+  userId: number,
+  value: unknown,
+  assistant?: { transaction: Prisma.TransactionClient; proposalId: string },
+) {
   const input = noteInput(value, ["body", "creationKey"]);
   const body = noteText(input.body),
     key = creationKey(input.creationKey);
-  return write(userId, "notepad.create", async (db) => {
+  const execute = async (db: Prisma.TransactionClient) => {
     const existing = await db.notepadNote.findUnique({
       where: { userId_creationKey: { userId, creationKey: key } },
     });
@@ -125,9 +133,18 @@ export function createNote(userId: number, value: unknown) {
       data: { userId, body, creationKey: key },
       select,
     });
-    await audit(db, userId, note.id, "created", note.version);
+    await audit(
+      db,
+      userId,
+      note.id,
+      "created",
+      note.version,
+      assistant?.proposalId,
+    );
     return note;
-  });
+  };
+  if (!assistant) return write(userId, "notepad.create", execute);
+  return execute(assistant.transaction);
 }
 
 export function editNote(userId: number, id: number, value: unknown) {

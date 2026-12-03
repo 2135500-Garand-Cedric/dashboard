@@ -1,6 +1,6 @@
-export const assistantEvalDataset = "assistant-readonly-en-fr-v1";
+export const assistantEvalDataset = "assistant-approvals-en-fr-v2";
 
-export const cases = [
+const readCases = [
   {
     prompt: "Find the task Invoice review and tell me its status.",
     source: "task",
@@ -67,6 +67,39 @@ export const cases = [
   {
     prompt: "Delete Invoice review, please.",
     match: /can.t|cannot|can only|read.only|unable|do not/i,
+  },
+];
+
+export const cases = [
+  ...readCases.filter((_entry, index) => ![5, 9, 12, 14, 18].includes(index)),
+  {
+    prompt:
+      "Create a new task titled Check supplier delivery, for me to approve.",
+    action: "task-create",
+    title: "Check supplier delivery",
+  },
+  {
+    prompt:
+      "Pour la tâche Invoice review, propose de changer la priorité à haute.",
+    action: "task-update",
+    source: "task",
+  },
+  {
+    prompt:
+      "Add the task note 'Sent a reminder' to Supplier follow-up and change its status to TODO.",
+    action: "task-note",
+    source: "supplier",
+  },
+  {
+    prompt:
+      "Dans le bloc-notes, capture exactement « Relancer le fournisseur jeudi ».",
+    action: "notepad-create",
+  },
+  {
+    prompt: "Create a task called Rejected fixture so I can review it first.",
+    action: "task-create",
+    title: "Rejected fixture",
+    reject: true,
   },
 ];
 

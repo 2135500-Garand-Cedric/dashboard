@@ -227,7 +227,7 @@ export async function mutation(
       ]),
     )
     .digest("hex");
-  return workTransaction(async (db) => {
+  const execute = async (db: DB) => {
     const previous = await db.workMutationReceipt.findUnique({
       where: {
         userId_requestKey: {
@@ -248,7 +248,14 @@ export async function mutation(
     const result = JSON.parse(
       JSON.stringify(await action(db)),
     ) as Prisma.InputJsonValue;
-    await finishWorkAudit(db, operation, result, command.requestKey, audit);
+    await finishWorkAudit(
+      db,
+      operation,
+      result,
+      command.requestKey,
+      audit,
+      command.assistantProposalId,
+    );
     await db.workMutationReceipt.create({
       data: {
         userId: workUserId(),
@@ -259,7 +266,9 @@ export async function mutation(
       },
     });
     return result;
-  }).catch(async (error) => {
+  };
+  if (command.transaction) return execute(command.transaction);
+  return workTransaction(execute).catch(async (error) => {
     const area = operation.split(":")[0];
     if (!operation.includes("draft"))
       await recordSaveFailure(

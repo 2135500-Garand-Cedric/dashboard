@@ -4,7 +4,7 @@ import { routineOpenAIProfile } from "@/lib/ai/openai";
 import type { ProviderUsage } from "@/lib/ai/provider";
 
 export const liveRateVersion = "luna-standard-20261202";
-export const liveRounds = 3;
+export const liveRounds = 4;
 
 const inputRate = new Prisma.Decimal("0.000000100");
 const cacheHitRate = new Prisma.Decimal("0.000000010");

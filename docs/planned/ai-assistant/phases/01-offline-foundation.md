@@ -1,6 +1,6 @@
 # Phase 1 — Offline foundation
 
-The offline pilot is implemented and disabled by default.
+The offline foundation was implemented. Phase 3 retired the simulated dashboard pilot; ordinary tests use mocks.
 Read [the main AI assistant plan](../../AI_ASSISTANT_PLAN.md) first; its security,
 approval, cost, privacy, and testing rules apply throughout.
 
@@ -14,11 +14,9 @@ A working Assistant page using a clearly labeled fake provider, with no external
 API requests. Its settings, permission boundaries, request lifecycle, and budget
 accounting can be tested before paying for anything.
 
-After applying migration `20261205120000_assistant_offline`, the owner can enable
-the pilot in **Settings → Assistant pilot**. Members need an explicit role grant
-to open Chat, and a separate grant to view their own Usage. The transcript stays
-in memory for the open dashboard session. The database retains request fingerprints,
-status, and synthetic metering.
+Migration `20261205120000_assistant_offline` introduced the original pilot controls,
+permission checks, request fingerprints, and metering. Phase 3 removed simulated
+Chat and excludes historical simulated rows from Usage.
 
 ## Implementation scope
 

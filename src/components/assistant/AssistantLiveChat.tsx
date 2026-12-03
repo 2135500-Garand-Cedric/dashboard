@@ -12,6 +12,7 @@ import {
   type AssistantLiveTurnView,
   type AssistantRequestView,
 } from "@/lib/assistant/contracts";
+import AssistantProposals from "./AssistantProposals";
 import { AssistantFetchError, assistantFetch } from "./client";
 
 type Pending = {
@@ -34,6 +35,7 @@ export default function AssistantLiveChat({
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [checking, setChecking] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [proposalRevision, refreshProposals] = useState(0);
   const lastItem = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -66,6 +68,7 @@ export default function AssistantLiveChat({
 
   function remember(turn: Pending, result: AssistantRequestView) {
     if (result.status === "SUCCEEDED") {
+      refreshProposals((value) => value + 1);
       setTurns((current) => {
         if (current.some((item) => item.key === turn.key)) return current;
         return [
@@ -170,6 +173,7 @@ export default function AssistantLiveChat({
     try {
       await assistantFetch("/live", { method: "DELETE" });
       setTurns([]);
+      refreshProposals((value) => value + 1);
       setConfirmClear(false);
     } catch (failure) {
       setError(
@@ -188,7 +192,11 @@ export default function AssistantLiveChat({
         Messages and limited records from enabled sources are sent to OpenAI.
         This dashboard retains up to 30 replies for 30 days.
       </p>
-      {unavailable && <p role="status">{unavailable}</p>}
+      {unavailable && (
+        <p role="status" className="rounded-lg border border-card-border p-3">
+          {unavailable}
+        </p>
+      )}
       {error && (
         <p role="alert" className="rounded-lg border border-red-500/50 p-3">
           {error}
@@ -278,6 +286,7 @@ export default function AssistantLiveChat({
           className={fieldClass}
           rows={3}
           value={draft}
+          disabled={!!unavailable}
           required
           maxLength={MAX_MESSAGE_LENGTH}
           onChange={(event) => setDraft(event.target.value)}
@@ -305,7 +314,7 @@ export default function AssistantLiveChat({
               disabled={checking || !!waiting}
               onClick={() => void clear()}
             >
-              Delete saved chat history
+              Delete saved chat and previews
             </button>
             <button
               type="button"
@@ -325,6 +334,7 @@ export default function AssistantLiveChat({
             Clear history
           </button>
         ))}
+      <AssistantProposals revision={proposalRevision} />
     </section>
   );
 }

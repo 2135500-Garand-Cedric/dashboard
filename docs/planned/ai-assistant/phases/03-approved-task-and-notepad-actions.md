@@ -1,6 +1,17 @@
 # Phase 3 — Approved task and Notepad actions
 
-Status: planned. Implement only when this phase is assigned.
+Implemented for the owner live pilot. The updated English/French evaluation
+covers the approval tools and uses synthetic data on a disposable database.
+Review a passing evaluation before enabling Chat.
+
+Set `OPENAI_API_KEY` on the server, then follow the [live test setup](02-readonly-and-usage.md#prepare-the-owner-live-test).
+Without a key, Chat shows its setup status and Send is disabled. Usage reports
+OpenAI attempts only, including reservations and estimated API costs.
+
+Proposals expire after 15 minutes. Editing creates a new version for review.
+Approve or reject each proposal separately. An approval commits the domain
+command, its receipt, and the proposal result together. Clearing chat removes
+saved previews while retaining the usage ledger and audit history.
 Read [the main AI assistant plan](../../AI_ASSISTANT_PLAN.md) first; its security,
 approval, cost, privacy, and testing rules apply throughout.
 
