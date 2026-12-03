@@ -1,6 +1,7 @@
 "use client";
 import Can from "@/components/accounts/Can";
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -102,9 +103,7 @@ export default function CalendarDateDetails({ kind }: { kind: OccasionKind }) {
   return (
     <div className="mx-auto min-w-0 max-w-5xl space-y-5 pb-8 pt-12 md:pt-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <Link href="/events" className={button}>
-          ← Calendar
-        </Link>
+        <DashboardBackLink href="/events" className={button} />
         <Link
           href={`/settings/${kind === "holiday" ? "holidays" : "birthdays"}`}
           className={button}

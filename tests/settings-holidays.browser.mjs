@@ -43,7 +43,7 @@ test(
       await anonymous.close();
       await page.goto(`${base}/settings`);
       const tiles = [
-        ["Display timezone", "/settings/timezone"],
+        ["My account", "/settings/account"],
         ["Calendar holidays", "/settings/holidays"],
         ["Notifications", "/settings/notifications"],
         ["Finance settings", "/finance/settings"],
@@ -53,19 +53,19 @@ test(
           await page.getByRole("link", { name, exact: true }).getAttribute("href"),
           href,
         );
-      assert.equal(await page.getByLabel("Display timezone", { exact: true }).count(), 0);
+      assert.equal(await page.getByLabel("Timezone", { exact: true }).count(), 0);
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         assert.ok(
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         );
       }
-      await page.getByRole("link", { name: "Display timezone", exact: true }).click();
-      await page.getByLabel("Display timezone", { exact: true }).waitFor();
-      await page.getByRole("link", { name: "Back to settings", exact: true }).click();
+      await page.getByRole("link", { name: "My account", exact: true }).click();
+      await page.getByLabel("Timezone", { exact: true }).waitFor();
+      await page.getByRole("link", { name: "Back", exact: true }).click();
       await page.getByRole("link", { name: "Notifications", exact: true }).click();
       await page.getByRole("heading", { name: "Notifications", exact: true }).waitFor();
-      await page.getByRole("link", { name: "Back to settings", exact: true }).click();
+      await page.getByRole("link", { name: "Back", exact: true }).click();
       await page.getByRole("link", { name: "Calendar holidays", exact: true }).click();
       await page.waitForURL(`${base}/settings/holidays`);
       await page.getByRole("heading", { name: "Calendar holidays", exact: true }).waitFor();

@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -515,9 +516,7 @@ export default function NotificationInbox({ id }: { id?: string }) {
         <h1 className="text-2xl font-bold">{id ? "Reminder" : "Notifications"}</h1>
         <div className="flex flex-wrap gap-2">
           {id && (
-            <Link className={button} href="/notifications">
-              ← Inbox
-            </Link>
+            <DashboardBackLink className={button} href="/notifications" />
           )}
           <Link className={button} href="/settings/notifications">
             Notification settings

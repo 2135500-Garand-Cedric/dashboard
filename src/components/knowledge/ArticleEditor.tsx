@@ -2,6 +2,7 @@
 import Can from "@/components/accounts/Can";
 import { dashboardReturn } from "@/lib/dashboard-quick-add";
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
@@ -403,7 +404,7 @@ function Editor({
     <div className="space-y-5 pt-10 md:pt-0">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <Link
+          <DashboardBackLink
             href={
               assistant
                 ? "/assistant"
@@ -412,9 +413,7 @@ function Editor({
                   : (returnTo ?? "/knowledge")
             }
             className={button}
-          >
-            ← Back
-          </Link>
+          />
           <h1 className="text-2xl font-bold">
             {assistant
               ? "Review Assistant article draft"

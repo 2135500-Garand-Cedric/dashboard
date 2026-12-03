@@ -2,6 +2,7 @@
 import Can from "@/components/accounts/Can";
 import { useCapability } from "@/context/AccessContext";
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { useRef, useState } from "react";
 import { DateTime } from "@/context/SettingsContext";
 import { createWorkWriter } from "@/lib/work-management/client";
@@ -75,9 +76,7 @@ export default function ArticleDetail({ id }: { id: number }) {
   return (
     <div className="space-y-5 pt-10 md:pt-0">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <Link href="/knowledge" className={button}>
-          ← Knowledge
-        </Link>
+        <DashboardBackLink href="/knowledge" className={button} />
         <div className="flex flex-wrap gap-2">
           {publish && (
             <>

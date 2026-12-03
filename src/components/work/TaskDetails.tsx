@@ -347,7 +347,7 @@ export default function TaskDetails({
           onClick={close}
           className={buttonClass}
         >
-          {panel ? "Close details" : "Back to All Work"}
+          {panel ? "Close details" : "← Back"}
         </button>
         {loadError ? (
           <p role="alert" className="mt-4 text-rose-500">
@@ -449,7 +449,7 @@ export default function TaskDetails({
             onClick={close}
             className={buttonClass}
           >
-            {panel ? "Close details" : "Back to All Work"}
+            {panel ? "Close details" : "← Back"}
           </button>
           <p role="status" className="mt-4">
             Loading task…
@@ -470,7 +470,7 @@ export default function TaskDetails({
               onClick={close}
               className={buttonClass}
             >
-              {panel ? "Close details" : "← All Work"}
+              {panel ? "Close details" : "← Back"}
             </button>
             <button
               type="button"

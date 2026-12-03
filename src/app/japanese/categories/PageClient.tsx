@@ -9,7 +9,7 @@ import {
   ArrowLeftIcon,
 } from "@heroicons/react/24/solid";
 import { useSnackbar } from "@/context/SnackbarContext";
-import { useRouter } from "next/navigation";
+import { useDashboardBack } from "@/components/DashboardBack";
 
 type Category = {
   id: number;
@@ -19,7 +19,7 @@ type Category = {
 };
 
 export default function CategoriesPage() {
-  const router = useRouter();
+  const back = useDashboardBack("/japanese/vocabulary");
   const { showMessage } = useSnackbar();
 
   const [categories, setCategories] = useState<Category[]>([]);
@@ -170,7 +170,7 @@ export default function CategoriesPage() {
         {/* Header */}
         <div className="flex items-center justify-start mb-6">
           <button
-            onClick={() => router.push("/japanese/vocabulary")}
+            onClick={back}
             className="flex items-center gap-1 text-gray-500 hover:text-gray-700 cursor-pointer mr-4"
           >
             <ArrowLeftIcon className="w-5 h-5" /> Back

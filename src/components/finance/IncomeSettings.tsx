@@ -1,7 +1,7 @@
 "use client";
 import Can from "@/components/accounts/Can";
 
-import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import TaskModal from "@/components/shared/TaskModal";
 import {
   ArrowLeftIcon,
@@ -132,13 +132,13 @@ export default function IncomeSettings({
         </h2>
         <div className="flex flex-wrap gap-2">
           <Can capability="finance.settings">
-            <Link
+            <DashboardBackLink
               href="/finance/settings"
               className={`${settingsButton} border-card-border`}
             >
               <ArrowLeftIcon className="h-4 w-4" aria-hidden="true" />
-              Finance settings
-            </Link>
+              Back
+            </DashboardBackLink>
           </Can>
           <Can capability="finance.settings">
             <button

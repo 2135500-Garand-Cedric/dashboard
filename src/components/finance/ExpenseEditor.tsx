@@ -4,6 +4,7 @@ import { useCapability } from "@/context/AccessContext";
 import Can from "@/components/accounts/Can";
 import { useWorkDraftGuard } from "@/components/work/useWorkDraftGuard";
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import FinancialRecordLink from "./FinancialRecordLink";
 import type { ReactNode } from "react";
 import ActivityNotes from "./ActivityNotes";
@@ -386,10 +387,8 @@ function ReceiptForm({
   }
   return (
     <div className="min-w-0 space-y-5">
-      {returnTo && (
-        <Link href={returnTo} className={secondaryButton}>
-          ← Back
-        </Link>
+      {returnTo && hideHeader && (
+        <DashboardBackLink href={returnTo} className={secondaryButton} />
       )}
       {!hideHeader && (
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -403,12 +402,10 @@ function ReceiptForm({
           </div>
           <div className="flex flex-wrap gap-2">
             {headerActions}
-            <Link
+            <DashboardBackLink
               href={returnTo ?? "/finance/expenses"}
               className={secondaryButton}
-            >
-              ← Expenses
-            </Link>
+            />
           </div>
         </div>
       )}

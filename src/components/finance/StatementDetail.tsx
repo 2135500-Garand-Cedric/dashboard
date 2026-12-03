@@ -1,7 +1,7 @@
 "use client";
 import Can from "@/components/accounts/Can";
 
-import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { useRef, useState } from "react";
 import type { ImportBatch } from "@/lib/finance/statement-imports";
 import { useSnackbar } from "@/context/SnackbarContext";
@@ -188,9 +188,7 @@ function Workspace({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-semibold">Statement import</h2>
-        <Link href="/finance/imports" className={secondaryButton}>
-          ← Import history
-        </Link>
+        <DashboardBackLink href="/finance/imports" className={secondaryButton} />
       </div>
       <section className="card min-w-0 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

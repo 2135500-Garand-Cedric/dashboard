@@ -212,7 +212,7 @@ test(
         errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
       await page.goto(base + "/admin/users");
-      await page.getByRole("link", { name: "Back to settings", exact: false }).click();
+      await page.getByRole("link", { name: "← Back", exact: true }).click();
       await page.waitForURL("**/settings");
       await page.goto(base + "/finance/transfers/new");
       await page.getByLabel("From account", { exact: true }).selectOption("1");

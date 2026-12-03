@@ -3,6 +3,7 @@ import Can from "@/components/accounts/Can";
 
 import { useCapability } from "@/context/AccessContext";
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import TaskModal from "@/components/shared/TaskModal";
 import { useState } from "react";
 import type { FinanceTransaction } from "@/lib/finance/transactions";
@@ -206,9 +207,7 @@ export default function ActivityDetail({
                 </div>
               )}
             {headerActions}
-            <Link href="/finance/expenses" className={secondaryButton}>
-              ← Expenses
-            </Link>
+            <DashboardBackLink href="/finance/expenses" className={secondaryButton} />
           </div>
         </header>
       )}

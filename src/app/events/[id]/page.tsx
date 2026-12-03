@@ -1,6 +1,6 @@
 "use client";
 import Can from "@/components/accounts/Can";
-import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { workRead, createWorkWriter } from "@/lib/work-management/client";
@@ -67,9 +67,7 @@ export default function EventPage() {
   return (
     <div className="mx-auto min-w-0 max-w-5xl space-y-5 pb-8 pt-12 md:pt-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <Link href="/events" className={button}>
-          ← Calendar
-        </Link>
+        <DashboardBackLink href="/events" className={button} />
         <div className="flex flex-wrap gap-2">
           {event?.id === id && !editing && (
             <>

@@ -2,6 +2,9 @@
 
 import { createContext, useContext, ReactNode, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { trackDashboardHistory } from "@/lib/dashboard-history";
+
+trackDashboardHistory();
 
 type MemoryStore = Record<string, unknown>;
 

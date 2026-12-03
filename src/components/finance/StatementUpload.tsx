@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import type { FinanceAccount } from "@/lib/finance/validation";
@@ -67,9 +67,7 @@ export default function StatementUpload() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-semibold">New statement import</h2>
-        <Link href="/finance/imports" className={secondaryButton}>
-          ← Import history
-        </Link>
+        <DashboardBackLink href="/finance/imports" className={secondaryButton} />
       </div>
       {accounts.error && <FinanceLoadError error={accounts.error} retry={accounts.retry} />}
       {error && (

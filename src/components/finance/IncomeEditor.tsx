@@ -3,6 +3,7 @@ import { usePathname } from "next/navigation";
 import { useCapability } from "@/context/AccessContext";
 import Can from "@/components/accounts/Can";
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import FinancialRecordLink from "./FinancialRecordLink";
 import type { ReactNode } from "react";
 import ActivityNotes from "./ActivityNotes";
@@ -404,9 +405,7 @@ function IncomeForm({
         </div>
         <div className="flex flex-wrap gap-2">
           {headerActions}
-          <Link href="/finance/income" className={secondaryButton}>
-            ← Income history
-          </Link>
+          <DashboardBackLink href="/finance/income" className={secondaryButton} />
         </div>
       </div>
       {failure && (

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { useEffect, useState } from "react";
 import PracticeOverview from "./PracticeOverview";
 import type {
@@ -121,9 +122,7 @@ export default function PracticeHistory({
     : date;
   return (
     <div className="w-full max-w-6xl mx-auto p-2 md:p-6 space-y-6">
-      <Link href="/japanese/statistics" className={backButtonClassName}>
-        ← Japanese Statistics
-      </Link>
+      <DashboardBackLink href="/japanese/statistics" className={backButtonClassName} />
       <header>
         <h1 className="text-3xl font-bold">
           {kind === "kanji" ? "Kanji writing" : "Vocabulary"} practice history
@@ -213,9 +212,7 @@ export function SavedPracticeOverview({ id }: { id: string }) {
     ? `/japanese/practice/history?${new URLSearchParams({ date: localToday(new Date(review.date), timeZone), kind: review.activityId === 5 ? "kanji" : "vocab", range: "day" })}`
     : "/japanese/statistics";
   const back = (
-    <Link href={historyUrl} className={backButtonClassName}>
-      ← Practice history
-    </Link>
+    <DashboardBackLink href={historyUrl} className={backButtonClassName} />
   );
   return review ? (
     <PracticeOverview review={review} navigation={back} />

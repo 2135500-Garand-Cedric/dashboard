@@ -1,4 +1,5 @@
 "use client";
+import { useDashboardBack } from "@/components/DashboardBack";
 import { useCapability } from "@/context/AccessContext";
 import { taskReturn } from "@/lib/dashboard-quick-add";
 import RepeatFields from "@/components/recurrence/RepeatFields";
@@ -54,6 +55,14 @@ function TaskForm() {
     () => !clean.current && JSON.stringify(draft) !== JSON.stringify(initial),
   );
   const returnTo = taskReturn(params.get("returnTo"));
+  const back = useDashboardBack(returnTo);
+  function cancel() {
+    if (leave()) {
+      clean.current = true;
+      setDraft(initial);
+      back();
+    }
+  }
   async function loadActivityTypes() {
     setCatalogError("");
     try {
@@ -113,13 +122,7 @@ function TaskForm() {
       <button
         type="button"
         disabled={busy}
-        onClick={() => {
-          if (leave()) {
-            clean.current = true;
-            setDraft(initial);
-            router.push(returnTo);
-          }
-        }}
+        onClick={cancel}
         className="rounded-lg border border-card-border px-4 py-2"
       >
         ← Back
@@ -387,13 +390,7 @@ function TaskForm() {
           <button
             type="button"
             disabled={busy}
-            onClick={() => {
-              if (leave()) {
-                clean.current = true;
-                setDraft(initial);
-                router.push(returnTo);
-              }
-            }}
+            onClick={cancel}
             className="rounded-lg border border-card-border px-4 py-2"
           >
             Cancel

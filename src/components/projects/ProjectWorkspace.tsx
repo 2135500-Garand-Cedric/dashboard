@@ -11,6 +11,7 @@ import {
   ArrowUturnLeftIcon,
 } from "@heroicons/react/24/outline";
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createWorkWriter, workRead } from "@/lib/work-management/client";
 import type {
@@ -158,9 +159,7 @@ export default function ProjectWorkspace({ id }: { id: number }) {
   return (
     <div className="min-w-0 space-y-5 pb-8 pt-12 md:pt-2">
       <header className="space-y-3">
-        <Link href="/projects" className={button}>
-          ← Projects
-        </Link>
+        <DashboardBackLink href="/projects" className={button} />
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs text-gray-500">

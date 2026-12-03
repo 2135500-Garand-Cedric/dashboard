@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { useState } from "react";
 import {
   useKnowledgeRead,
@@ -32,9 +33,7 @@ export default function PublishedKnowledge({ id }: { id?: number }) {
         <h1 className="text-2xl font-bold">
           {id ? "Published article" : "Published Knowledge"}
         </h1>
-        <Link className={button} href="/knowledge">
-          ← Knowledge
-        </Link>
+        <DashboardBackLink className={button} href="/knowledge" />
       </div>
       {!id && (
         <input

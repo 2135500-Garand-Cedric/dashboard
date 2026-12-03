@@ -8,7 +8,7 @@ import {
   type AccountType,
   type FinanceAccount,
 } from "@/lib/finance/validation";
-import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { BalanceControl } from "./AccountBalances";
 import type { AccountBalance } from "@/lib/finance/balances";
 import TaskModal from "@/components/shared/TaskModal";
@@ -146,13 +146,13 @@ export default function AccountsManager({
         <h2 className="text-2xl font-semibold">Financial accounts</h2>
         <div className="flex flex-wrap gap-2">
           <Can capability="finance.settings">
-            <Link
+            <DashboardBackLink
               href="/finance/settings"
               className={`${settingsButton} border-card-border`}
             >
               <ArrowLeftIcon className="h-4 w-4" aria-hidden="true" />
-              Finance settings
-            </Link>
+              Back
+            </DashboardBackLink>
           </Can>
           <Can capability="finance.settings">
             <button

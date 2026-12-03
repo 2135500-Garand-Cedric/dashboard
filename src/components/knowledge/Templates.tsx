@@ -1,6 +1,7 @@
 "use client";
 import Can from "@/components/accounts/Can";
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { useRef, useState } from "react";
 import TaskModal from "@/components/shared/TaskModal";
 import { createWorkWriter, workRead } from "@/lib/work-management/client";
@@ -232,9 +233,7 @@ export function TemplatesPage() {
     <div className="space-y-5 pt-10 md:pt-0">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <Link className={button} href="/knowledge">
-            ← Knowledge
-          </Link>
+          <DashboardBackLink className={button} href="/knowledge" />
           <h1 className="text-3xl font-bold">Templates</h1>
         </div>
         <Can capability="knowledge.update">

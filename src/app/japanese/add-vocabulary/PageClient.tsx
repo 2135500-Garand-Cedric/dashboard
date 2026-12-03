@@ -8,7 +8,7 @@ import VocabularyReadingsInput from "@/components/VocabularyReadingsInput";
 import { VERB_TYPES } from "@/lib/japanese/conjugation";
 
 import { Suspense, useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import { ArrowLeftIcon } from "@heroicons/react/24/solid";
 import { useSnackbar } from "@/context/SnackbarContext";
 import { StarIcon as StarSolidIcon } from "@heroicons/react/24/solid";
@@ -163,12 +163,12 @@ function AddVocabularyForm() {
       >
         {/* Back button */}
         <div className="flex justify-start">
-          <Link
+          <DashboardBackLink
             href={returnTo ?? "/japanese/vocabulary"}
             className="flex items-center gap-1 text-gray-500 hover:text-gray-700 cursor-pointer mr-4"
           >
             <ArrowLeftIcon className="w-5 h-5" /> Back
-          </Link>
+          </DashboardBackLink>
         </div>
 
         <div className="flex items-center justify-center gap-2">

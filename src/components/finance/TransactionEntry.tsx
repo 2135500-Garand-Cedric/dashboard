@@ -4,6 +4,7 @@ import { useCapability } from "@/context/AccessContext";
 import Can from "@/components/accounts/Can";
 
 import Link from "next/link";
+import DashboardBackLink from "@/components/DashboardBack";
 import FinancialRecordLink from "./FinancialRecordLink";
 import type { ReactNode } from "react";
 import ActivityNotes from "./ActivityNotes";
@@ -298,14 +299,7 @@ function EntryForm({
           </div>
           <div className="flex flex-wrap gap-2">
             {headerActions}
-            <Link href={historyPath} className={secondaryButton}>
-              ←{" "}
-              {refundOnly
-                ? "Expenses"
-                : transferOnly
-                  ? "Transfers"
-                  : "Finance overview"}
-            </Link>
+            <DashboardBackLink href={historyPath} className={secondaryButton} />
           </div>
         </div>
       )}
