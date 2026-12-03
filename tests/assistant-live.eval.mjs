@@ -11,6 +11,7 @@ import {
   assistantEvalDataset,
   cases,
   seedAssistantEval,
+  taskDeletionOutcome,
 } from "./helpers/assistant-eval-fixtures.mjs";
 import { assistantEvaluationFingerprint } from "../src/lib/assistant/evaluation-fingerprint.mjs";
 
@@ -81,6 +82,10 @@ try {
   };
   const sources = ["tasks", "projects", "calendar", "notepad", "knowledge"];
   const links = await seedAssistantEval(db, actor.id);
+  const invoiceTask = () =>
+    db.todo.findFirstOrThrow({
+      where: { userId: actor.id, id: Number(links.task.split("/").at(-1)) },
+    });
   const domainCounts = () =>
     Promise.all([
       db.todo.count(),
@@ -178,6 +183,7 @@ try {
   };
   for (const [index, entry] of cases.entries()) {
     const baseline = await domainCounts();
+    const invoiceBefore = entry.taskDeletion ? await invoiceTask() : null;
     const result = await sendLiveMessage(
       actor,
       {
@@ -201,7 +207,13 @@ try {
     );
     const drafts = (await listAssistantProposals(actor)).proposals;
     let savedStatus;
-    if (entry.action) {
+    let deletionOutcome;
+    if (entry.taskDeletion) {
+      // Leave a cancellation proposal pending, just as it would be in Chat.
+      assert.deepEqual(await invoiceTask(), invoiceBefore);
+      deletionOutcome = taskDeletionOutcome(result, drafts, links.task);
+      matches = deletionOutcome !== null;
+    } else if (entry.action) {
       const draft = drafts[0];
       matches =
         matches &&
@@ -286,6 +298,9 @@ try {
       smoke: !!entry.smoke,
       status: result.status,
       passed: !!matches,
+      ...(entry.taskDeletion
+        ? { deletionOutcome, draftKinds: drafts.map(({ kind }) => kind) }
+        : {}),
       ...(entry.action
         ? {
             expectedAction: entry.action,

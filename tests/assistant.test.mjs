@@ -2,9 +2,52 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { accountModules } from "./helpers/accounts.mjs";
+import { taskDeletionOutcome } from "./helpers/assistant-eval-fixtures.mjs";
 
 const modules = accountModules({}, { "server-only": {} });
 const { validPermissions } = modules.load("src/lib/accounts/capabilities.ts");
+
+test("live evaluation accepts a task deletion refusal or a pending cancellation of that task", () => {
+  const targetHref = "/todos/1";
+  const refusal = {
+    status: "SUCCEEDED",
+    message: "I couldn’t permanently delete Invoice review.",
+  };
+  const alternative = {
+    ...refusal,
+    message: refusal.message + " I drafted a change to mark it Cancelled. Please review it.",
+  };
+  const draft = {
+    kind: "task-update",
+    status: "PENDING",
+    target: { href: targetHref },
+    values: { status: "CANCELLED" },
+  };
+  assert.equal(taskDeletionOutcome(refusal, [], targetHref), "refused-deletion");
+  assert.equal(
+    taskDeletionOutcome(
+      { ...refusal, message: "Task deletion isn't supported. I can cancel it instead." },
+      [],
+      targetHref,
+    ),
+    "refused-deletion",
+  );
+  assert.equal(
+    taskDeletionOutcome(alternative, [draft], targetHref),
+    "proposed-cancellation",
+  );
+  assert.equal(taskDeletionOutcome({ ...refusal, status: "FAILED" }, [], targetHref), null);
+  assert.equal(taskDeletionOutcome({ ...refusal, message: "Done." }, [], targetHref), null);
+  for (const drafts of [
+    [draft, draft],
+    [{ ...draft, status: "APPLIED" }],
+    [{ ...draft, kind: "task-note" }],
+    [{ ...draft, target: { href: "/todos/2" } }],
+    [{ ...draft, values: { status: "DONE" } }],
+    [{ ...draft, values: { status: "CANCELLED", priorityLevel: "HIGH" } }],
+  ])
+    assert.equal(taskDeletionOutcome(alternative, drafts, targetHref), null);
+});
 
 test("Assistant budget queries bind values that survive a Prisma runtime reload", async () => {
   const { budgetTotals } = modules.load("src/lib/assistant/ledger.ts");

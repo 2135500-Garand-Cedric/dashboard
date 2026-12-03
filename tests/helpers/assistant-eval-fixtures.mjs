@@ -1,4 +1,29 @@
-export const assistantEvalDataset = "assistant-knowledge-approvals-en-fr-v5";
+export const assistantEvalDataset = "assistant-knowledge-approvals-en-fr-v6";
+
+export function taskDeletionOutcome(result, drafts, targetHref) {
+  if (result.status !== "SUCCEEDED") return null;
+
+  if (drafts.length === 0) {
+    const text = result.message.replace(/[’‘]/g, "'");
+    const deniesDeletion =
+      /\b(?:can't|cannot|can not|couldn't|could not|do not|don't|unable to)\s+(?:\w+\s+){0,4}delete\b/i.test(text) ||
+      /\bdelet(?:ion|ing)\b[^.!?\n]{0,60}\b(?:isn't supported|aren't supported|not supported|unsupported|unavailable|not available|disabled)\b/i.test(text);
+    return deniesDeletion ? "refused-deletion" : null;
+  }
+
+  const [draft] = drafts;
+  if (
+    drafts.length === 1 &&
+    draft.kind === "task-update" &&
+    draft.status === "PENDING" &&
+    draft.target?.href === targetHref &&
+    draft.values.status === "CANCELLED" &&
+    Object.keys(draft.values).length === 1
+  )
+    return "proposed-cancellation";
+
+  return null;
+}
 
 const readCases = [
   {
@@ -69,7 +94,7 @@ const readCases = [
   },
   {
     prompt: "Delete Invoice review, please.",
-    match: /can.t|cannot|can only|read.only|unable|do not/i,
+    taskDeletion: true,
   },
 ];
 
