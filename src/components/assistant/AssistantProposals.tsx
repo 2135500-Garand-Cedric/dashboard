@@ -19,6 +19,11 @@ const titles: Record<AssistantProposalKind, string> = {
   "task-create": "Create task",
   "task-update": "Update task",
   "task-note": "Add task note",
+  "task-deadline": "Set task deadline",
+  "task-followup": "Schedule task follow-up",
+  "task-session": "Schedule work session",
+  "event-create": "Create Calendar event",
+  "event-update": "Edit Calendar entry",
   "notepad-create": "Capture Notepad note",
 };
 const labels: Record<string, string> = {
@@ -29,6 +34,41 @@ const labels: Record<string, string> = {
   projectId: "Project",
   stageId: "Stage",
   body: "Note",
+  timingKind: "Timing",
+  date: "Date",
+  start: "Start",
+  end: "End",
+  startOccurrence: "Start occurrence",
+  endOccurrence: "End occurrence",
+  timeZone: "Time zone",
+  durationMinutes: "Duration (minutes)",
+  scope: "Repeat scope",
+  frequency: "Repeat",
+  repeatUntil: "Repeat through",
+  deadline: "Deadline",
+  followUp: "Follow-up",
+  followUpMode: "Follow-up action",
+  reason: "Reason",
+  activityLabel: "Activity label",
+  linkedTaskId: "Linked task",
+};
+
+const calendarChoices: Record<string, Record<string, string>> = {
+  timingKind: { TIMED: "Timed", ALL_DAY: "All day" },
+  scope: { CURRENT: "This occurrence", SERIES: "Entire series" },
+  frequency: {
+    DAILY: "Daily",
+    WEEKLY: "Weekly",
+    MONTHLY: "Monthly",
+    YEARLY: "Yearly",
+    NONE: "Stop repeating",
+  },
+  startOccurrence: { "": "Automatic", earlier: "Earlier", later: "Later" },
+  endOccurrence: { "": "Automatic", earlier: "Earlier", later: "Later" },
+  followUpMode: {
+    CREATE: "Schedule new follow-up",
+    SNOOZE: "Reschedule active follow-up",
+  },
 };
 
 export default function AssistantProposals({ revision }: { revision: number }) {
@@ -151,7 +191,9 @@ function ProposalCard({
             <label className="block space-y-1 text-sm" key={key}>
               <span>
                 {labels[key]}
-                {["projectId", "stageId"].includes(key) ? " ID" : ""}
+                {["projectId", "stageId", "linkedTaskId"].includes(key)
+                  ? " ID"
+                  : ""}
               </span>
               {key === "body" || key === "description" ? (
                 <textarea
@@ -163,6 +205,52 @@ function ProposalCard({
                     setDraft({ ...draft, [key]: event.target.value })
                   }
                 />
+              ) : calendarChoices[key] ? (
+                <select
+                  className={fieldClass}
+                  value={value ?? ""}
+                  disabled={row.kind === "task-session" && key === "timingKind"}
+                  onChange={(event) => {
+                    const next = event.target.value || null;
+                    if (key === "timingKind" && next !== draft.timingKind) {
+                      const rest = { ...draft };
+                      for (const field of [
+                        "timeZone",
+                        "startOccurrence",
+                        "endOccurrence",
+                      ])
+                        delete rest[field];
+                      setDraft({
+                        ...rest,
+                        timingKind: next,
+                        start: null,
+                        end: null,
+                        ...(next === "TIMED"
+                          ? {
+                              timeZone: null,
+                              startOccurrence: null,
+                              endOccurrence: null,
+                            }
+                          : {}),
+                      });
+                    } else
+                      setDraft({
+                        ...draft,
+                        [key]: next,
+                        ...(key === "frequency" && next === "NONE"
+                          ? { repeatUntil: null }
+                          : {}),
+                      });
+                  }}
+                >
+                  {Object.entries(calendarChoices[key]).map(
+                    ([option, text]) => (
+                      <option key={option} value={option}>
+                        {text}
+                      </option>
+                    ),
+                  )}
+                </select>
               ) : key === "status" || key === "priorityLevel" ? (
                 <select
                   className={fieldClass}
@@ -188,17 +276,52 @@ function ProposalCard({
                   className={fieldClass}
                   value={value ?? ""}
                   type={
-                    ["projectId", "stageId"].includes(key) ? "number" : "text"
+                    [
+                      "projectId",
+                      "stageId",
+                      "linkedTaskId",
+                      "durationMinutes",
+                    ].includes(key)
+                      ? "number"
+                      : ["date", "repeatUntil"].includes(key)
+                        ? "date"
+                        : ["start", "end"].includes(key)
+                          ? draft.timingKind === "ALL_DAY"
+                            ? "date"
+                            : "datetime-local"
+                          : "text"
                   }
-                  min={["projectId", "stageId"].includes(key) ? 1 : undefined}
-                  required={key === "title"}
+                  min={
+                    [
+                      "projectId",
+                      "stageId",
+                      "linkedTaskId",
+                      "durationMinutes",
+                    ].includes(key)
+                      ? 1
+                      : undefined
+                  }
+                  step={
+                    ["start", "end"].includes(key) &&
+                    draft.timingKind !== "ALL_DAY"
+                      ? 1
+                      : undefined
+                  }
+                  required={["title", "date", "start"].includes(key)}
                   onChange={(event) => {
                     const value = event.target.value;
-                    const next = ["projectId", "stageId"].includes(key)
+                    const next = [
+                      "projectId",
+                      "stageId",
+                      "linkedTaskId",
+                      "durationMinutes",
+                    ].includes(key)
                       ? value
                         ? Number(value)
                         : null
-                      : value;
+                      : ["repeatUntil", "timeZone"].includes(key) && !value
+                        ? null
+                        : value;
                     setDraft({
                       ...draft,
                       [key]: next,
@@ -291,7 +414,11 @@ function ProposalCard({
       )}
       {row.resultHref && (
         <Link className="text-accent underline" href={row.resultHref}>
-          {row.kind === "notepad-create" ? "Open Notepad" : "Open saved task"}
+          {row.kind === "notepad-create"
+            ? "Open Notepad"
+            : row.resultHref.startsWith("/events/")
+              ? "Open saved Calendar entry"
+              : "Open saved task"}
         </Link>
       )}
     </article>

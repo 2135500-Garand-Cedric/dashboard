@@ -660,6 +660,7 @@ export async function calendarFeed(params: URLSearchParams, snapshot?: DB) {
               activityType: taskType?.name ?? row.type,
               href: `/events/${row.id}`,
               eventId: row.id,
+              recurring: row.recurrenceId !== null,
               revision: row.revision,
               completed: row.completed,
 

@@ -67,10 +67,17 @@ function boundedRequest(
     stream: false,
   };
   // UTF-8 bytes bound the text tokens, with room for model protocol framing.
-  return Buffer.byteLength(JSON.stringify(body), "utf8") + 2048 <=
+  const historyLength = input.history?.length ?? 0;
+  let removed = 0;
+  while (
+    Buffer.byteLength(JSON.stringify(body), "utf8") + 2048 >
     routineOpenAIProfile.maxInput
-    ? body
-    : null;
+  ) {
+    if (removed === historyLength) return null;
+    removed = Math.min(removed + 2, historyLength);
+    body.input = messages.slice(removed);
+  }
+  return body;
 }
 
 function usageFrom(

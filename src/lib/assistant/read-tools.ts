@@ -374,6 +374,7 @@ async function calendarRecords(
         href: item.extendedProps.href,
         kind: item.extendedProps.kind ?? item.extendedProps.layer,
         status: item.extendedProps.completed ? "completed" : "scheduled",
+        recurring: item.extendedProps.recurring,
         ...(item.allDay
           ? { allDayStart: start, allDayEndExclusive: item.end }
           : {

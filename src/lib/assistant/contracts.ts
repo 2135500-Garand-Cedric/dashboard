@@ -62,6 +62,11 @@ export type AssistantProposalKind =
   | "task-create"
   | "task-update"
   | "task-note"
+  | "task-deadline"
+  | "task-followup"
+  | "task-session"
+  | "event-create"
+  | "event-update"
   | "notepad-create";
 export type AssistantProposalState =
   | "PENDING"

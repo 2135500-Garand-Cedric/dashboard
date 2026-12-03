@@ -15,8 +15,31 @@ import {
   type ProposalDraft,
 } from "./proposals";
 import type { AssistantReadSource } from "./read-tools";
+import { isCalendarProposal } from "./calendar-proposals";
 
 const optionalText = { type: ["string", "null"] };
+const choice = (...values: string[]) => ({
+  ...optionalText,
+  enum: [...values, null],
+});
+const startFields = {
+  start: optionalText,
+  timeZone: optionalText,
+  startOccurrence: choice("earlier", "later"),
+};
+const eventFields = {
+  title: optionalText,
+  description: optionalText,
+  activityLabel: optionalText,
+  timingKind: choice("TIMED", "ALL_DAY"),
+  ...startFields,
+  end: optionalText,
+  endOccurrence: startFields.startOccurrence,
+  frequency: choice("DAILY", "WEEKLY", "MONTHLY", "YEARLY", "NONE"),
+  repeatUntil: optionalText,
+};
+const scope = choice("CURRENT", "SERIES");
+const target = { type: "string" };
 const taskFields = {
   title: optionalText,
   description: optionalText,
@@ -50,20 +73,20 @@ const taskFields = {
 };
 const definitions = {
   propose_task_create: {
-    kind: "task-create",
+    kinds: ["task-create"],
     source: "tasks",
     description: "Draft a task for user approval. Set unused fields to null.",
     properties: taskFields,
   },
   propose_task_update: {
-    kind: "task-update",
+    kinds: ["task-update"],
     source: "tasks",
     description:
       "Draft changes to a uniquely identified task. Resolve the target through a lookup first. Null leaves a field unchanged; an empty string clears the description.",
     properties: { target: { type: "string" }, ...taskFields },
   },
   propose_task_note: {
-    kind: "task-note",
+    kinds: ["task-note"],
     source: "tasks",
     description:
       "Draft a task note and optional status change. Resolve the task through a lookup first. Use null to leave status unchanged.",
@@ -74,15 +97,48 @@ const definitions = {
     },
   },
   propose_notepad_note: {
-    kind: "notepad-create",
+    kinds: ["notepad-create"],
     source: "notepad",
     description: "Draft a new personal Notepad note for user approval.",
     properties: { body: { type: "string" } },
   },
+  propose_calendar_event: {
+    kinds: ["event-create", "event-update", "task-session"],
+    source: "calendar",
+    description:
+      "Draft a Calendar event or work session. Use an event reference to edit, a task reference for a session, or null to create an event. Use an inclusive all-day end. Confirm repeat scope.",
+    properties: {
+      action: target,
+      target: optionalText,
+      ...eventFields,
+      scope,
+      linkedTask: optionalText,
+      durationMinutes: {
+        type: ["integer", "null"],
+        minimum: 1,
+        maximum: 10080,
+      },
+    },
+  },
+  propose_task_date: {
+    kinds: ["task-deadline", "task-followup"],
+    source: "calendar",
+    description:
+      "Draft a deadline or follow-up for a looked-up task. Use date for date-only or start for an exact time. SNOOZE reschedules an active follow-up. Confirm recurring deadline scope.",
+    properties: {
+      action: target,
+      target,
+      date: optionalText,
+      ...startFields,
+      scope,
+      followUpMode: choice("CREATE", "SNOOZE"),
+      reason: optionalText,
+    },
+  },
 } as const satisfies Record<
   string,
   {
-    kind: AssistantProposalKind;
+    kinds: readonly AssistantProposalKind[];
     source: AssistantReadSource;
     description: string;
     properties: Record<string, unknown>;
@@ -94,23 +150,32 @@ export function assistantActionTools(
   sources: readonly AssistantReadSource[],
 ): ProviderTool[] {
   if (!actorCan("assistant.actions", actor)) return [];
-  return Object.entries(definitions).flatMap(([name, tool]) =>
-    sources.includes(tool.source) &&
-    actorCan(proposalCapability(tool.kind), actor)
-      ? [
-          {
-            name,
-            description: tool.description,
-            parameters: {
-              type: "object",
-              properties: tool.properties,
-              required: Object.keys(tool.properties),
-              additionalProperties: false,
-            },
-          },
-        ]
-      : [],
-  );
+  return Object.entries(definitions).flatMap(([name, tool]) => {
+    if (!sources.includes(tool.source)) return [];
+    const kinds = tool.kinds.filter(
+      (kind) =>
+        (!["task-deadline", "task-followup", "task-session"].includes(kind) ||
+          sources.includes("tasks")) &&
+        actorCan(proposalCapability(kind), actor),
+    );
+    if (!kinds.length) return [];
+    const properties =
+      "action" in tool.properties
+        ? { ...tool.properties, action: { type: "string", enum: kinds } }
+        : tool.properties;
+    return [
+      {
+        name,
+        description: tool.description,
+        parameters: {
+          type: "object",
+          properties,
+          required: Object.keys(properties),
+          additionalProperties: false,
+        },
+      },
+    ];
+  });
 }
 
 export function isActionTool(name: string): name is keyof typeof definitions {
@@ -125,18 +190,45 @@ export function parseActionTool(
     throw new AccessError("Action unavailable.", 403);
   const tool = definitions[call.name];
   const input = allowedFields(call.arguments, Object.keys(tool.properties));
-  const kind = tool.kind;
+  const kind = "action" in tool.properties ? input.action : tool.kinds[0];
+  if (!tool.kinds.some((option) => option === kind))
+    throw new AccessError("Choose a supported action.", 400);
+  const proposalKind = kind as AssistantProposalKind;
+  if (proposalKind === "event-create" && input.target != null)
+    throw new AccessError(
+      "Choose event update to edit an existing entry.",
+      400,
+    );
   const targetId =
-    "target" in tool.properties
-      ? referenceId(input.target, sources, "todos")
+    "target" in tool.properties && proposalKind !== "event-create"
+      ? referenceId(
+          input.target,
+          sources,
+          proposalKind === "event-update" ? "events" : "todos",
+        )
       : null;
-  if (kind === "notepad-create" || kind === "task-note")
+  if (isCalendarProposal(proposalKind)) {
+    const { linkedTask } = input;
+    const values = Object.fromEntries(
+      Object.entries(input).filter(
+        ([key, value]) =>
+          !["action", "target", "linkedTask"].includes(key) && value != null,
+      ),
+    ) as AssistantProposalValues;
+    if (linkedTask != null)
+      values.linkedTaskId = referenceId(linkedTask, sources, "todos");
+    if (proposalKind === "task-session") values.timingKind = "TIMED";
+    return { kind: proposalKind, targetId, values };
+  }
+  if (proposalKind === "notepad-create" || proposalKind === "task-note")
     return {
-      kind,
+      kind: proposalKind,
       targetId,
       values: {
         body: input.body,
-        ...(kind === "task-note" ? { status: input.status ?? null } : {}),
+        ...(proposalKind === "task-note"
+          ? { status: input.status ?? null }
+          : {}),
       } as AssistantProposalValues,
     };
 
@@ -154,5 +246,5 @@ export function parseActionTool(
   } else if (input.stageId != null) {
     throw new AccessError("Choose a project for the requested stage.", 400);
   }
-  return { kind, targetId, values };
+  return { kind: proposalKind, targetId, values };
 }

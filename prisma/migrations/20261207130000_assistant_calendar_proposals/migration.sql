@@ -1,0 +1,10 @@
+BEGIN;
+
+ALTER TABLE "AssistantProposal"
+  DROP CONSTRAINT "AssistantProposal_kind_check",
+  ADD CONSTRAINT "AssistantProposal_kind_check" CHECK ("kind" IN (
+    'task-create', 'task-update', 'task-note', 'notepad-create',
+    'task-deadline', 'task-followup', 'task-session', 'event-create', 'event-update'
+  ));
+
+COMMIT;

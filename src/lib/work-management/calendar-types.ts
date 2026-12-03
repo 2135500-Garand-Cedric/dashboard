@@ -73,6 +73,7 @@ export interface CalendarFeed {
       kind?: string;
       href: string;
       eventId?: number;
+      recurring?: boolean;
       taskId?: number;
       projectId?: number;
       sessionTaskStatus?: string | null;

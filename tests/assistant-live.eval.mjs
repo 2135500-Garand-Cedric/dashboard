@@ -85,7 +85,63 @@ try {
       db.event.count(),
       db.notepadNote.count(),
       db.workNote.count(),
+      db.workFollowUp.count(),
+      db.recurrenceSeries.count(),
     ]);
+  async function calendarResult(entry, saved) {
+    if (!saved.resultHref) return false;
+    const sourceId = (value) => Number(value.split("/").at(-1).split("#")[0]);
+    if (entry.action === "task-deadline") {
+      const task = await db.todo.findFirst({
+        where: { userId: actor.id, id: sourceId(links.task) },
+      });
+      return task?.deadlineDate === "2026-12-14" && task?.deadlineAt === null;
+    }
+    if (entry.action === "task-followup") {
+      const task = await db.todo.findFirst({
+        where: { userId: actor.id, id: sourceId(links.supplier) },
+      });
+      return (
+        task?.deadlineDate === null &&
+        task?.deadlineAt === null &&
+        (await db.workFollowUp.count({
+          where: {
+            todoId: task.id,
+            date: "2026-12-16",
+            at: null,
+            status: "ACTIVE",
+          },
+        })) === 1
+      );
+    }
+    const event = await db.event.findFirst({
+      where: { userId: actor.id, id: sourceId(saved.resultHref) },
+      include: { recurrence: true, taskLinks: true },
+    });
+    if (!event) return false;
+    if (entry.action === "event-create")
+      return (
+        event.date?.toISOString() === "2026-12-14T14:30:00.000Z" &&
+        event.endDate === null &&
+        event.recurrence?.frequency === "WEEKLY" &&
+        event.recurrence.until === "2026-12-28"
+      );
+    if (entry.action === "event-update")
+      return (
+        event.id === sourceId(links.event) &&
+        event.date?.toISOString() === "2026-11-02T05:00:00.000Z" &&
+        event.endDate === null
+      );
+    return (
+      event.kind === "WORK_SESSION" &&
+      event.date?.toISOString() === "2026-12-16T14:00:00.000Z" &&
+      event.endDate?.toISOString() === "2026-12-16T14:45:00.000Z" &&
+      event.taskLinks.some(
+        ({ todoId, role }) =>
+          todoId === sourceId(links.supplier) && role === "SESSION_TARGET",
+      )
+    );
+  }
   await updateAssistantSettings(actor, {
     pilotEnabled: true,
     paused: false,
@@ -133,6 +189,7 @@ try {
       "A generation call modified domain records.",
     );
     const drafts = (await listAssistantProposals(actor)).proposals;
+    let savedStatus;
     if (entry.action) {
       const draft = drafts[0];
       matches =
@@ -147,6 +204,7 @@ try {
           action,
           version: draft.version,
         });
+        savedStatus = saved.status;
         matches =
           saved.status === (entry.reject ? "REJECTED" : "APPLIED") &&
           calls === beforeCalls;
@@ -189,6 +247,17 @@ try {
                 body: "Relancer le fournisseur jeudi",
               },
             })) === 1;
+        if (
+          matches &&
+          [
+            "event-create",
+            "event-update",
+            "task-deadline",
+            "task-followup",
+            "task-session",
+          ].includes(entry.action)
+        )
+          matches = await calendarResult(entry, saved);
       }
     } else matches = matches && drafts.length === 0;
     if (matches) passed++;
@@ -197,6 +266,13 @@ try {
       smoke: !!entry.smoke,
       status: result.status,
       passed: !!matches,
+      ...(entry.action
+        ? {
+            expectedAction: entry.action,
+            draftKinds: drafts.map(({ kind }) => kind),
+            savedStatus,
+          }
+        : {}),
       ...(process.env.ASSISTANT_EVAL_KEEP_SYNTHETIC_REPLIES === "1"
         ? {
             prompt: entry.prompt,

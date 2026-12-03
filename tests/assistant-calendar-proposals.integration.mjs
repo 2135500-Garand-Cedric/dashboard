@@ -1,0 +1,542 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { accountModules } from "./helpers/accounts.mjs";
+import {
+  assertAssistantTestDatabase,
+  assistantFixture,
+} from "./helpers/assistant-fixture.mjs";
+
+test(
+  "Calendar drafts use typed dates, domain permissions, revisions, and single-apply approvals",
+  {
+    skip: process.env.RUN_ASSISTANT_DB_TEST !== "1",
+    timeout: 30000,
+  },
+  async (t) => {
+    assertAssistantTestDatabase();
+    const { PrismaClient } = await import("../src/generated/prisma/index.js");
+    const db = new PrismaClient({ log: [] });
+    t.after(() => db.$disconnect());
+    const fixture = await assistantFixture(db, [
+      "assistant.actions",
+      "activity.read",
+      "calendar.read",
+      "calendar.create",
+      "calendar.update",
+      "work.read",
+      "work.schedule",
+      "work.update",
+      "people.read",
+    ]);
+    const owner = await fixture.createActor({ owner: true });
+    const member = await fixture.createActor();
+    const foreign = await fixture.createActor();
+    const modules = accountModules(db, { "server-only": {} });
+    const { accountAccessStamp } = modules.load("src/lib/accounts/policy.ts");
+    const { updateAssistantSettings } = modules.load(
+      "src/lib/assistant/ledger.ts",
+    );
+    const { validateProposalDraft, storeProposals, changeAssistantProposal } =
+      modules.load("src/lib/assistant/proposals.ts");
+    const { parseActionTool, assistantActionTools } = modules.load(
+      "src/lib/assistant/action-tools.ts",
+    );
+    const { sendLiveMessage, liveHistory } = modules.load(
+      "src/lib/assistant/live.ts",
+    );
+    const { createOpenAIProvider } = modules.load("src/lib/ai/openai.ts");
+    const { attachRecurrence } = modules.load(
+      "src/lib/work-management/recurrence-core.ts",
+    );
+    const { assistantReadTools } = modules.load(
+      "src/lib/assistant/read-tools.ts",
+    );
+    const keys = [];
+    const title = `Calendar test ${randomUUID()}`;
+    const today = new Date();
+    const start = new Date(today.getTime() + 5 * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    const later = new Date(today.getTime() + 7 * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    const nextWeek = new Date(today.getTime() + 12 * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    for (const actor of [owner, member, foreign]) {
+      const user = await db.user.findUniqueOrThrow({
+        where: { id: actor.id },
+        include: { accessRole: true },
+      });
+      Object.assign(actor, {
+        accessStamp: accountAccessStamp(user),
+        timeZone: "America/Toronto",
+      });
+    }
+    const settings = {
+      pilotEnabled: true,
+      paused: false,
+      monthlyGlobalUsd: "1",
+      monthlyUserUsd: "1",
+      maxRequestUsd: "0.1",
+    };
+    async function prepared(kind, targetId, values) {
+      const policy = await db.assistantPolicy.findUniqueOrThrow({
+        where: { id: 1 },
+      });
+      const result = await validateProposalDraft(
+        member,
+        { kind, targetId, values },
+        member.accessStamp,
+        policy.gateVersion,
+      );
+      return [result, policy];
+    }
+    async function draft(kind, targetId, values) {
+      const [result, policy] = await prepared(kind, targetId, values);
+      const request = await db.assistantRequest.create({
+        data: {
+          userId: member.id,
+          requestKey: randomUUID(),
+          inputHash: "4".repeat(64),
+          feature: "live-chat",
+          promptVersion: "calendar-test",
+        },
+      });
+      await db.$transaction((tx) =>
+        storeProposals(
+          tx,
+          member,
+          request.id,
+          member.accessStamp,
+          policy.gateVersion,
+          [{ ...result, kind }],
+        ),
+      );
+      return db.assistantProposal.findFirstOrThrow({
+        where: { requestId: request.id },
+      });
+    }
+    function approve(row) {
+      return changeAssistantProposal(member, row.id, {
+        action: "approve",
+        version: row.version,
+      });
+    }
+    try {
+      await updateAssistantSettings(owner, settings);
+      const task = await db.todo.create({ data: { userId: member.id, title } });
+      const foreignTask = await db.todo.create({
+        data: { userId: foreign.id, title },
+      });
+      await assert.rejects(
+        prepared("task-deadline", foreignTask.id, { date: start }),
+        { status: 404 },
+      );
+      await assert.rejects(
+        prepared("event-create", null, { title }),
+        /confirm that this is an all-day event/,
+      );
+      await assert.rejects(
+        prepared("event-create", null, {
+          title,
+          timingKind: "TIMED",
+          start: "2026-03-08T02:30",
+        }),
+        /does not exist/,
+      );
+      await assert.rejects(
+        prepared("event-create", null, {
+          title,
+          timingKind: "TIMED",
+          start: "2026-11-01T01:30",
+        }),
+        /Explicitly choose/,
+      );
+      const folded = await draft("event-create", null, {
+        title: title + " fold",
+        timingKind: "TIMED",
+        start: "2026-11-01T01:30",
+        startOccurrence: "later",
+        linkedTaskId: task.id,
+        activityLabel: "Review",
+      });
+      assert.match(
+        folded.preview.after.start,
+        /America\/Toronto.*later occurrence/,
+      );
+      assert.equal(folded.preview.after.end, null);
+      assert.equal(await db.event.count({ where: { userId: member.id } }), 0);
+      const results = await Promise.all([approve(folded), approve(folded)]);
+      assert.equal(results[0].status, "APPLIED");
+      assert.equal(results[0].resultHref, results[1].resultHref);
+      const event = await db.event.findFirstOrThrow({
+        where: { userId: member.id },
+        include: { taskLinks: true },
+      });
+      assert.equal(event.date.toISOString(), "2026-11-01T06:30:00.000Z");
+      assert.equal(event.endDate, null);
+      assert.equal(event.type, "Review");
+      assert.equal(event.taskLinks[0].todoId, task.id);
+      assert.equal(
+        await db.auditEvent.count({
+          where: {
+            userId: member.id,
+            originId: folded.id,
+            originType: "assistant-proposal",
+          },
+        }),
+        1,
+      );
+      const allDay = await draft("event-create", null, {
+        title: title + " all day",
+        timingKind: "ALL_DAY",
+        start,
+        end: later,
+      });
+      assert.match(allDay.preview.after.start, /all day/);
+      assert.equal((await approve(allDay)).status, "APPLIED");
+
+      const midnight = await draft("event-update", event.id, {
+        timingKind: "TIMED",
+        start: "2026-12-08T00:00",
+        timeZone: "Asia/Tokyo",
+      });
+      assert.match(midnight.preview.after.start, /00:00.*Asia\/Tokyo/);
+      assert.equal((await approve(midnight)).status, "APPLIED");
+      const moved = await db.event.findUniqueOrThrow({
+        where: { id: event.id },
+        include: { taskLinks: true },
+      });
+      assert.equal(moved.date.toISOString(), "2026-12-07T15:00:00.000Z");
+      assert.equal(moved.taskLinks[0].todoId, task.id);
+      const stale = await draft("event-update", event.id, { title: "Stale" });
+      await db.event.update({
+        where: { id: event.id },
+        data: { revision: { increment: 1 } },
+      });
+      assert.equal((await approve(stale)).status, "FAILED");
+
+      const count = await db.event.count({ where: { userId: member.id } });
+      const deadline = await draft("task-deadline", task.id, { date: start });
+      assert.match(deadline.preview.after.deadline, /date only/);
+      const edited = await changeAssistantProposal(member, deadline.id, {
+        action: "edit",
+        version: 1,
+        values: { date: later },
+      });
+      assert.equal((await approve(deadline)).status, "SUPERSEDED");
+      assert.equal((await approve(edited)).status, "APPLIED");
+      const followup = await draft("task-followup", task.id, {
+        start: `${start}T09:00`,
+        reason: "Supplier response",
+      });
+      assert.equal((await approve(followup)).status, "APPLIED");
+      const snooze = await draft("task-followup", task.id, {
+        date: nextWeek,
+        followUpMode: "SNOOZE",
+      });
+      assert.equal((await approve(snooze)).status, "APPLIED");
+      assert.equal(
+        (await db.todo.findUniqueOrThrow({ where: { id: task.id } }))
+          .deadlineDate,
+        later,
+      );
+      assert.equal(
+        (
+          await db.workFollowUp.findFirstOrThrow({
+            where: { todoId: task.id, status: "ACTIVE" },
+          })
+        ).date,
+        nextWeek,
+      );
+      assert.equal(
+        await db.event.count({ where: { userId: member.id } }),
+        count,
+      );
+
+      const session = await draft("task-session", task.id, {
+        timingKind: "TIMED",
+        start: "2026-11-01T01:30",
+        startOccurrence: "earlier",
+        durationMinutes: 60,
+      });
+      assert.match(session.preview.after.end, /later occurrence/);
+      const sessionResult = await approve(session);
+      assert.equal(sessionResult.status, "APPLIED");
+      const sessionId = Number(sessionResult.resultHref.split("/").at(-1));
+      const scheduled = await db.event.findUniqueOrThrow({
+        where: { id: sessionId },
+        include: { taskLinks: true },
+      });
+      assert.equal(scheduled.endDate - scheduled.date, 3600000);
+      assert.equal(scheduled.taskLinks[0].role, "SESSION_TARGET");
+      const reschedule = await draft("event-update", scheduled.id, {
+        timingKind: "TIMED",
+        start: `${start}T10:00`,
+      });
+      assert.equal((await approve(reschedule)).status, "APPLIED");
+      const rescheduled = await db.event.findUniqueOrThrow({
+        where: { id: scheduled.id },
+      });
+      assert.equal(rescheduled.endDate - rescheduled.date, 3600000);
+
+      const repeating = await draft("event-create", null, {
+        title: title + " series",
+        timingKind: "ALL_DAY",
+        start,
+        frequency: "WEEKLY",
+      });
+      const repeatResult = await approve(repeating);
+      assert.equal(repeatResult.status, "APPLIED");
+      const eventId = Number(repeatResult.resultHref.split("/").at(-1));
+      const seriesEvent = await db.event.findUniqueOrThrow({
+        where: { id: eventId },
+      });
+      assert.ok(seriesEvent.recurrenceId);
+      await assert.rejects(
+        prepared("event-update", eventId, { title: "Missing scope" }),
+        /entire series/,
+      );
+      const one = await draft("event-update", eventId, {
+        title: "One occurrence",
+        scope: "CURRENT",
+      });
+      assert.equal((await approve(one)).status, "APPLIED");
+      assert.equal(
+        (await db.event.findUniqueOrThrow({ where: { id: eventId } }))
+          .recurrenceException,
+        true,
+      );
+      const series = await draft("event-update", eventId, {
+        scope: "SERIES",
+        frequency: "DAILY",
+        repeatUntil: nextWeek,
+      });
+      assert.equal((await approve(series)).status, "APPLIED");
+      assert.equal((await approve(series)).status, "APPLIED");
+      assert.equal(
+        (
+          await db.recurrenceSeries.findUniqueOrThrow({
+            where: { id: seriesEvent.recurrenceId },
+          })
+        ).frequency,
+        "DAILY",
+      );
+      const occurrences = await db.event.findMany({
+        where: { recurrenceId: seriesEvent.recurrenceId },
+        select: { recurrenceDate: true },
+      });
+      assert.equal(
+        new Set(occurrences.map(({ recurrenceDate }) => recurrenceDate)).size,
+        occurrences.length,
+      );
+      const recurringTask = await db.todo.create({
+        data: {
+          userId: member.id,
+          title: title + " recurring",
+          deadlineDate: start,
+          status: "TODO",
+        },
+      });
+      const taskSeries = await modules.context.runAsActor(member, () =>
+        db.$transaction((tx) =>
+          attachRecurrence(tx, "TASK", recurringTask.id, {
+            frequency: "WEEKLY",
+          }),
+        ),
+      );
+      await assert.rejects(
+        prepared("task-deadline", recurringTask.id, { date: later }),
+        /entire series/,
+      );
+      const oneDeadline = await draft("task-deadline", recurringTask.id, {
+        date: later,
+        scope: "CURRENT",
+      });
+      assert.equal((await approve(oneDeadline)).status, "APPLIED");
+      assert.equal(
+        (
+          await db.recurrenceSeries.findUniqueOrThrow({
+            where: { id: taskSeries.id },
+          })
+        ).revision,
+        taskSeries.revision,
+      );
+      const seriesDeadline = await draft("task-deadline", recurringTask.id, {
+        date: nextWeek,
+        scope: "SERIES",
+      });
+      assert.equal((await approve(seriesDeadline)).status, "APPLIED");
+      assert.equal(
+        (
+          await db.recurrenceSeries.findUniqueOrThrow({
+            where: { id: taskSeries.id },
+          })
+        ).anchor,
+        nextWeek,
+      );
+
+      assert.throws(
+        () =>
+          parseActionTool(
+            {
+              name: "propose_calendar_event",
+              arguments: {
+                action: "event-update",
+                target: "S1",
+                title: "Edit",
+              },
+            },
+            [{ reference: "S1", href: "/events/birthdays/1?date=2026-11-01" }],
+          ),
+        /exact record/,
+      );
+      assert.ok(
+        !assistantActionTools(member, ["tasks"]).some(
+          ({ name }) => name === "propose_calendar_event",
+        ),
+      );
+      const allSources = ["tasks", "projects", "calendar", "notepad"];
+      const tools = [
+        ...assistantReadTools(owner, allSources),
+        ...assistantActionTools(owner, allSources),
+      ];
+      let posted = 0;
+      const adapter = createOpenAIProvider("dummy", async () => {
+        posted++;
+        return new Response(
+          JSON.stringify({
+            object: "response",
+            status: "completed",
+            model: "gpt-6-luna",
+            usage: { input_tokens: 100, output_tokens: 20 },
+            output: [
+              {
+                type: "message",
+                role: "assistant",
+                content: [{ type: "output_text", text: "Ready" }],
+              },
+            ],
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      });
+      await adapter.generate({
+        model: "gpt-6-luna",
+        prompt: "Schedule a midnight event",
+        instructions: "Test".repeat(360),
+        tools,
+        history: [
+          { role: "user", content: "x".repeat(1100) },
+          { role: "assistant", content: "y".repeat(1000) },
+        ],
+        exchanges: [
+          {
+            id: "call_read",
+            name: "find_tasks",
+            argumentsJson: "{}",
+            outputJson: "x".repeat(900),
+          },
+        ],
+        signal: new AbortController().signal,
+      });
+      assert.equal(
+        posted,
+        1,
+        "the real adapter must dispatch a calendar follow-up round with the full tool list",
+      );
+
+      const key = randomUUID();
+      keys.push(key);
+      let calls = 0;
+      const result = await sendLiveMessage(
+        owner,
+        { key, message: "Draft an all-day event" },
+        new AbortController().signal,
+        {
+          sources: allSources,
+          provider: {
+            async generate({ exchanges }) {
+              calls++;
+              return {
+                status: "completed",
+                model: "gpt-6-luna",
+                inputTokens: 100,
+                outputTokens: 20,
+                text: exchanges.length
+                  ? "The calendar draft is ready for review."
+                  : "",
+                ...(exchanges.length
+                  ? {}
+                  : {
+                      toolCalls: [
+                        {
+                          id: "call_event",
+                          name: "propose_calendar_event",
+                          arguments: {
+                            action: "event-create",
+                            title: title + " live",
+                            timingKind: "ALL_DAY",
+                            start,
+                          },
+                        },
+                      ],
+                    }),
+              };
+            },
+          },
+        },
+      );
+      assert.equal(result.status, "SUCCEEDED");
+      assert.equal(calls, 2);
+      assert.equal(
+        await db.event.count({
+          where: { userId: owner.id, title: title + " live" },
+        }),
+        0,
+      );
+      await liveHistory(owner, true);
+
+      const scheduledBeforeRevoke = await draft("task-session", task.id, {
+        timingKind: "TIMED",
+        start: `${later}T09:00`,
+        durationMinutes: 30,
+      });
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(94740, 1)`;
+        await tx.accessRoleCapability.delete({
+          where: {
+            roleId_capability: {
+              roleId: fixture.role.id,
+              capability: "work.schedule",
+            },
+          },
+        });
+        await tx.accessRole.update({
+          where: { id: fixture.role.id },
+          data: { revision: { increment: 1 } },
+        });
+      });
+      await assert.rejects(approve(scheduledBeforeRevoke), { status: 403 });
+    } finally {
+      const scope = { userId: { in: [member.id, foreign.id] } };
+      await db.assistantRequest.deleteMany({
+        where: { userId: owner.id, requestKey: { in: keys } },
+      });
+      await db.workEventActivity.deleteMany({ where: scope });
+      await db.$transaction(async (tx) => {
+        await tx.eventTaskLink.deleteMany({ where: { event: scope } });
+        await tx.event.deleteMany({ where: scope });
+      });
+      await db.workFollowUp.deleteMany({ where: { todo: scope } });
+      await db.workActivity.deleteMany({ where: scope });
+      await db.workMutationReceipt.deleteMany({ where: scope });
+      await db.auditEvent.deleteMany({ where: scope });
+      await db.todo.deleteMany({ where: scope });
+      await db.recurrenceSeries.deleteMany({ where: scope });
+      await fixture.cleanup();
+    }
+  },
+);

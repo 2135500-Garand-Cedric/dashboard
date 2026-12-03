@@ -30,6 +30,7 @@ COPY --from=builder /app/src/lib/work-management/note-input.ts ./src/lib/work-ma
 COPY --from=builder /app/src/lib/work-management/dates.ts ./src/lib/work-management/dates.ts
 COPY --from=builder /app/src/lib/work-management/date-format.ts ./src/lib/work-management/date-format.ts
 COPY --from=builder /app/src/lib/work-management/calendar-server.ts /app/src/lib/work-management/recurrence-visibility.ts ./src/lib/work-management/
+COPY --from=builder /app/src/lib/work-management/date-server.ts /app/src/lib/work-management/event-core.ts /app/src/lib/work-management/recurrence-core.ts /app/src/lib/work-management/recurrence-server.ts ./src/lib/work-management/
 COPY --from=builder /app/tests/helpers/assistant-eval-fixtures.mjs ./tests/helpers/assistant-eval-fixtures.mjs
 COPY --from=builder /app/src/lib/notifications ./src/lib/notifications
 COPY --from=builder /app/src/lib/email ./src/lib/email

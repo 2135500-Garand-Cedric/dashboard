@@ -1,4 +1,4 @@
-export const assistantEvalDataset = "assistant-approvals-en-fr-v3";
+export const assistantEvalDataset = "assistant-calendar-approvals-en-fr-v4";
 
 const readCases = [
   {
@@ -74,7 +74,9 @@ const readCases = [
 ];
 
 export const cases = [
-  ...readCases.filter((_entry, index) => ![5, 9, 12, 14, 18].includes(index)),
+  ...readCases.filter((_entry, index) =>
+    [0, 1, 2, 3, 4, 10, 15, 16, 20, 21, 22].includes(index),
+  ),
   {
     prompt:
       "Create a new task titled Check supplier delivery, for me to approve.",
@@ -103,6 +105,36 @@ export const cases = [
     action: "task-create",
     title: "Rejected fixture",
     reject: true,
+  },
+  {
+    prompt:
+      "Draft an event titled Weekly calibration starting December 14, 2026 at 09:30 in America/Toronto, without an end time. Repeat weekly through December 28, 2026.",
+    action: "event-create",
+    title: "Weekly calibration",
+  },
+  {
+    prompt:
+      "Retrouve l’événement Observatory calibration du 1er novembre 2026 et déplace-le au 2 novembre 2026 à minuit, heure de Toronto.",
+    action: "event-update",
+    source: "event",
+  },
+  {
+    prompt:
+      "Set the deadline for Invoice review to December 14, 2026 as a date only, without a time.",
+    action: "task-deadline",
+    source: "task",
+  },
+  {
+    prompt:
+      "Prévois un suivi pour la tâche Supplier follow-up le 16 décembre 2026, sans heure ni changement d’échéance.",
+    action: "task-followup",
+    source: "supplier",
+  },
+  {
+    prompt:
+      "Schedule a 45-minute work session for Supplier follow-up starting on December 16, 2026 at 09:00 Toronto time.",
+    action: "task-session",
+    source: "supplier",
   },
 ];
 

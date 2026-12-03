@@ -64,7 +64,7 @@ import {
 import { WorkValidationError } from "@/lib/work-management/validation";
 
 const feature = "live-chat";
-const promptVersion = "phase3-approval-v1";
+const promptVersion = "phase4-calendar-v1";
 const leaseMs = 60_000;
 const retentionMs = 30 * 86400_000;
 const historyLimit = 30;
@@ -596,6 +596,7 @@ function instructions(actor: Actor, now: Date) {
     "Cite workspace facts using the exact [S1] style reference returned with the record. Do not write URLs.",
     "Ask for clarification when records are ambiguous. Never invent records. Explain when a tool is unavailable, truncated or returns no matches.",
     "For Calendar questions about dates, use the Calendar tool. Search all layers unless the user asks for a specific kind. If results are partial, check the next page or explain the limit.",
+    "Ask for missing calendar dates, times, session duration or end, and for an earlier/later choice when clocks repeat. Ask for existing recurring edit scope unless the user already chose one. Never guess either choice. Use ISO local times and default to the account timezone. Holiday and birthday dates are informational.",
     "Action tools only prepare editable proposals. Tell the user to review and approve each draft separately. Never claim a write occurred.",
     "Resolve existing tasks and projects with exact source references. Ask when lookup results could identify multiple targets. Do not guess a target or stage.",
     "You can draft up to two separate actions per message. If no suitable proposal tool is available, explain what you can do.",
@@ -722,25 +723,43 @@ export async function sendLiveMessage(
               const reference = `S${sources.length + 1}`;
               const source = { reference, href, title: row.title };
               sources.push(source);
-              if (call.name === "find_calendar_events")
-                return { ...row, reference, proposalTarget: false };
               const multiple = data.hasMore || data.records.length !== 1;
+              const event = /^\/events\/[1-9]\d*$/.test(href);
+              const calendarLookup = call.name === "find_calendar_events";
+              if (calendarLookup && !event)
+                return { ...row, reference, proposalTarget: false };
               if (multiple) ambiguousPaths.add(href);
               const selector = call.arguments as { id?: number | null } | null;
-              const prefix = href.startsWith("/todos/") ? "TASK" : "PROJECT";
+              const prefix = event
+                ? "EVENT"
+                : href.startsWith("/todos/")
+                  ? "TASK"
+                  : "PROJECT";
               const explicit = new RegExp(
                 `\\b${prefix}-0*${row.id}\\b`,
                 "i",
               ).test(input.message);
+              const eventTitle =
+                event &&
+                !data.hasMore &&
+                row.title.length >= 3 &&
+                input.message.toLowerCase().includes(row.title.toLowerCase()) &&
+                data.records.filter(
+                  (item) =>
+                    item.title.toLowerCase() === row.title.toLowerCase(),
+                ).length === 1;
               const eligible =
                 explicit ||
+                eventTitle ||
                 (!multiple &&
                   !ambiguousPaths.has(href) &&
                   selector?.id == null) ||
                 actionSources.some((record) => record.href === href);
               if (
                 eligible &&
-                (href.startsWith("/todos/") || href.startsWith("/projects/"))
+                (event ||
+                  href.startsWith("/todos/") ||
+                  href.startsWith("/projects/"))
               )
                 actionSources.push(source);
               return {

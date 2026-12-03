@@ -33,6 +33,12 @@ import type {
 } from "./contracts";
 import { assistantKey } from "./keys";
 import { assertPilot, readPolicy } from "./ledger";
+import {
+  applyCalendarProposal,
+  inspectCalendarDraft,
+  isCalendarProposal,
+  type CalendarCommand,
+} from "./calendar-proposals";
 
 type DB = Prisma.TransactionClient;
 export type ProposalDraft = {
@@ -40,11 +46,19 @@ export type ProposalDraft = {
   targetId: number | null;
   values: AssistantProposalValues;
 };
-type Revisions = { task: number | null; project: number | null };
+type Revisions = {
+  task: number | null;
+  project: number | null;
+  event?: number;
+  series?: number;
+  linkedTask?: number;
+  followUp?: number;
+};
 type Stored = {
   targetId: number | null;
   values: AssistantProposalValues;
   revisions: Revisions;
+  calendar?: CalendarCommand;
 };
 type Preview = Pick<AssistantProposalView, "target" | "before" | "after">;
 
@@ -53,6 +67,11 @@ const domainGrants = {
   "task-create": "work.create",
   "task-update": "work.update",
   "task-note": "work.update",
+  "task-deadline": "work.update",
+  "task-followup": "work.update",
+  "task-session": "work.schedule",
+  "event-create": "calendar.create",
+  "event-update": "calendar.update",
   "notepad-create": "notepad.create",
 } satisfies Record<AssistantProposalKind, Capability>;
 const taskFields = [
@@ -65,9 +84,9 @@ const taskFields = [
 ];
 const failureMessages: Record<string, string> = {
   stale:
-    "The task or project changed. Request a new proposal and review it before saving.",
+    "A record or series changed. Request a new proposal and review it before saving.",
   invalid:
-    "The dashboard rejected this change. Review it or make the change in Work.",
+    "The dashboard rejected this change. Review it or use the record’s regular form.",
   unknown:
     "The save outcome needs verification. Check the status or retry approval with the same proposal.",
 };
@@ -79,13 +98,13 @@ export function proposalCapability(kind: AssistantProposalKind) {
 export function referenceId(
   reference: unknown,
   sources: AssistantSourceLink[],
-  entity: "todos" | "projects",
+  entity: "todos" | "projects" | "events",
 ) {
   const source = sources.find((row) => row.reference === reference);
-  const path = source?.href.split("/");
-  if (!path || path[1] !== entity)
+  const match = new RegExp(`^/${entity}/([1-9]\\d*)$`).exec(source?.href ?? "");
+  if (!match)
     throw new AccessError("Choose an exact record from a lookup first.", 400);
-  return workId(path[2]);
+  return workId(match[1]);
 }
 
 function withDomainActor<T>(actor: Actor, action: () => T) {
@@ -124,7 +143,16 @@ function valuesFor(draft: ProposalDraft): AssistantProposalValues {
   return Object.fromEntries(Object.entries(parsed)) as AssistantProposalValues;
 }
 
-async function inspectDraft(db: DB, actor: Actor, draft: ProposalDraft) {
+async function inspectDraft(
+  db: DB,
+  actor: Actor,
+  draft: ProposalDraft,
+): Promise<{ args: Stored; preview: Preview }> {
+  const { kind } = draft;
+  if (isCalendarProposal(kind))
+    return withDomainActor(actor, () =>
+      inspectCalendarDraft(db, actor, { ...draft, kind }),
+    );
   const values = valuesFor(draft);
   const task =
     draft.targetId === null
@@ -338,9 +366,9 @@ async function lockedProposal(db: DB, actor: Actor, id: string) {
   return row;
 }
 
-function membershipKey(key: string) {
+function secondaryCommandKey(key: string, operation: string) {
   const hash = createHash("sha256")
-    .update(`assistant-membership:${key}`)
+    .update(`assistant-${operation}:${key}`)
     .digest("hex");
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
@@ -353,7 +381,15 @@ async function domainLock(db: DB, actor: Actor, kind: AssistantProposalKind) {
 }
 
 function sameRevisions(original: Revisions, current: Revisions) {
-  if (original.task !== current.task || original.project !== current.project)
+  const keys = [
+    "task",
+    "project",
+    "event",
+    "series",
+    "linkedTask",
+    "followUp",
+  ] as const;
+  if (keys.some((key) => original[key] !== current[key]))
     throw new AccessError(failureMessages.stale, 409);
 }
 
@@ -372,6 +408,15 @@ async function apply(
   };
   const values = args.values;
   return withDomainActor(actor, async () => {
+    if (isCalendarProposal(kind) && args.calendar)
+      return applyCalendarProposal(
+        kind,
+        args.targetId,
+        args.calendar,
+        args.revisions,
+        command,
+        secondaryCommandKey(row.id, "series"),
+      );
     if (kind === "notepad-create") {
       await createNotepadNote(
         actor.id,
@@ -412,7 +457,7 @@ async function apply(
             ...command,
             revision,
             requestKey: Object.keys(fields).length
-              ? membershipKey(row.id)
+              ? secondaryCommandKey(row.id, "membership")
               : row.id,
           },
         );

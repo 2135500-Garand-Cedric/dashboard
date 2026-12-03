@@ -1,6 +1,9 @@
 # Phase 4 — Approved calendar actions
 
-Status: planned. Implement only when this phase is assigned.
+Phase 4 adds editable Calendar proposals to live Chat. Enable `calendar` for
+event tools and both `calendar` and `tasks` for task lookups and scheduling.
+Review a passing evaluation before enabling the updated tools. The
+[live test setup](02-readonly-and-usage.md#prepare-the-owner-live-test) applies.
 Read [the main AI assistant plan](../../AI_ASSISTANT_PLAN.md) first; its security,
 approval, cost, privacy, and testing rules apply throughout.
 
@@ -12,6 +15,12 @@ Phase 3 approval/idempotency infrastructure; phase 2 calendar readers.
 
 Reviewed creation/editing of events and scheduling of task deadlines, follow-ups,
 and work sessions through the existing calendar/work commands.
+
+The proposal preview shows the local date and time zone before approval. It
+identifies the earlier or later occurrence when clocks repeat. When moving a
+timed entry, omitting a new end preserves its existing duration. Recurring
+edits display the selected occurrence or series scope. Approved events open
+in Calendar, and task deadlines and follow-ups open in the task’s dates section.
 
 ## Implementation scope
 
