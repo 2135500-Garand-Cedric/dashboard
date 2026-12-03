@@ -60,7 +60,7 @@ jobs:
       - name: Verify unit regressions
         run: node --import ./tests/helpers/offline-network.mjs --test tests/*.test.mjs
       - name: Verify role policies and database authorization
-        run: node --import ./tests/helpers/offline-network.mjs --test --test-concurrency=1 tests/roles.test.mjs tests/roles.integration.mjs tests/module-authority.integration.mjs tests/notepad.test.mjs tests/notepad.integration.mjs tests/auth-security.test.mjs tests/audit-log.test.mjs tests/multi-user.integration.mjs tests/notifications.integration.mjs tests/notification-inbox.integration.mjs tests/email.integration.mjs tests/email-settings.integration.mjs tests/email-server.integration.mjs tests/statement-allocations.integration.mjs tests/assistant.integration.mjs
+        run: node --import ./tests/helpers/offline-network.mjs --test --test-concurrency=1 tests/roles.test.mjs tests/roles.integration.mjs tests/module-authority.integration.mjs tests/notepad.test.mjs tests/notepad.integration.mjs tests/auth-security.test.mjs tests/audit-log.test.mjs tests/multi-user.integration.mjs tests/notifications.integration.mjs tests/notification-inbox.integration.mjs tests/email.integration.mjs tests/email-settings.integration.mjs tests/email-server.integration.mjs tests/statement-allocations.integration.mjs tests/assistant.integration.mjs tests/assistant-read-tools.integration.mjs tests/assistant-live.integration.mjs
       - name: Verify live route authorization
         run: |
           export NODE_OPTIONS="--import=$PWD/tests/helpers/offline-network.mjs ${NODE_OPTIONS:-}"

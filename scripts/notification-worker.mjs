@@ -10,6 +10,7 @@ import { ensureOccurrences } from "../src/lib/recurrence/engine.mjs";
 let lastGeneration = 0;
 let lastEmailPass = 0;
 let lastAuditRetention = 0;
+let lastAssistantRetention = 0;
 const db = new PrismaClient({ log: [] });
 let stopping = false,
   wake,
@@ -81,6 +82,12 @@ try {
       } catch {
         console.error("Audit: retention unavailable.");
       }
+    }
+    if (!stopping && Date.now() - lastAssistantRetention >= 3600000) {
+      lastAssistantRetention = Date.now();
+      await db.assistantLiveTurn
+        .deleteMany({ where: { expiresAt: { lte: new Date() } } })
+        .catch(() => console.error("Assistant: chat retention unavailable."));
     }
     if (!stopping)
       await new Promise((resolve) => {

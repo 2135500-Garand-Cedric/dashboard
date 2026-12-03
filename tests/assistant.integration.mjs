@@ -153,6 +153,17 @@ test(
           assert.equal(aliceUsage.settledUsd, "0.00000520");
           assert.equal(aliceUsage.remainingUsd, "0.00023480");
           assert.equal(aliceUsage.attempts, 1);
+          assert.deepEqual(aliceUsage.byModel, [
+            {
+              model: "offline-v1",
+              feature: "chat",
+              attempts: 1,
+              inputTokens: 2,
+              outputTokens: 10,
+              settledUsd: "0.00000520",
+            },
+          ]);
+          assert.deepEqual((await usage(carol)).byModel, []);
           const aliceDay = aliceUsage.daily.find((day) => day.attempts > 0);
           assert.deepEqual(aliceDay, {
             day: (

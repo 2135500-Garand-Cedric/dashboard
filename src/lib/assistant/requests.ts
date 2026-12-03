@@ -24,6 +24,7 @@ import {
 } from "./contracts";
 import {
   assertPilot,
+  assistantConcurrency,
   budgetTotals,
   currentMonth,
   lockPolicy,
@@ -89,7 +90,7 @@ function latestAttempt(
   requestKey: string,
 ) {
   return db.assistantRequest.findUnique({
-    where: { userId_requestKey: { userId, requestKey } },
+    where: { userId_requestKey: { userId, requestKey }, feature: "chat" },
     select: {
       inputHash: true,
       attempts: { orderBy: { number: "desc" }, take: 1 },
@@ -177,12 +178,8 @@ function reserve(actor: Actor, input: RequestInput, signal: AbortSignal) {
         503,
       );
 
-    const active = { status: "PENDING" as const, leaseUntil: { gt: now } };
-    const [personalActive, globalActive] = await Promise.all([
-      db.assistantAttempt.count({ where: { ...active, userId: actor.id } }),
-      db.assistantAttempt.count({ where: active }),
-    ]);
-    if (personalActive || globalActive >= maxConcurrent)
+    const concurrency = await assistantConcurrency(db, now, actor.id);
+    if (concurrency.personal || concurrency.global >= maxConcurrent)
       throw new AccessError(
         "The Assistant is busy. Try again after the current request finishes.",
         429,

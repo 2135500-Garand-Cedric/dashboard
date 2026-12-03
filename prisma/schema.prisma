@@ -1733,9 +1733,9 @@ model AssistantPolicy {
   pilotEnabled      Boolean @default(false)
   paused            Boolean @default(false)
   gateVersion       Int     @default(0)
-  monthlyGlobalUsd  Decimal @default(5) @db.Decimal(16, 8)
-  monthlyUserUsd    Decimal @default(1) @db.Decimal(16, 8)
-  maxRequestUsd     Decimal @default(0.10) @db.Decimal(16, 8)
+  monthlyGlobalUsd  Decimal @default(5) @db.Decimal(17, 9)
+  monthlyUserUsd    Decimal @default(1) @db.Decimal(17, 9)
+  maxRequestUsd     Decimal @default(0.10) @db.Decimal(17, 9)
 }
 
 model AssistantRequest {
@@ -1748,6 +1748,9 @@ model AssistantRequest {
   promptVersion String   @db.VarChar(24)
   createdAt     DateTime @default(now()) @db.Timestamptz(3)
   attempts      AssistantAttempt[]
+  liveStatus    AssistantAttemptStatus?
+  liveCancelAt  DateTime? @db.Timestamptz(3)
+  liveTurn      AssistantLiveTurn?
 
   @@unique([userId, requestKey])
   @@unique([userId, id])
@@ -1775,10 +1778,14 @@ model AssistantAttempt {
   requestedModel String                 @db.VarChar(32)
   resolvedModel  String?                @db.VarChar(32)
   rateVersion    String                 @db.VarChar(24)
-  reservedUsd    Decimal                @db.Decimal(16, 8)
-  costUsd        Decimal?               @db.Decimal(16, 8)
+  reservedUsd    Decimal                @db.Decimal(17, 9)
+  costUsd        Decimal?               @db.Decimal(17, 9)
   inputTokens    Int?
   outputTokens   Int?
+  cachedInputTokens Int?
+  cacheWriteInputTokens Int?
+  providerRequestId String? @db.VarChar(128)
+  dispatchedAt DateTime? @db.Timestamptz(3)
   outcomeCode    String?                @db.VarChar(32)
   startedAt      DateTime               @default(now()) @db.Timestamptz(3)
   leaseUntil     DateTime               @db.Timestamptz(3)
@@ -1788,4 +1795,20 @@ model AssistantAttempt {
   @@unique([requestId, number])
   @@index([period, userId])
   @@index([status, leaseUntil])
+}
+
+model AssistantLiveTurn {
+  userId     Int
+  requestId  String   @db.Uuid
+  request    AssistantRequest @relation(fields: [userId, requestId], references: [userId, id], onDelete: Cascade, onUpdate: Restrict)
+  prompt     String
+  answer     String
+  sources    Json
+  scopeStamp String   @db.VarChar(64)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt  DateTime @db.Timestamptz(3)
+
+  @@id([userId, requestId])
+  @@index([userId, createdAt])
+  @@index([expiresAt])
 }

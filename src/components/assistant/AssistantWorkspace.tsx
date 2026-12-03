@@ -16,6 +16,8 @@ import {
   type OfflineScenario,
 } from "@/lib/assistant/contracts";
 import AssistantUsageSummary from "./AssistantUsageSummary";
+import AssistantLiveChat from "./AssistantLiveChat";
+import AssistantReadPreview from "./AssistantReadPreview";
 import { AssistantFetchError, assistantFetch } from "./client";
 
 type Turn = {
@@ -32,54 +34,89 @@ const emptyTurns: Turn[] = [];
 
 export default function AssistantWorkspace({
   canReadUsage,
+  canPreview,
+  live,
   unavailable,
 }: {
   canReadUsage: boolean;
+  canPreview: boolean;
+  live: boolean;
   unavailable: string | null;
 }) {
-  const [tab, setTab] = useViewState<"chat" | "usage">("assistant-tab", "chat");
+  const [tab, setTab] = useViewState<"chat" | "usage" | "preview">(
+    "assistant-tab",
+    "chat",
+  );
   const viewingUsage = canReadUsage && tab === "usage";
+  const viewingPreview = canPreview && tab === "preview";
+  const viewingChat = !viewingUsage && !viewingPreview;
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-5 pb-12 pt-8 md:pt-2">
       <header>
         <h1 className="text-2xl font-bold">Assistant</h1>
         <p className="mt-1 text-sm text-foreground/65">
-          Offline pilot · simulated replies and synthetic usage
+          {live
+            ? "Live owner pilot · read-only access"
+            : "Offline pilot · simulated replies and synthetic usage"}
         </p>
       </header>
-      {canReadUsage && (
-        <nav aria-label="Assistant views" className="flex gap-2">
+      {(canReadUsage || canPreview) && (
+        <nav aria-label="Assistant views" className="flex flex-wrap gap-2">
           <button
             type="button"
-            className={viewingUsage ? secondaryButton : primaryButton}
-            aria-pressed={!viewingUsage}
+            className={viewingChat ? primaryButton : secondaryButton}
+            aria-pressed={viewingChat}
             onClick={() => setTab("chat")}
           >
             Chat
           </button>
-          <button
-            type="button"
-            className={viewingUsage ? primaryButton : secondaryButton}
-            aria-pressed={viewingUsage}
-            onClick={() => setTab("usage")}
-          >
-            Usage
-          </button>
+          {canPreview && (
+            <button
+              type="button"
+              className={viewingPreview ? primaryButton : secondaryButton}
+              aria-pressed={viewingPreview}
+              onClick={() => setTab("preview")}
+            >
+              Read preview
+            </button>
+          )}
+          {canReadUsage && (
+            <button
+              type="button"
+              className={viewingUsage ? primaryButton : secondaryButton}
+              aria-pressed={viewingUsage}
+              onClick={() => setTab("usage")}
+            >
+              Usage
+            </button>
+          )}
         </nav>
       )}
-      {viewingUsage ? <UsagePanel /> : <ChatPanel unavailable={unavailable} />}
+      {viewingUsage ? (
+        <UsagePanel live={live} />
+      ) : viewingPreview ? (
+        <AssistantReadPreview />
+      ) : live ? (
+        <AssistantLiveChat unavailable={unavailable} />
+      ) : (
+        <ChatPanel unavailable={unavailable} />
+      )}
     </div>
   );
 }
 
-function UsagePanel() {
+function UsagePanel({ live }: { live: boolean }) {
+  const [month, setMonth] = useState("");
   const [usage, setUsage] = useState<AssistantUsage>();
   const [error, setError] = useState<string>();
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
-    assistantFetch<AssistantUsage>("/usage").then(
+    const query = new URLSearchParams();
+    if (live) query.set("basis", "live");
+    if (month) query.set("month", month);
+    assistantFetch<AssistantUsage>(`/usage?${query}`).then(
       (result) => {
         if (active) {
           setUsage(result);
@@ -93,9 +130,21 @@ function UsagePanel() {
     return () => {
       active = false;
     };
-  }, [refresh]);
+  }, [live, month, refresh]);
   return (
     <div className="space-y-3">
+      {live && (
+        <label className="flex max-w-xs items-center gap-3 text-sm">
+          <span>Month (UTC)</span>
+          <input
+            type="month"
+            max={new Date().toISOString().slice(0, 7)}
+            value={month}
+            onChange={(event) => setMonth(event.target.value)}
+            className={fieldClass}
+          />
+        </label>
+      )}
       {error ? (
         <p role="alert">{error}</p>
       ) : usage ? (

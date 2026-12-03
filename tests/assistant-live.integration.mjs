@@ -1,0 +1,327 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import test from "node:test";
+import { accountModules } from "./helpers/accounts.mjs";
+import {
+  assertAssistantTestDatabase,
+  assistantFixture,
+} from "./helpers/assistant-fixture.mjs";
+import { assistantEvaluationFingerprint } from "../src/lib/assistant/evaluation-fingerprint.mjs";
+
+test(
+  "live Chat meters every round, protects history and handles uncertainty offline",
+  {
+    skip: process.env.RUN_ASSISTANT_DB_TEST !== "1",
+    timeout: 30_000,
+  },
+  async (t) => {
+    assertAssistantTestDatabase();
+    const { PrismaClient } = await import("../src/generated/prisma/index.js");
+    const db = new PrismaClient({ log: [] });
+    t.after(() => db.$disconnect());
+    const fixture = await assistantFixture(db, ["activity.read", "work.read"]);
+    const owner = await fixture.createActor({ owner: true });
+    const other = await fixture.createActor();
+    const stamp = await db.user.findUniqueOrThrow({
+      where: { id: owner.id },
+      include: { accessRole: true },
+    });
+    const modules = accountModules(db, { "server-only": {} });
+    const { accountAccessStamp } = modules.load("src/lib/accounts/policy.ts");
+    const actor = {
+      ...owner,
+      timeZone: "America/Toronto",
+      accessStamp: accountAccessStamp(stamp),
+    };
+    const { sendLiveMessage, liveHistory, liveRequest } = modules.load(
+      "src/lib/assistant/live.ts",
+    );
+    const { liveChatConfiguration } = modules.load(
+      "src/lib/assistant/live-config.ts",
+    );
+    const { liveRoundReservation } = modules.load(
+      "src/lib/assistant/live-metering.ts",
+    );
+    const {
+      updateAssistantSettings,
+      readOwnUsage,
+      readAssistantAdmin,
+      reconcileLiveReservation,
+    } = modules.load("src/lib/assistant/ledger.ts");
+    const signal = new AbortController().signal;
+    const sources = ["tasks"];
+    const keys = [];
+    function input(message) {
+      const key = randomUUID();
+      keys.push(key);
+      return { key, message };
+    }
+    const policy = {
+      pilotEnabled: true,
+      paused: false,
+      monthlyGlobalUsd: "1",
+      monthlyUserUsd: "1",
+      maxRequestUsd: "0.10",
+    };
+    const tokenUsage = {
+      inputTokens: 100,
+      outputTokens: 20,
+      cachedInputTokens: 3,
+      cacheWriteInputTokens: 1,
+    };
+    function response(text, extra = {}) {
+      return {
+        status: "completed",
+        model: "gpt-6-luna",
+        text,
+        ...tokenUsage,
+        ...extra,
+      };
+    }
+
+    try {
+      await updateAssistantSettings(actor, policy);
+      const title = "Live synthetic ownership check " + randomUUID();
+      await db.todo.create({
+        data: { userId: actor.id, title, deadlineDate: "2026-12-15" },
+      });
+      const foreign = await db.todo.create({
+        data: { userId: other.id, title },
+      });
+      let calls = 0;
+      const provider = {
+        async generate(generation) {
+          calls++;
+          assert.deepEqual(
+            generation.tools.map(({ name }) => name),
+            ["find_tasks"],
+          );
+          assert.match(generation.instructions, /America\/Toronto/);
+          const current = await readOwnUsage(actor, true);
+          assert.ok(Number(current.reservedUsd) > 0);
+          if (calls === 1)
+            return response("", {
+              toolCalls: [
+                {
+                  id: "call_1",
+                  name: "find_tasks",
+                  arguments: { id: null, query: title },
+                },
+              ],
+            });
+          const data = JSON.parse(generation.exchanges[0].outputJson);
+          assert.equal(data.records.length, 1);
+          assert.notEqual(data.records[0].id, foreign.id);
+          assert.equal(data.records[0].reference, "S1");
+          assert.equal(Object.hasOwn(data.records[0], "href"), false);
+          return response("It is due December 15. [S1]", {
+            requestId: "req_mock_2",
+          });
+        },
+      };
+      const request = input("When is my task due?");
+      const answer = await sendLiveMessage(actor, request, signal, {
+        provider,
+        sources,
+      });
+      assert.equal(answer.status, "SUCCEEDED");
+      assert.equal(answer.sources.length, 1);
+      assert.match(answer.sources[0].href, /^\/todos\/\d+$/);
+      assert.deepEqual(
+        await sendLiveMessage(actor, request, signal, { provider, sources }),
+        answer,
+      );
+      assert.equal(calls, 2);
+      assert.deepEqual(await liveRequest(actor, request.key), answer);
+      const saved = await db.assistantRequest.findUniqueOrThrow({
+        where: {
+          userId_requestKey: { userId: actor.id, requestKey: request.key },
+        },
+        include: { attempts: { orderBy: { number: "asc" } } },
+      });
+      assert.equal(saved.attempts.length, 2);
+      assert.equal(saved.attempts[1].providerRequestId, "req_mock_2");
+      assert.ok(saved.attempts.every(({ dispatchedAt }) => dispatchedAt));
+      assert.equal(saved.attempts[0].costUsd.toFixed(9), "0.000019755");
+      const live = await readOwnUsage(actor, true);
+      assert.equal(live.requests, 1);
+      assert.equal(live.attempts, 2);
+      assert.equal(live.settledUsd, "0.000039510");
+      assert.equal(live.reservedUsd, "0.000000000");
+      assert.equal((await readOwnUsage(actor)).attempts, 0);
+      assert.throws(() => liveHistory(other), { status: 403 });
+      assert.throws(() => liveRequest(other, request.key), { status: 403 });
+
+      const continuation = {
+        async generate(generation) {
+          assert.deepEqual(
+            generation.history.map(({ role }) => role),
+            ["user", "assistant"],
+          );
+          return response("A follow-up reply.");
+        },
+      };
+      assert.equal(
+        (
+          await sendLiveMessage(actor, input("Follow up"), signal, {
+            provider: continuation,
+            sources,
+          })
+        ).status,
+        "SUCCEEDED",
+      );
+      assert.equal((await liveHistory(actor)).turns.length, 2);
+      await liveHistory(actor, true);
+      assert.equal((await liveHistory(actor)).turns.length, 0);
+      assert.equal((await liveRequest(actor, request.key)).status, "SUCCEEDED");
+      assert.equal((await liveRequest(actor, request.key)).sources, undefined);
+
+      const unknown = {
+        async generate() {
+          return { status: "unknown" };
+        },
+      };
+      assert.equal(
+        (
+          await sendLiveMessage(actor, input("Timeout"), signal, {
+            provider: unknown,
+            sources,
+          })
+        ).status,
+        "UNKNOWN",
+      );
+      assert.equal(
+        (await readOwnUsage(actor, true)).reservedUsd,
+        liveRoundReservation.toFixed(9),
+      );
+      await updateAssistantSettings(actor, {
+        ...policy,
+        maxRequestUsd: "0.001",
+      });
+      await assert.rejects(
+        sendLiveMessage(actor, input("Blocked by cap"), signal, {
+          provider,
+          sources,
+        }),
+        { status: 429 },
+      );
+      await updateAssistantSettings(actor, policy);
+
+      const canceled = input("Cancel in flight");
+      let started = false;
+      const delayed = {
+        async generate() {
+          started = true;
+          await delay(250);
+          return response("Do not retain this.");
+        },
+      };
+      const inFlight = sendLiveMessage(actor, canceled, signal, {
+        provider: delayed,
+        sources,
+      });
+      for (let attempt = 0; !started && attempt < 100; attempt++)
+        await delay(10);
+      assert.equal(started, true);
+      await liveRequest(actor, canceled.key, true);
+      assert.equal((await inFlight).status, "CANCELED");
+      assert.equal((await liveHistory(actor)).turns.length, 0);
+      assert.equal((await readOwnUsage(actor, true)).settledUsd, "0.000079020");
+
+      const obsolete = input("Access changes during a paid turn");
+      let dispatched = false;
+      const delayedTool = {
+        async generate() {
+          dispatched = true;
+          await delay(200);
+          return response("", {
+            toolCalls: [
+              {
+                id: "call_discard",
+                name: "find_tasks",
+                arguments: { id: null, query: title },
+              },
+            ],
+          });
+        },
+      };
+      const pendingTool = sendLiveMessage(actor, obsolete, signal, {
+        provider: delayedTool,
+        sources,
+      });
+      for (let attempt = 0; !dispatched && attempt < 100; attempt++)
+        await delay(10);
+      assert.equal(dispatched, true);
+      await updateAssistantSettings(actor, { ...policy, paused: true });
+      assert.equal((await pendingTool).status, "DISCARDED");
+      assert.equal((await liveHistory(actor)).turns.length, 0);
+      await updateAssistantSettings(actor, policy);
+
+      const { liveReservations } = await readAssistantAdmin(actor, true);
+      assert.equal(liveReservations.length, 1);
+      assert.equal(
+        liveReservations[0].reservedUsd,
+        liveRoundReservation.toFixed(9),
+      );
+      await assert.rejects(
+        reconcileLiveReservation(actor, {
+          attemptId: liveReservations[0].id,
+          settledUsd: "1",
+        }),
+        { status: 400 },
+      );
+      await reconcileLiveReservation(actor, {
+        attemptId: liveReservations[0].id,
+        settledUsd: "0.000000125",
+      });
+      assert.equal(
+        (await readOwnUsage(actor, true)).reservedUsd,
+        "0.000000000",
+      );
+      assert.equal((await readOwnUsage(actor, true)).settledUsd, "0.000098900");
+
+      const before = { ...process.env };
+      try {
+        Object.assign(process.env, {
+          ASSISTANT_PROVIDER: "openai",
+          ASSISTANT_LIVE_ENABLED: "true",
+          ASSISTANT_LIVE_SOURCES: "tasks",
+          OPENAI_API_KEY: "test-key",
+          ASSISTANT_EVALUATION_FINGERPRINT: "stale",
+        });
+        assert.equal(liveChatConfiguration().ready, false);
+        process.env.ASSISTANT_EVALUATION_FINGERPRINT =
+          assistantEvaluationFingerprint();
+        assert.equal(liveChatConfiguration().ready, true);
+      } finally {
+        for (const key of [
+          "ASSISTANT_PROVIDER",
+          "ASSISTANT_LIVE_ENABLED",
+          "ASSISTANT_LIVE_SOURCES",
+          "OPENAI_API_KEY",
+          "ASSISTANT_EVALUATION_FINGERPRINT",
+        ]) {
+          if (before[key] === undefined) delete process.env[key];
+          else process.env[key] = before[key];
+        }
+      }
+    } finally {
+      await db.assistantRequest.deleteMany({
+        where: { userId: actor.id, requestKey: { in: keys } },
+      });
+      await db.todo.deleteMany({
+        where: {
+          OR: [
+            {
+              userId: actor.id,
+              title: { startsWith: "Live synthetic ownership check " },
+            },
+            { userId: other.id },
+          ],
+        },
+      });
+      await fixture.cleanup();
+    }
+  },
+);

@@ -118,6 +118,29 @@ test(
       const chat = await request(alice, "/assistant");
       assert.match(chat.body, /Offline pilot/);
       assert.match(chat.body, /href="\/assistant"/);
+      assert.doesNotMatch(chat.body, />Read preview</);
+      const ownerChat = await request(owner, "/assistant");
+      assert.match(ownerChat.body, />Read preview</);
+      const previewPath = "/api/assistant/read-preview";
+      const previewBody = {
+        tool: "find_tasks",
+        arguments: { id: null, query: randomUUID() },
+      };
+      await request(alice, previewPath, {
+        method: "POST",
+        body: previewBody,
+        expected: 403,
+      });
+      const preview = await request(owner, previewPath, {
+        method: "POST",
+        body: previewBody,
+      });
+      assert.deepEqual(preview.body.records, []);
+      await request(owner, previewPath, {
+        method: "POST",
+        body: { ...previewBody, tool: "delete_task" },
+        expected: 400,
+      });
       assert.match(
         (await request(denied, "/assistant", { expected: 307 })).headers.get(
           "location",
@@ -126,6 +149,23 @@ test(
       );
       const counts = (await request(alice, "/api/assistant/usage")).body;
       assert.equal(counts.attempts, 0);
+      assert.deepEqual(
+        (await request(owner, "/api/assistant/live")).body.turns,
+        [],
+      );
+      await request(alice, "/api/assistant/live", { expected: 403 });
+      await request(owner, "/api/assistant/live", {
+        method: "POST",
+        body: input,
+        expected: 503,
+      });
+      await request(alice, "/api/assistant/usage?basis=live", {
+        expected: 403,
+      });
+      assert.equal(
+        (await request(owner, "/api/assistant/usage?basis=live")).body.basis,
+        "live",
+      );
 
       const forged = await request(alice, requests, {
         method: "POST",

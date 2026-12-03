@@ -6,12 +6,12 @@ export function assertAssistantTestDatabase() {
   assert.equal(new URL(process.env.DATABASE_URL).hostname, "work-db");
 }
 
-export async function assistantFixture(db) {
+export async function assistantFixture(db, sources = []) {
   const previous = await db.assistantPolicy.findUniqueOrThrow({
     where: { id: 1 },
   });
   const name = randomUUID();
-  const permissions = ["assistant.use", "assistant.usage.read"];
+  const permissions = ["assistant.use", "assistant.usage.read", ...sources];
   const role = await db.accessRole.create({
     data: {
       name,

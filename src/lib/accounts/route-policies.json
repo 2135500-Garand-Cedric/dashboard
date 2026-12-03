@@ -43,6 +43,36 @@
       "scope": "owner"
     }
   },
+  "/api/assistant/live/[key]": {
+    "GET": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    },
+    "DELETE": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    }
+  },
+  "/api/assistant/live": {
+    "GET": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    },
+    "POST": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    },
+    "DELETE": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    }
+  },
+  "/api/assistant/read-preview": {
+    "POST": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    }
+  },
   "/api/assistant/reconcile": {
     "POST": {
       "guard": "requireOwner",

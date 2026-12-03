@@ -1,6 +1,49 @@
 # Phase 2 — Read-only assistant and Usage
 
-Status: planned. Implement only when this phase is assigned.
+The live Chat implementation is ready for an approved test. The offline pilot
+remains the default. Migration `20261206120000_assistant_live_chat` adds
+per-attempt metering and private chat history.
+
+The owner can try local tools from **Assistant → Read preview**. Live Chat uses
+the same authorization rules for non-archived tasks, non-archived projects, and
+saved calendar events. Calendar ranges use the account timezone. The preview
+and live calendar tools cover saved occurrences. Work sessions and future
+occurrences that have yet to be created remain for later work.
+
+## Prepare the owner live test
+
+1. Configure the GitHub environment `assistant-live-evaluation` with required
+   reviewers and a dedicated development-project secret named
+   `ASSISTANT_EVAL_OPENAI_API_KEY`. Use provider spending controls for the
+   development project.
+2. On the default branch, manually dispatch **Evaluate live Assistant** and
+   confirm the paid run. It uses a fresh disposable database, runs three smoke
+   cases before the English/French suite, and stops at 50 calls or USD 0.50.
+   Regular CI and image publication use offline mocks.
+3. Review the evaluation artifact and its outcomes before approving the
+   fingerprint. Select **Include synthetic replies** if reviewers need to read
+   the replies in the artifact. To inspect synthetic replies locally, run the same
+   `tests/assistant-live.eval.mjs` on a fresh disposable `work-db/work_test`
+   database with `RUN_AI_LIVE_TESTS=1`, `WORK_MANAGEMENT_DISPOSABLE=1`, the
+   dedicated evaluation key, and `ASSISTANT_EVAL_KEEP_SYNTHETIC_REPLIES=1`. The
+   local report is written to ignored `assistant-evaluation.json`.
+4. After a passing review, set `ASSISTANT_PROVIDER=openai`,
+   `ASSISTANT_LIVE_ENABLED=true`, `ASSISTANT_LIVE_SOURCES` to a comma-separated
+   selection from `tasks,projects,calendar`, and
+   `ASSISTANT_EVALUATION_FINGERPRINT` to the artifact fingerprint. Set
+   `OPENAI_API_KEY` server-side to the development-project chat key. Recreate
+   the development app container to pick up the settings. The owner pilot must
+   be enabled in Settings. Sending a message starts the first paid call.
+5. Check **Usage** for estimated API cost, metered tokens, and reservations.
+   Provider-reported token estimates are checked against the dashboard ledger
+   during evaluation. The provider bill is authoritative. Unknown charges
+   stay reserved until the owner verifies the amount in **Assistant pilot settings**.
+
+Live Chat retains the most recent 30 completed turns for up to 30 days. History
+can be cleared in Chat. Expired content is excluded immediately and the
+notification worker prunes expired rows hourly. The ledger retains metering
+without the deleted conversation text.
+
 Read [the main AI assistant plan](../../AI_ASSISTANT_PLAN.md) first; its security,
 approval, cost, privacy, and testing rules apply throughout.
 

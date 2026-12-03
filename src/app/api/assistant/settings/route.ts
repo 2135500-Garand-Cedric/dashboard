@@ -9,7 +9,11 @@ export async function GET(request: Request) {
   const denied = await requireOwner(request);
   if (denied) return denied;
   return assistantResponse(
-    readAssistantAdmin,
+    (actor) =>
+      readAssistantAdmin(
+        actor,
+        new URL(request.url).searchParams.get("basis") === "live",
+      ),
     "Could not load Assistant settings. Refresh the page to try again.",
   );
 }

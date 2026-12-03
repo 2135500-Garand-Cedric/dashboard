@@ -27,7 +27,7 @@ export function accountAccessStamp(user: {
 
 export async function assertWriteAccess(
   db: Prisma.TransactionClient,
-  capability: Capability,
+  capability: Capability | readonly Capability[],
   actor = currentActor(),
 ) {
   if (!actor?.sessionId) throw new AccessError("Sign in to continue.", 401);
@@ -79,10 +79,15 @@ export async function assertWriteAccess(
     throw new AccessError("Your session is no longer available.", 401);
   const user = session.user;
   const owner = user.id === OWNER_DATABASE_USER_ID && user.role === "OWNER";
+  const requested = typeof capability === "string" ? [capability] : capability;
+  const granted = owner ? CAPABILITIES : effectivePermissions(user.accessRole);
   if (
-    !(CAPABILITIES as readonly string[]).includes(capability) ||
-    (!owner && !effectivePermissions(user.accessRole).includes(capability)) ||
-    (capability.startsWith("japanese.") && !user.initialization)
+    !requested.length ||
+    requested.some(
+      (key) =>
+        !(granted as readonly string[]).includes(key) ||
+        (key.startsWith("japanese.") && !user.initialization),
+    )
   )
     throw new AccessError(
       "Your access changed. Reload the page before continuing.",

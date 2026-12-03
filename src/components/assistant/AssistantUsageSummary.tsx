@@ -22,6 +22,8 @@ export default function AssistantUsageSummary({
 }) {
   const [metric, setMetric] = useState<"attempts" | "cost">("attempts");
   const showingCost = metric === "cost";
+  const live = usage.basis === "live";
+  const digits = live ? 9 : 8;
   const limit = Number(usage.limitUsd);
   const settled = Number(usage.settledUsd);
   const reserved = Number(usage.reservedUsd);
@@ -58,7 +60,11 @@ export default function AssistantUsageSummary({
       <section className="card min-w-0 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 className="text-lg font-semibold">Synthetic monthly budget</h2>
+            <h2 className="text-lg font-semibold">
+              {live
+                ? "Estimated API cost and budget"
+                : "Synthetic monthly budget"}
+            </h2>
             <p className="text-sm text-foreground/65">
               {usage.month} UTC · USD
             </p>
@@ -102,8 +108,9 @@ export default function AssistantUsageSummary({
           <div>
             <h2 className="text-lg font-semibold">Daily activity</h2>
             <p className="text-sm text-foreground/65">
-              {usage.attempts} attempts · {usage.failed} failed ·{" "}
-              {usage.unknown} unresolved
+              {usage.requests ?? usage.attempts} requests · {usage.attempts}{" "}
+              attempts · {usage.failed} failed · {usage.unknown} unresolved
+              {live && ` · ${usage.pending ?? 0} reserved slots`}
             </p>
           </div>
           {usage.attempts > 0 && (
@@ -138,7 +145,9 @@ export default function AssistantUsageSummary({
           </p>
         ) : showingCost && settled === 0 ? (
           <p className="rounded-lg border border-dashed border-card-border p-4 text-sm text-foreground/65">
-            No synthetic costs have settled this month.
+            {live
+              ? "No estimated API costs have settled this month."
+              : "No synthetic costs have settled this month."}
           </p>
         ) : (
           <div className="h-52 min-w-0 sm:h-64">
@@ -148,7 +157,9 @@ export default function AssistantUsageSummary({
                 accessibilityLayer
                 aria-label={
                   showingCost
-                    ? "Daily synthetic settled cost in USD"
+                    ? live
+                      ? "Daily estimated API cost in USD"
+                      : "Daily synthetic settled cost in USD"
                     : "Daily request attempts"
                 }
                 margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
@@ -168,7 +179,7 @@ export default function AssistantUsageSummary({
                   allowDecimals={showingCost}
                   tickFormatter={(value: number) =>
                     showingCost
-                      ? `$${value.toFixed(8).replace(/0+$/, "").replace(/\.$/, "")}`
+                      ? `$${value.toFixed(digits).replace(/0+$/, "").replace(/\.$/, "")}`
                       : String(value)
                   }
                   tick={{ fill: "var(--foreground)", fontSize: 11 }}
@@ -176,7 +187,7 @@ export default function AssistantUsageSummary({
                 <Tooltip
                   labelFormatter={(day) => tooltipDate(Number(day))}
                   formatter={(value) =>
-                    showingCost ? `$${Number(value).toFixed(8)}` : value
+                    showingCost ? `$${Number(value).toFixed(digits)}` : value
                   }
                   contentStyle={{
                     color: "var(--foreground)",
@@ -189,7 +200,11 @@ export default function AssistantUsageSummary({
                 <Bar
                   dataKey={metric}
                   name={
-                    showingCost ? "Synthetic settled cost (USD)" : "Attempts"
+                    showingCost
+                      ? live
+                        ? "Estimated API cost (USD)"
+                        : "Synthetic settled cost (USD)"
+                      : "Attempts"
                   }
                   fill={showingCost ? "#0d9488" : "#3b82f6"}
                   radius={[4, 4, 0, 0]}
@@ -232,6 +247,41 @@ export default function AssistantUsageSummary({
           </details>
         )}
       </section>
+      {!!usage.byModel?.length && (
+        <section className="card min-w-0 space-y-3">
+          <h2 className="text-lg font-semibold">
+            {live
+              ? "API usage by model and feature"
+              : "Synthetic use by model and feature"}
+          </h2>
+          <ul className="divide-y divide-card-border">
+            {usage.byModel.map((row) => (
+              <li
+                key={`${row.model}:${row.feature}`}
+                className="flex flex-wrap items-center justify-between gap-2 py-3"
+              >
+                <div>
+                  <p className="font-medium">
+                    {row.model} ·{" "}
+                    <span className="capitalize">{row.feature}</span>
+                  </p>
+                  <p className="text-sm text-foreground/65">
+                    {row.attempts.toLocaleString()}{" "}
+                    {row.attempts === 1 ? "attempt" : "attempts"} ·{" "}
+                    {row.inputTokens.toLocaleString()} input /{" "}
+                    {row.outputTokens.toLocaleString()} output tokens
+                    {live &&
+                      ` · ${row.cachedInputTokens ?? 0} cached / ${row.cacheWriteInputTokens ?? 0} cache writes`}
+                  </p>
+                </div>
+                <p className="font-mono text-sm tabular-nums">
+                  ${row.settledUsd} USD
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

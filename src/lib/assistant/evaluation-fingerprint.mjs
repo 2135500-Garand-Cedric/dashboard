@@ -1,0 +1,29 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+export function assistantEvaluationFingerprint(root = process.cwd()) {
+  const paths = [
+    "src/lib/ai/openai.ts",
+    "src/lib/ai/provider.ts",
+    "src/lib/assistant/live.ts",
+    "src/lib/assistant/read-tools.ts",
+    "src/lib/assistant/live-metering.ts",
+    "src/lib/work-management/dates.ts",
+    "src/lib/work-management/date-format.ts",
+    "tests/helpers/assistant-eval-fixtures.mjs",
+  ];
+  const hash = createHash("sha256");
+  for (const path of paths) {
+    hash
+      .update(path)
+      .update("\0")
+      .update(readFileSync(resolve(root, path)))
+      .update("\0");
+  }
+  const lock = JSON.parse(
+    readFileSync(resolve(root, "package-lock.json"), "utf8"),
+  );
+  hash.update(lock.packages["node_modules/openai"].version);
+  return hash.digest("hex");
+}

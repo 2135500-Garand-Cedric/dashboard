@@ -51,3 +51,6 @@ next-env.d.ts
 # Database backups
 backups/
 *.dump
+
+# Local Assistant evaluation artifact
+assistant-evaluation.json

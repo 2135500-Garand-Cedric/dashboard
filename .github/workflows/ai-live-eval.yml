@@ -1,0 +1,62 @@
+name: Evaluate live Assistant
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_paid_evaluation:
+        description: Allow up to 50 calls and USD 0.50 using synthetic records
+        required: true
+        type: boolean
+        default: false
+      include_synthetic_replies:
+        description: Include synthetic replies in the downloadable review artifact
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_paid_evaluation
+    environment: assistant-live-evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: node:22-bookworm
+    services:
+      work-db:
+        image: postgres:15
+        env:
+          POSTGRES_USER: work_test
+          POSTGRES_PASSWORD: work_test_local_only
+          POSTGRES_DB: work_test
+        options: >-
+          --health-cmd "pg_isready -U work_test -d work_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://work_test:work_test_local_only@work-db:5432/work_test
+      WORK_MANAGEMENT_DISPOSABLE: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare synthetic database
+        run: |
+          npm ci --no-audit --no-fund
+          npx prisma generate
+          npx prisma migrate deploy
+          node tests/helpers/access-test-baseline.mjs
+      - name: Run paid evaluation
+        env:
+          RUN_AI_LIVE_TESTS: "1"
+          ASSISTANT_EVAL_OPENAI_API_KEY: ${{ secrets.ASSISTANT_EVAL_OPENAI_API_KEY }}
+          ASSISTANT_EVAL_KEEP_SYNTHETIC_REPLIES: ${{ inputs.include_synthetic_replies && '1' || '0' }}
+        run: node tests/assistant-live.eval.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: assistant-evaluation
+          path: assistant-evaluation.json
+          if-no-files-found: ignore
+          retention-days: 14

@@ -20,6 +20,12 @@ COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/src/generated/prisma ./src/generated/prisma
+# The owner pilot checks the reviewed evaluation against the built source.
+COPY --from=builder /app/src/lib/assistant ./src/lib/assistant
+COPY --from=builder /app/src/lib/ai ./src/lib/ai
+COPY --from=builder /app/src/lib/work-management/dates.ts ./src/lib/work-management/dates.ts
+COPY --from=builder /app/src/lib/work-management/date-format.ts ./src/lib/work-management/date-format.ts
+COPY --from=builder /app/tests/helpers/assistant-eval-fixtures.mjs ./tests/helpers/assistant-eval-fixtures.mjs
 COPY --from=builder /app/src/lib/notifications ./src/lib/notifications
 COPY --from=builder /app/src/lib/email ./src/lib/email
 COPY --from=builder /app/src/lib/audit ./src/lib/audit

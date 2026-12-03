@@ -25,10 +25,26 @@ export type AssistantRequestView = {
     | "RECONCILED";
   message: string;
   retryable: boolean;
+  sources?: AssistantSourceLink[];
+};
+
+export type AssistantSourceLink = {
+  reference: string;
+  title: string;
+  href: string;
+};
+export type AssistantLiveTurnView = {
+  key: string;
+  prompt: string;
+  answer: string;
+  sources: AssistantSourceLink[];
 };
 
 export type AssistantUsage = {
   month: string;
+  basis?: "live" | "synthetic";
+  requests?: number;
+  pending?: number;
   attempts: number;
   failed: number;
   unknown: number;
@@ -37,6 +53,16 @@ export type AssistantUsage = {
   remainingUsd: string;
   limitUsd: string;
   daily: { day: number; attempts: number; settledUsd: string }[];
+  byModel: {
+    model: string;
+    feature: string;
+    attempts: number;
+    inputTokens: number;
+    outputTokens: number;
+    cachedInputTokens?: number;
+    cacheWriteInputTokens?: number;
+    settledUsd: string;
+  }[];
 };
 
 export type AssistantSettings = {
