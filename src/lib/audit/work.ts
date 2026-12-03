@@ -309,8 +309,11 @@ export async function finishWorkAudit(
       : spec.type === "project"
         ? `PROJECT-${String(id).padStart(4, "0")}`
         : `${spec.label} #${id}`;
-  let beforeState = auditSnapshot(before);
-  const afterState = auditSnapshot(after);
+  const includeTitle = !(assistantProposalId && spec.type === "article");
+  const snapshot = (row: Row | null) =>
+    auditSnapshot(row && !includeTitle ? { ...row, title: undefined } : row);
+  let beforeState = snapshot(before);
+  const afterState = snapshot(after);
   if (value.statusChange && typeof value.statusChange === "object") {
     const change = value.statusChange as { before?: unknown; after?: unknown };
     beforeState ??= {};

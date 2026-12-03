@@ -25,6 +25,7 @@ export default async function AssistantPage() {
       canReadUsage={hasPermission(actor, "assistant.usage.read")}
       owner={owner}
       unavailable={unavailable}
+      knowledge={config.ready && config.sources.includes("knowledge")}
     />
   );
 }

@@ -1,6 +1,7 @@
 # Phase 5 — Knowledge drafting
 
-Status: planned. Implement only when this phase is assigned.
+Phase 5 is implemented for live Chat. Add `knowledge` to the selected sources
+and follow the [reviewed evaluation setup](02-readonly-and-usage.md#prepare-the-owner-live-test).
 Read [the main AI assistant plan](../../AI_ASSISTANT_PLAN.md) first; its security,
 approval, cost, privacy, and testing rules apply throughout.
 
@@ -12,6 +13,19 @@ Phase 3 proposals/approval; existing Knowledge permissions and editor.
 
 Generate an editable troubleshooting/procedure/article draft and optionally link
 it to authorized tasks/projects, preserving Knowledge's existing structure.
+
+Turn on **Knowledge draft mode** in Chat. Supply notes in the message or attach
+an excerpt you select from an article. To revise an existing article, attach the
+exact section from **My articles** and ask to edit it. You can attach published
+snapshots as reference material. Previous Knowledge replies are excluded from
+new model requests, so attach the source again when it is needed.
+
+Open the proposal in the Knowledge editor. Use its Write, Preview or Split
+views, folders, templates and related work controls. For an existing article,
+the editor shows the saved and proposed Markdown and requires the saved
+revision to match. Review edits before clicking **Approve and save**. Proposals
+expire after 24 hours. If an optional link fails, the article remains saved and
+the editor links to it with a warning.
 
 ## Implementation scope
 

@@ -11,8 +11,10 @@ import {
   MAX_MESSAGE_LENGTH,
   type AssistantLiveTurnView,
   type AssistantRequestView,
+  type KnowledgeSelection,
 } from "@/lib/assistant/contracts";
 import AssistantProposals from "./AssistantProposals";
+import AssistantKnowledgeSource from "./AssistantKnowledgeSource";
 import { AssistantFetchError, assistantFetch } from "./client";
 
 type Pending = {
@@ -20,16 +22,22 @@ type Pending = {
   prompt: string;
   result?: AssistantRequestView;
   missing?: boolean;
+  mode?: "knowledge";
+  selection?: KnowledgeSelection;
 };
 
 export default function AssistantLiveChat({
   unavailable,
+  knowledge,
 }: {
   unavailable: string | null;
+  knowledge: boolean;
 }) {
   const [turns, setTurns] = useState<AssistantLiveTurnView[]>([]);
   const [pending, setPending] = useState<Pending>();
   const [draft, setDraft] = useState("");
+  const [knowledgeMode, setKnowledgeMode] = useState(false);
+  const [selection, setSelection] = useState<KnowledgeSelection>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(true);
@@ -96,7 +104,12 @@ export default function AssistantLiveChat({
     try {
       const result = await assistantFetch<AssistantRequestView>("/live", {
         method: "POST",
-        body: JSON.stringify({ key: turn.key, message: turn.prompt }),
+        body: JSON.stringify({
+          key: turn.key,
+          message: turn.prompt,
+          mode: turn.mode,
+          selection: turn.selection,
+        }),
       });
       remember(turn, result);
     } catch (failure) {
@@ -112,6 +125,7 @@ export default function AssistantLiveChat({
       ) {
         setPending(undefined);
         setDraft(turn.prompt);
+        setSelection(turn.selection);
       }
     } finally {
       setBusy(false);
@@ -128,8 +142,13 @@ export default function AssistantLiveChat({
       (pending && (!pending.result || pending.result.status === "PENDING"))
     )
       return;
-    const turn = { key: crypto.randomUUID(), prompt: draft.trim() };
+    const turn: Pending = {
+      key: crypto.randomUUID(),
+      prompt: draft.trim(),
+      ...(knowledge && knowledgeMode ? { mode: "knowledge", selection } : {}),
+    };
     setDraft("");
+    setSelection(undefined);
     void send(turn);
   }
 
@@ -252,9 +271,7 @@ export default function AssistantLiveChat({
               type="button"
               className={secondaryButton}
               disabled={!!unavailable || busy}
-              onClick={() =>
-                void send({ key: pending.key, prompt: pending.prompt })
-              }
+              onClick={() => void send(pending)}
             >
               Resend same request
             </button>
@@ -266,11 +283,33 @@ export default function AssistantLiveChat({
               disabled={!!unavailable || busy}
               onClick={() => {
                 setDraft(pending.prompt);
+                setKnowledgeMode(pending.mode === "knowledge");
+                setSelection(pending.selection);
                 setPending(undefined);
               }}
             >
               Edit and retry
             </button>
+          )}
+        </div>
+      )}
+      {knowledge && (
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={knowledgeMode}
+              disabled={!!unavailable || busy || !!waiting}
+              onChange={(event) => setKnowledgeMode(event.target.checked)}
+            />
+            Knowledge draft mode
+          </label>
+          {knowledgeMode && (
+            <AssistantKnowledgeSource
+              disabled={!!unavailable || busy || !!waiting}
+              selection={selection}
+              onSelect={setSelection}
+            />
           )}
         </div>
       )}

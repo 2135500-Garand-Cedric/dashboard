@@ -26,6 +26,8 @@ import { TemplatePicker } from "./Templates";
 import { InlineImages } from "./InlineImages";
 import ArticlePicker from "./ArticlePicker";
 import Markdown from "./Markdown";
+import { assistantFetch } from "@/components/assistant/client";
+import type { AssistantProposalView } from "@/lib/assistant/contracts";
 import {
   button,
   primary,
@@ -64,16 +66,68 @@ export type EditableArticle = {
 };
 const drafts = new Map<string, ArticleDraft>();
 export default function ArticleEditor({ id }: { id?: number }) {
+  const proposalId = useSearchParams().get("assistantProposal");
+  if (proposalId)
+    return /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(
+      proposalId,
+    ) ? (
+      <AssistantEditor id={id} proposalId={proposalId} />
+    ) : (
+      <p role="alert">Choose a valid Knowledge proposal.</p>
+    );
   return id ? <ExistingEditor id={id} /> : <Editor />;
 }
-function ExistingEditor({ id }: { id: number }) {
+function AssistantEditor({
+  id,
+  proposalId,
+}: {
+  id?: number;
+  proposalId: string;
+}) {
+  const { data, error, reload } = useKnowledgeRead<AssistantProposalView>(
+    `/api/assistant/proposals/${proposalId}`,
+  );
+  if (!data) return <ReadState error={error} retry={reload} />;
+  if (
+    id
+      ? data.target?.href !== `/knowledge/${id}`
+      : data.kind !== "knowledge-create"
+  )
+    return <p role="alert">This proposal belongs to a different editor.</p>;
+  if (data.status !== "PENDING" && data.status !== "UNKNOWN")
+    return data.resultHref ? (
+      <div className="space-y-2">
+        {data.error && <p role="alert">{data.error}</p>}
+        <Link className="text-accent underline" href={data.resultHref}>
+          Open saved article
+        </Link>
+      </div>
+    ) : (
+      <p role="status">This proposal is {data.status.toLowerCase()}.</p>
+    );
+  if (id) return <ExistingEditor key={proposalId} id={id} assistant={data} />;
+  return <Editor key={proposalId} assistant={data} />;
+}
+function ExistingEditor({
+  id,
+  assistant,
+}: {
+  id: number;
+  assistant?: AssistantProposalView;
+}) {
   const { data, error, reload } = useKnowledgeRead<EditableArticle>(
     `/api/knowledge/${id}`,
   );
   if (!data) return <ReadState error={error} retry={reload} />;
-  return <Editor key={id} existing={data} />;
+  return <Editor key={id} existing={data} assistant={assistant} />;
 }
-function Editor({ existing }: { existing?: EditableArticle }) {
+function Editor({
+  existing,
+  assistant,
+}: {
+  existing?: EditableArticle;
+  assistant?: AssistantProposalView;
+}) {
   const params = useSearchParams(),
     router = useRouter(),
     { showMessage } = useSnackbar();
@@ -88,9 +142,11 @@ function Editor({ existing }: { existing?: EditableArticle }) {
     !existing && /^\d+$/.test(params.get("projectId") || "")
       ? Number(params.get("projectId"))
       : undefined;
-  const key = existing
-    ? `article:${existing.id}`
-    : `new:${taskId || ""}:${projectId || ""}:${params.get("folder") || ""}${returnTo ? ":dashboard" : ""}`;
+  const key = assistant
+    ? `assistant:${assistant.id}`
+    : existing
+      ? `article:${existing.id}`
+      : `new:${taskId || ""}:${projectId || ""}:${params.get("folder") || ""}${returnTo ? ":dashboard" : ""}`;
   const initial: ArticleDraft = existing
     ? {
         relatedWork: [],
@@ -137,12 +193,35 @@ function Editor({ existing }: { existing?: EditableArticle }) {
         pinned: false,
         archived: false,
       };
+  if (assistant) {
+    for (const field of ["title", "summary", "body", "type", "tags"] as const) {
+      const value = assistant.values[field];
+      if (typeof value === "string") initial[field] = value;
+    }
+    initial.folderId =
+      typeof assistant.values.folderId === "number"
+        ? assistant.values.folderId
+        : null;
+    initial.relatedWork = (["task", "project"] as const).flatMap((kind) => {
+      const id = assistant.values[`${kind}Id`];
+      return typeof id === "number"
+        ? [
+            {
+              kind,
+              id,
+              title: String(assistant.after[`${kind}Id`] ?? `${kind} #${id}`),
+            },
+          ]
+        : [];
+    });
+  }
   const baseline = useRef(JSON.stringify(initial));
   const [draft, setDraft] = useState<ArticleDraft>(() => ({
       ...initial,
       ...drafts.get(key),
     })),
-    [mode, setMode] = useState("write"),
+    [mode, setMode] = useState(assistant ? "split" : "write"),
+    [proposal, setProposal] = useState(assistant),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [picker, setPicker] = useState(false),
@@ -231,6 +310,61 @@ function Editor({ existing }: { existing?: EditableArticle }) {
     setError("");
     try {
       const { relatedWork, imageDraftId, ...content } = draft;
+      if (proposal) {
+        const review = dirty && proposal.status === "PENDING";
+        const next = await assistantFetch<AssistantProposalView>(
+          `/proposals/${proposal.id}`,
+          {
+            method: review ? "PUT" : "POST",
+            body: JSON.stringify(
+              review
+                ? {
+                    action: "edit",
+                    version: proposal.version,
+                    values: {
+                      folderId: content.folderId,
+                      title: content.title,
+                      summary: content.summary,
+                      body: content.body,
+                      type: content.type,
+                      tags: content.tags,
+                      taskId:
+                        relatedWork.find(({ kind }) => kind === "task")?.id ??
+                        null,
+                      projectId:
+                        relatedWork.find(({ kind }) => kind === "project")
+                          ?.id ?? null,
+                    },
+                  }
+                : { action: "approve", version: proposal.version },
+            ),
+          },
+        );
+        setProposal(next);
+        if (next.status === "PENDING") {
+          baseline.current = JSON.stringify(draft);
+          drafts.delete(key);
+          showMessage(
+            "Preview updated. Review the exact changes before approving.",
+          );
+          return;
+        }
+        if (next.status !== "APPLIED" || !next.resultHref) {
+          setError(
+            next.error ?? `This proposal is ${next.status.toLowerCase()}.`,
+          );
+          return;
+        }
+        saved.current = true;
+        baseline.current = JSON.stringify(draft);
+        drafts.delete(key);
+        if (next.error) setError(next.error);
+        else {
+          showMessage("Article saved.");
+          router.push(next.resultHref);
+        }
+        return;
+      }
       const result = await writer.current<{ id: number }>(
         existing ? `/api/knowledge/${existing.id}` : "/api/knowledge",
         existing ? "PATCH" : "POST",
@@ -271,16 +405,22 @@ function Editor({ existing }: { existing?: EditableArticle }) {
         <div className="flex flex-wrap items-center gap-3">
           <Link
             href={
-              existing
-                ? `/knowledge/${existing.id}`
-                : (returnTo ?? "/knowledge")
+              assistant
+                ? "/assistant"
+                : existing
+                  ? `/knowledge/${existing.id}`
+                  : (returnTo ?? "/knowledge")
             }
             className={button}
           >
             ← Back
           </Link>
           <h1 className="text-2xl font-bold">
-            {existing ? "Edit article" : "New article"}
+            {assistant
+              ? "Review Assistant article draft"
+              : existing
+                ? "Edit article"
+                : "New article"}
           </h1>
         </div>
         <div className="flex items-center gap-3">
@@ -291,13 +431,23 @@ function Editor({ existing }: { existing?: EditableArticle }) {
                 ? "Unsaved changes"
                 : "No unsaved changes"}
           </span>
-          <Can capability="knowledge.update">
+          <Can capability={existing ? "knowledge.update" : "knowledge.create"}>
             <button
               className={primary}
               onClick={save}
-              disabled={busy || !draft.title.trim()}
+              disabled={
+                busy ||
+                !draft.title.trim() ||
+                (proposal && !["PENDING", "UNKNOWN"].includes(proposal.status))
+              }
             >
-              Save article
+              {proposal
+                ? proposal.status === "UNKNOWN"
+                  ? "Verify and retry approval"
+                  : dirty
+                    ? "Review changes"
+                    : "Approve and save"
+                : "Save article"}
             </button>
           </Can>
         </div>
@@ -308,7 +458,12 @@ function Editor({ existing }: { existing?: EditableArticle }) {
           className="rounded-lg border border-rose-500/40 p-3 text-rose-400"
         >
           {error}
-          {existing && (
+          {proposal?.resultHref && (
+            <Link className="ml-3 underline" href={proposal.resultHref}>
+              Open saved article
+            </Link>
+          )}
+          {existing && !proposal && (
             <button
               className={`${button} ml-3`}
               onClick={async () => {
@@ -333,7 +488,18 @@ function Editor({ existing }: { existing?: EditableArticle }) {
           )}
         </div>
       )}
-      <fieldset disabled={busy} className="space-y-4">
+      {assistant?.kind === "knowledge-update" && (
+        <AssistantArticleDiff
+          before={assistant.before}
+          after={
+            proposal?.status === "PENDING" ? proposal.after : assistant.after
+          }
+        />
+      )}
+      <fieldset
+        disabled={busy || (proposal != null && proposal.status !== "PENDING")}
+        className="space-y-4"
+      >
         <div className={`${card} grid gap-4 lg:grid-cols-[2fr_1fr]`}>
           <div className="space-y-3">
             <label className="block">
@@ -385,31 +551,35 @@ function Editor({ existing }: { existing?: EditableArticle }) {
                 onChange={(event) => change({ tags: event.target.value })}
               />
             </label>
-            <div className="flex flex-wrap gap-4">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={draft.pinned}
-                  onChange={(event) => change({ pinned: event.target.checked })}
-                />{" "}
-                Pinned
-              </label>
-              {existing && (
+            {!assistant && (
+              <div className="flex flex-wrap gap-4">
                 <label>
                   <input
                     type="checkbox"
-                    checked={draft.archived}
+                    checked={draft.pinned}
                     onChange={(event) =>
-                      change({ archived: event.target.checked })
+                      change({ pinned: event.target.checked })
                     }
                   />{" "}
-                  Archived
+                  Pinned
                 </label>
-              )}
-            </div>
+                {existing && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={draft.archived}
+                      onChange={(event) =>
+                        change({ archived: event.target.checked })
+                      }
+                    />{" "}
+                    Archived
+                  </label>
+                )}
+              </div>
+            )}
           </div>
         </div>
-        {!existing && (
+        {(!existing || assistant) && (
           <section className={card} aria-label="Related work">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-semibold">Related tasks & projects</h2>
@@ -487,13 +657,15 @@ function Editor({ existing }: { existing?: EditableArticle }) {
             >
               Templates
             </button>
-            <button
-              type="button"
-              className={button}
-              onClick={() => setImageOpen(true)}
-            >
-              Insert image
-            </button>
+            {!assistant && (
+              <button
+                type="button"
+                className={button}
+                onClick={() => setImageOpen(true)}
+              >
+                Insert image
+              </button>
+            )}
             <button
               type="button"
               className={button}
@@ -569,7 +741,12 @@ function Editor({ existing }: { existing?: EditableArticle }) {
                 )
               )
                 change({
-                  relatedWork: [...draft.relatedWork, { kind, id, title }],
+                  relatedWork: [
+                    ...draft.relatedWork.filter(
+                      (row) => !assistant || row.kind !== kind,
+                    ),
+                    { kind, id, title },
+                  ],
                 });
               setWorkOpen(false);
             }}
@@ -661,6 +838,79 @@ function Editor({ existing }: { existing?: EditableArticle }) {
     </div>
   );
 }
+function AssistantArticleDiff({
+  before,
+  after,
+}: Pick<AssistantProposalView, "before" | "after">) {
+  const original = String(before.body ?? "").split("\n");
+  const proposed = String(after.body ?? "").split("\n");
+  let start = 0;
+  while (
+    start < original.length &&
+    start < proposed.length &&
+    original[start] === proposed[start]
+  )
+    start++;
+  let removedEnd = original.length,
+    addedEnd = proposed.length;
+  while (
+    removedEnd > start &&
+    addedEnd > start &&
+    original[removedEnd - 1] === proposed[addedEnd - 1]
+  ) {
+    removedEnd--;
+    addedEnd--;
+  }
+  const labels = {
+    title: "Title",
+    summary: "Summary",
+    type: "Type",
+    tags: "Tags",
+    folderId: "Folder",
+  } as const;
+  const fields = (Object.keys(labels) as (keyof typeof labels)[]).filter(
+    (key) => before[key] !== after[key],
+  );
+  return (
+    <details open className={card}>
+      <summary className="cursor-pointer font-semibold">
+        Changes to the saved article
+      </summary>
+      {!!fields.length && (
+        <dl className="mt-3 grid gap-2 text-sm">
+          {fields.map((key) => (
+            <div key={key} className="min-w-0 break-words">
+              <dt className="font-medium">{labels[key]}</dt>
+              <dd>Before · {before[key] ?? "None"}</dd>
+              <dd>Proposed · {after[key] ?? "None"}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {removedEnd > start || addedEnd > start ? (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          {[
+            ["Removed Markdown", original.slice(start, removedEnd).join("\n")],
+            ["Added Markdown", proposed.slice(start, addedEnd).join("\n")],
+          ].map(([label, body]) => (
+            <section
+              className="min-w-0 rounded border border-card-border p-2"
+              key={label}
+            >
+              <h3 className="text-sm font-medium">{label}</h3>
+              <pre className="mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-xs [overflow-wrap:anywhere]">
+                {body || "None"}
+              </pre>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <p className="mt-2 text-sm">Markdown is unchanged.</p>
+      )}
+    </details>
+  );
+}
+
 function NoteSelection({
   taskId,
   onInclude,

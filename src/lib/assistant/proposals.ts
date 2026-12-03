@@ -18,6 +18,7 @@ import { taskMembership } from "@/lib/work-management/project-server";
 import { createNote as createTaskNote } from "@/lib/work-management/supporting";
 import { createNote as createNotepadNote } from "@/lib/notepad/server";
 import { noteText } from "@/lib/notepad/input";
+import { DRAFT_LIFETIME_MS } from "@/lib/knowledge/draft-core";
 import { parseTaskFields } from "@/lib/work-management/task-foundation";
 import { noteInput } from "@/lib/work-management/note-input";
 import {
@@ -34,6 +35,12 @@ import type {
 import { assistantKey } from "./keys";
 import { assertPilot, readPolicy } from "./ledger";
 import {
+  applyKnowledgeProposal,
+  inspectKnowledgeDraft,
+  isKnowledgeProposal,
+  type KnowledgeEdit,
+} from "./knowledge-proposals";
+import {
   applyCalendarProposal,
   inspectCalendarDraft,
   isCalendarProposal,
@@ -45,6 +52,7 @@ export type ProposalDraft = {
   kind: AssistantProposalKind;
   targetId: number | null;
   values: AssistantProposalValues;
+  knowledgeEdit?: KnowledgeEdit;
 };
 type Revisions = {
   task: number | null;
@@ -53,6 +61,7 @@ type Revisions = {
   series?: number;
   linkedTask?: number;
   followUp?: number;
+  article?: number;
 };
 type Stored = {
   targetId: number | null;
@@ -72,6 +81,8 @@ const domainGrants = {
   "task-session": "work.schedule",
   "event-create": "calendar.create",
   "event-update": "calendar.update",
+  "knowledge-create": "knowledge.create",
+  "knowledge-update": "knowledge.update",
   "notepad-create": "notepad.create",
 } satisfies Record<AssistantProposalKind, Capability>;
 const taskFields = [
@@ -89,6 +100,8 @@ const failureMessages: Record<string, string> = {
     "The dashboard rejected this change. Review it or use the record’s regular form.",
   unknown:
     "The save outcome needs verification. Check the status or retry approval with the same proposal.",
+  linksPartial:
+    "Article saved. Some task or project links could not be added. Use Related work on the saved article to add them.",
 };
 
 export function proposalCapability(kind: AssistantProposalKind) {
@@ -147,8 +160,13 @@ async function inspectDraft(
   db: DB,
   actor: Actor,
   draft: ProposalDraft,
+  checkLinks = true,
 ): Promise<{ args: Stored; preview: Preview }> {
   const { kind } = draft;
+  if (isKnowledgeProposal(kind))
+    return withDomainActor(actor, () =>
+      inspectKnowledgeDraft(db, actor, { ...draft, kind }, checkLinks),
+    );
   if (isCalendarProposal(kind))
     return withDomainActor(actor, () =>
       inspectCalendarDraft(db, actor, { ...draft, kind }),
@@ -312,7 +330,6 @@ export async function storeProposals(
   proposals: readonly PreparedProposal[],
 ) {
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + lifetimeMs);
   for (const proposal of proposals) {
     // The live request already holds the shared policy lock. Draft revisions
     // are retained even if a domain record changes before the owner opens them.
@@ -328,7 +345,12 @@ export async function storeProposals(
         accessStamp,
         gateVersion,
         createdAt: now,
-        expiresAt,
+        expiresAt: new Date(
+          now.getTime() +
+            (isKnowledgeProposal(proposal.kind)
+              ? DRAFT_LIFETIME_MS
+              : lifetimeMs),
+        ),
       },
     });
   }
@@ -337,11 +359,14 @@ export async function storeProposals(
 function proposalView(
   row: AssistantProposal,
   now = new Date(),
+  editor = false,
 ): AssistantProposalView {
   const status =
     row.status === "PENDING" && row.expiresAt <= now ? "EXPIRED" : row.status;
   const preview = row.preview as unknown as Preview;
   const saved = row.arguments as unknown as Stored;
+  const knowledgeSummary =
+    isKnowledgeProposal(row.kind as AssistantProposalKind) && !editor;
   return {
     id: row.id,
     version: row.version,
@@ -351,9 +376,9 @@ function proposalView(
     resultHref: row.resultHref,
     error: row.failureCode ? (failureMessages[row.failureCode] ?? null) : null,
     target: preview.target,
-    before: preview.before,
-    after: preview.after,
-    values: saved.values,
+    before: knowledgeSummary ? {} : preview.before,
+    after: knowledgeSummary ? { title: preview.after.title } : preview.after,
+    values: knowledgeSummary ? {} : saved.values,
   };
 }
 
@@ -388,6 +413,7 @@ function sameRevisions(original: Revisions, current: Revisions) {
     "series",
     "linkedTask",
     "followUp",
+    "article",
   ] as const;
   if (keys.some((key) => original[key] !== current[key]))
     throw new AccessError(failureMessages.stale, 409);
@@ -511,15 +537,39 @@ export function listAssistantProposals(actor: Actor) {
   });
 }
 
+export async function readKnowledgeProposal(actor: Actor, key: unknown) {
+  const id = assistantKey(key);
+  return prisma.$transaction(async (db) => {
+    await assertWriteAccess(db, ["assistant.use", "assistant.actions"], actor);
+    const original = await db.assistantProposal.findFirst({
+      where: { userId: actor.id, id },
+    });
+    if (
+      !original ||
+      !isKnowledgeProposal(original.kind as AssistantProposalKind)
+    )
+      throw new AccessError("Knowledge proposal not found.", 404);
+    const latest = await db.assistantProposal.findFirstOrThrow({
+      where: { userId: actor.id, groupId: original.groupId },
+      orderBy: { version: "desc" },
+    });
+    await authorize(db, actor, latest.kind as AssistantProposalKind, latest);
+    await assertWriteAccess(db, "knowledge.read", actor);
+    return proposalView(latest, new Date(), true);
+  });
+}
+
 export async function changeAssistantProposal(
   actor: Actor,
   key: unknown,
   input: unknown,
+  requiredAction?: "edit",
 ) {
   const id = assistantKey(key);
   const body = allowedFields(input, ["action", "version", "values"]);
   if (
     !["approve", "reject", "edit"].includes(String(body.action)) ||
+    (requiredAction && body.action !== requiredAction) ||
     !Number.isInteger(body.version) ||
     (body.action !== "edit" && body.values !== undefined)
   )
@@ -537,6 +587,8 @@ export async function changeAssistantProposal(
         if (row.version !== body.version)
           throw new AccessError("Review the current proposal version.", 409);
         const kind = row.kind as AssistantProposalKind;
+        if (requiredAction && !isKnowledgeProposal(kind))
+          throw new AccessError("Choose a Knowledge proposal.", 400);
         await authorize(db, actor, kind, row);
         if (row.status !== "PENDING" && row.status !== "UNKNOWN")
           return proposalView(row);
@@ -549,11 +601,16 @@ export async function changeAssistantProposal(
         if (row.expiresAt <= new Date())
           return settleStatus(db, row, "EXPIRED");
         if (body.action === "edit") {
-          const original = await inspectDraft(db, actor, {
-            kind,
-            targetId: saved.targetId,
-            values: saved.values,
-          });
+          const original = await inspectDraft(
+            db,
+            actor,
+            {
+              kind,
+              targetId: saved.targetId,
+              values: saved.values,
+            },
+            false,
+          );
           sameRevisions(saved.revisions, original.args.revisions);
           const { args, preview } = await inspectDraft(db, actor, {
             kind,
@@ -576,19 +633,50 @@ export async function changeAssistantProposal(
                 expiresAt: row.expiresAt,
               },
             }),
+            new Date(),
+            isKnowledgeProposal(kind),
           );
         }
 
         // The domain receipt and the proposal commit together. After a lost
         // HTTP response, a repeat approval returns the saved result.
         applying = true;
-        const reviewed = await inspectDraft(db, actor, {
-          kind,
-          targetId: saved.targetId,
-          values: saved.values,
-        });
+        const reviewed = await inspectDraft(
+          db,
+          actor,
+          {
+            kind,
+            targetId: saved.targetId,
+            values: saved.values,
+          },
+          false,
+        );
         sameRevisions(saved.revisions, reviewed.args.revisions);
         await settleStatus(db, row, "APPLYING");
+        if (isKnowledgeProposal(kind)) {
+          const result = await withDomainActor(actor, () =>
+            applyKnowledgeProposal(
+              db,
+              actor,
+              saved.targetId,
+              saved.values,
+              {
+                transaction: db,
+                requestKey: row.id,
+                assistantProposalId: row.id,
+                revision: saved.revisions.article,
+              },
+              (name) => secondaryCommandKey(row.id, `knowledge-link-${name}`),
+            ),
+          );
+          return settleStatus(
+            db,
+            row,
+            "APPLIED",
+            result.href,
+            result.failureCode,
+          );
+        }
         const href = await apply(db, actor, row, saved);
         return settleStatus(db, row, "APPLIED", href);
       },

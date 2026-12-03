@@ -9,6 +9,14 @@ export function assistantEvaluationFingerprint(root = process.cwd()) {
     "src/lib/assistant/live.ts",
     "src/lib/assistant/action-tools.ts",
     "src/lib/assistant/calendar-proposals.ts",
+    "src/lib/assistant/knowledge-proposals.ts",
+    "src/lib/assistant/knowledge-sources.ts",
+    "src/lib/knowledge/input.ts",
+    "src/lib/knowledge/draft-core.ts",
+    "src/lib/knowledge/folders.ts",
+    "src/lib/knowledge/markdown.ts",
+    "src/lib/knowledge/publications.ts",
+    "src/lib/knowledge/server.ts",
     "src/lib/assistant/proposals.ts",
     "src/lib/work-management/task-foundation.ts",
     "src/lib/work-management/note-input.ts",
@@ -44,5 +52,6 @@ export function assistantEvaluationFingerprint(root = process.cwd()) {
   );
   hash.update(lock.packages["node_modules/openai"].version);
   hash.update(lock.packages["node_modules/date-holidays"].version);
+  hash.update(lock.packages["node_modules/markdown-it"].version);
   return hash.digest("hex");
 }

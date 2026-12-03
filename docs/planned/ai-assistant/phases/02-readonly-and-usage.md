@@ -28,7 +28,7 @@ settings. The Calendar app and worker continue to prepare future occurrences.
    dedicated evaluation key, and `ASSISTANT_EVAL_KEEP_SYNTHETIC_REPLIES=1`. The
    local report is written to ignored `assistant-evaluation.json`.
 4. After a passing review, set `ASSISTANT_LIVE_ENABLED=true`, `ASSISTANT_LIVE_SOURCES` to a comma-separated
-   selection from `tasks,projects,calendar,notepad`, and
+   selection from `tasks,projects,calendar,notepad,knowledge`, and
    `ASSISTANT_EVALUATION_FINGERPRINT` to the artifact fingerprint. Set
    `OPENAI_API_KEY` server-side to the development-project chat key. Recreate
    the development app container to pick up the settings. Turn on **Enable live

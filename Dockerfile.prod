@@ -23,6 +23,7 @@ COPY --from=builder /app/src/generated/prisma ./src/generated/prisma
 # The owner pilot checks the reviewed evaluation against the built source.
 COPY --from=builder /app/src/lib/assistant ./src/lib/assistant
 COPY --from=builder /app/src/lib/ai ./src/lib/ai
+COPY --from=builder /app/src/lib/knowledge ./src/lib/knowledge
 COPY --from=builder /app/src/lib/birthday-server.ts /app/src/lib/calendar-annual.ts /app/src/lib/holiday-server.ts /app/src/lib/holidays.ts ./src/lib/
 COPY --from=builder /app/src/lib/notepad/input.ts ./src/lib/notepad/input.ts
 COPY --from=builder /app/src/lib/work-management/task-foundation.ts ./src/lib/work-management/task-foundation.ts

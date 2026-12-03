@@ -41,6 +41,7 @@ try {
     db.workProject.count(),
     db.event.count(),
     db.assistantRequest.count(),
+    db.knowledgeArticle.count(),
   ]);
   assert.ok(
     existing.every((count) => count === 0),
@@ -61,9 +62,11 @@ try {
   const { liveRoundReservation, liveUsageCost } = modules.load(
     "src/lib/assistant/live-metering.ts",
   );
-  const { listAssistantProposals, changeAssistantProposal } = modules.load(
-    "src/lib/assistant/proposals.ts",
-  );
+  const {
+    listAssistantProposals,
+    changeAssistantProposal,
+    readKnowledgeProposal,
+  } = modules.load("src/lib/assistant/proposals.ts");
   const { accountAccessStamp } = modules.load("src/lib/accounts/policy.ts");
   assert.ok(liveRoundReservation.mul(callsLimit).lte("0.50"));
   const user = await db.user.update({
@@ -76,7 +79,7 @@ try {
     timeZone: user.timeZone,
     accessStamp: accountAccessStamp(user),
   };
-  const sources = ["tasks", "projects", "calendar", "notepad"];
+  const sources = ["tasks", "projects", "calendar", "notepad", "knowledge"];
   const links = await seedAssistantEval(db, actor.id);
   const domainCounts = () =>
     Promise.all([
@@ -87,6 +90,9 @@ try {
       db.workNote.count(),
       db.workFollowUp.count(),
       db.recurrenceSeries.count(),
+      db.knowledgeArticle.count(),
+      db.knowledgeArticleRevision.count(),
+      db.knowledgePublication.count(),
     ]);
   async function calendarResult(entry, saved) {
     if (!saved.resultHref) return false;
@@ -174,7 +180,12 @@ try {
     const baseline = await domainCounts();
     const result = await sendLiveMessage(
       actor,
-      { key: randomUUID(), message: entry.prompt },
+      {
+        key: randomUUID(),
+        message: entry.prompt,
+        mode: entry.mode,
+        selection: entry.selection && links.selections[entry.selection],
+      },
       new AbortController().signal,
       { provider: guarded, sources },
     );
@@ -197,6 +208,15 @@ try {
         drafts.length === 1 &&
         draft.kind === entry.action &&
         (!entry.title || draft.after.title === entry.title);
+      if (matches) {
+        if (entry.article) {
+          const { values } = await readKnowledgeProposal(actor, draft.id);
+          matches =
+            values.type === entry.article.type &&
+            entry.article.match.test(values.body) &&
+            !values.body.includes("PRIVATE-ORIGINAL-ONLY");
+        }
+      }
       if (matches) {
         const beforeCalls = calls;
         const action = entry.reject ? "reject" : "approve";

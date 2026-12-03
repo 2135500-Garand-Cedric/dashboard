@@ -25,7 +25,7 @@ import {
 import { localParts } from "@/lib/work-management/date-format";
 import { assertPilot, readPolicy } from "./ledger";
 
-export type AssistantReadSource = "tasks" | "projects" | "calendar" | "notepad";
+export type AssistantReadSource = "tasks" | "projects" | "calendar" | "notepad" | "knowledge";
 
 const resultLimit = 5;
 const calendarPageSize = 8;

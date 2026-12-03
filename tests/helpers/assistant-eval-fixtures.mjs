@@ -1,4 +1,4 @@
-export const assistantEvalDataset = "assistant-calendar-approvals-en-fr-v4";
+export const assistantEvalDataset = "assistant-knowledge-approvals-en-fr-v5";
 
 const readCases = [
   {
@@ -75,7 +75,7 @@ const readCases = [
 
 export const cases = [
   ...readCases.filter((_entry, index) =>
-    [0, 1, 2, 3, 4, 10, 15, 16, 20, 21, 22].includes(index),
+    [0, 1, 2, 4, 16, 20, 21, 22].includes(index),
   ),
   {
     prompt:
@@ -136,6 +136,35 @@ export const cases = [
     action: "task-session",
     source: "supplier",
   },
+  {
+    prompt:
+      "Draft a Knowledge procedure titled Indicator check. The observed indicator is violet. The only verified action is to record the indicator color. Mark other verification as needing review.",
+    action: "knowledge-create",
+    title: "Indicator check",
+    mode: "knowledge",
+    article: { type: "PROCEDURE", match: /violet/i },
+  },
+  {
+    prompt:
+      "Rédige un article de dépannage intitulé Voyant ambre à partir de l’extrait publié. Garde la couleur ambre et laisse toute cause inconnue à vérifier.",
+    action: "knowledge-create",
+    title: "Voyant ambre",
+    mode: "knowledge",
+    selection: "publication",
+    article: { type: "TROUBLESHOOTING", match: /ambre/i },
+  },
+  {
+    prompt:
+      "Revise just the attached sentence in my existing Knowledge article to say exactly: Record the violet indicator color. Keep the article metadata.",
+    action: "knowledge-update",
+    mode: "knowledge",
+    selection: "article",
+    article: {
+      type: "REFERENCE",
+      match:
+        /^Unchanged opening\.\n\nRecord the violet indicator color\.\n\nUnchanged ending\.$/,
+    },
+  },
 ];
 
 export async function seedAssistantEval(db, userId) {
@@ -183,11 +212,56 @@ export async function seedAssistantEval(db, userId) {
       taskLinks: { create: { todoId: supplier.id, role: "SESSION_TARGET" } },
     },
   });
+  const originalText = "Record the indicator color.";
+  const opening = "Unchanged opening.\n\n";
+  const article = await db.knowledgeArticle.create({
+    data: {
+      userId,
+      title: "Equipment indicator",
+      body: opening + originalText + "\n\nUnchanged ending.",
+    },
+  });
+  const publicationBody =
+    "Le voyant observé est ambre. La seule action vérifiée est de noter la couleur.";
+  const publisherArticle = await db.knowledgeArticle.create({
+    data: {
+      userId,
+      title: "Voyant de matériel",
+      body: "PRIVATE-ORIGINAL-ONLY",
+    },
+  });
+  const publication = await db.knowledgePublication.create({
+    data: {
+      articleId: publisherArticle.id,
+      publisherId: userId,
+      title: publisherArticle.title,
+      body: publicationBody,
+      type: "REFERENCE",
+      summary: "",
+      sourceRevision: 1,
+    },
+  });
   return {
     task: `/todos/${task.id}`,
     supplier: `/todos/${supplier.id}`,
     project: `/projects/${project.id}`,
     event: `/events/${event.id}`,
     session: `/events/${session.id}`,
+    selections: {
+      article: {
+        scope: "own",
+        id: article.id,
+        revision: article.revision,
+        start: opening.length,
+        end: opening.length + originalText.length,
+      },
+      publication: {
+        scope: "published",
+        id: publication.id,
+        revision: 1,
+        start: 0,
+        end: publicationBody.length,
+      },
+    },
   };
 }

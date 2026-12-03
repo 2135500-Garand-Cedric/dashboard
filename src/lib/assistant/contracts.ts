@@ -1,4 +1,20 @@
 export const MAX_MESSAGE_LENGTH = 1600;
+export const MAX_KNOWLEDGE_EXCERPT_LENGTH = 1200;
+export type KnowledgeScope = "own" | "published";
+export type KnowledgeSelection = {
+  scope: KnowledgeScope;
+  id: number;
+  revision: number;
+  start: number;
+  end: number;
+};
+export type KnowledgeSourceView = {
+  scope: KnowledgeScope;
+  id: number;
+  title: string;
+  type: string;
+  revision: number;
+};
 
 export type AssistantRequestView = {
   status:
@@ -67,6 +83,8 @@ export type AssistantProposalKind =
   | "task-session"
   | "event-create"
   | "event-update"
+  | "knowledge-create"
+  | "knowledge-update"
   | "notepad-create";
 export type AssistantProposalState =
   | "PENDING"

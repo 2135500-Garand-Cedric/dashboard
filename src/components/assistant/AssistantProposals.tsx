@@ -24,6 +24,8 @@ const titles: Record<AssistantProposalKind, string> = {
   "task-session": "Schedule work session",
   "event-create": "Create Calendar event",
   "event-update": "Edit Calendar entry",
+  "knowledge-create": "Draft Knowledge article",
+  "knowledge-update": "Revise Knowledge article",
   "notepad-create": "Capture Notepad note",
 };
 const labels: Record<string, string> = {
@@ -132,6 +134,12 @@ function ProposalCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const actionable = row.status === "PENDING" || row.status === "UNKNOWN";
+  const knowledge =
+    row.kind === "knowledge-create" || row.kind === "knowledge-update";
+  const knowledgeEditor =
+    row.kind === "knowledge-update" && row.target
+      ? `${row.target.href}/edit?assistantProposal=${row.id}`
+      : `/knowledge/new?assistantProposal=${row.id}`;
 
   async function submit(action: "approve" | "reject" | "edit") {
     if (busy) return;
@@ -370,17 +378,23 @@ function ProposalCard({
           )}
           {actionable && (
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className={primaryButton}
-                disabled={busy}
-                onClick={() => void submit("approve")}
-              >
-                {row.status === "UNKNOWN"
-                  ? "Verify and retry approval"
-                  : "Approve and save"}
-              </button>
-              {row.status === "PENDING" && (
+              {knowledge ? (
+                <Link className={primaryButton} href={knowledgeEditor}>
+                  Review in Knowledge editor
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  className={primaryButton}
+                  disabled={busy}
+                  onClick={() => void submit("approve")}
+                >
+                  {row.status === "UNKNOWN"
+                    ? "Verify and retry approval"
+                    : "Approve and save"}
+                </button>
+              )}
+              {!knowledge && row.status === "PENDING" && (
                 <button
                   type="button"
                   className={secondaryButton}
@@ -416,9 +430,11 @@ function ProposalCard({
         <Link className="text-accent underline" href={row.resultHref}>
           {row.kind === "notepad-create"
             ? "Open Notepad"
-            : row.resultHref.startsWith("/events/")
-              ? "Open saved Calendar entry"
-              : "Open saved task"}
+            : knowledge
+              ? "Open saved article"
+              : row.resultHref.startsWith("/events/")
+                ? "Open saved Calendar entry"
+                : "Open saved task"}
         </Link>
       )}
     </article>

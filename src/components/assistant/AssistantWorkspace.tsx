@@ -15,10 +15,12 @@ export default function AssistantWorkspace({
   canReadUsage,
   owner,
   unavailable,
+  knowledge,
 }: {
   canReadUsage: boolean;
   owner: boolean;
   unavailable: string | null;
+  knowledge: boolean;
 }) {
   const [tab, setTab] = useViewState<"chat" | "usage">("assistant-tab", "chat");
   const viewingUsage = canReadUsage && tab === "usage";
@@ -48,7 +50,7 @@ export default function AssistantWorkspace({
       {viewingUsage ? (
         <UsagePanel />
       ) : owner ? (
-        <AssistantLiveChat unavailable={unavailable} />
+        <AssistantLiveChat unavailable={unavailable} knowledge={knowledge} />
       ) : (
         <p role="status">{unavailable}</p>
       )}

@@ -67,8 +67,25 @@
       "scope": "owner"
     }
   },
+  "/api/assistant/knowledge-sources": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "assistant.use",
+      "scope": "own"
+    }
+  },
   "/api/assistant/proposals/[id]": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "assistant.actions",
+      "scope": "own"
+    },
     "POST": {
+      "guard": "requirePermission",
+      "capability": "assistant.actions",
+      "scope": "own"
+    },
+    "PUT": {
       "guard": "requirePermission",
       "capability": "assistant.actions",
       "scope": "own"
