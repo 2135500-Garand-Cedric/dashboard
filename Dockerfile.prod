@@ -27,6 +27,7 @@ COPY --from=builder /app/src/lib/knowledge ./src/lib/knowledge
 COPY --from=builder /app/src/lib/birthday-server.ts /app/src/lib/calendar-annual.ts /app/src/lib/holiday-server.ts /app/src/lib/holidays.ts ./src/lib/
 COPY --from=builder /app/src/lib/notepad/input.ts ./src/lib/notepad/input.ts
 COPY --from=builder /app/src/lib/work-management/task-foundation.ts ./src/lib/work-management/task-foundation.ts
+COPY --from=builder /app/src/lib/work-management/project-server.ts ./src/lib/work-management/project-server.ts
 COPY --from=builder /app/src/lib/work-management/note-input.ts ./src/lib/work-management/note-input.ts
 COPY --from=builder /app/src/lib/work-management/dates.ts ./src/lib/work-management/dates.ts
 COPY --from=builder /app/src/lib/work-management/date-format.ts ./src/lib/work-management/date-format.ts

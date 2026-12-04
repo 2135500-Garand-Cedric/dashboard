@@ -96,6 +96,8 @@ test(
         data: {
           userId: alice.id,
           name: "Supplier onboarding",
+          objective: "Qualify a second supplier",
+          summary: "Collect references and compare delivery times",
           targetDate: "2026-11-15",
         },
       });
@@ -138,6 +140,9 @@ test(
         ),
         [[`/projects/${project.id}`, "2026-11-15"]],
       );
+      const projectDetails = (await lookup("find_projects", project.id)).records[0];
+      assert.equal(projectDetails.objective, "Qualify a second supplier");
+      assert.equal(projectDetails.summary, "Collect references and compare delivery times");
 
       const event = await db.event.create({
         data: {

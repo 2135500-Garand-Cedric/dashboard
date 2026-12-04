@@ -27,6 +27,8 @@ test(
       "work.update",
       "people.read",
       "projects.read",
+      "projects.create",
+      "projects.update",
       "notepad.read",
       "notepad.create",
     ]);
@@ -363,9 +365,59 @@ test(
         assert.equal(await db.workAttachment.count({ where: { todoId: saved[0].id } }), 1);
       }
 
-      const project = await db.workProject.create({
-        data: { userId: member.id, name: "Target project" },
+      const activity = await db.activityType.create({
+        data: { userId: member.id, name: "Project planning", color: "#123456" },
       });
+      const createDraft = parseActionTool({
+        name: "propose_project",
+        arguments: {
+          action: "project-create",
+          target: null,
+          name: "Target project",
+          objective: "Plan the release",
+          summary: "First version",
+          startDate: "2026-12-10",
+          targetDate: "2026-12-22",
+          activityType: activity.name,
+        },
+      }, []);
+      const createPlan = await draft(member, createDraft.kind, createDraft.targetId, createDraft.values);
+      assert.equal(createPlan.after.activityType, activity.name);
+      assert.equal(await db.workProject.count({ where: { userId: member.id } }), 0);
+      const savedProject = await change(member, createPlan.id, { action: "approve", version: 1 });
+      const project = await db.workProject.findFirstOrThrow({
+        where: { userId: member.id, name: "Target project" },
+      });
+      assert.equal(savedProject.status, "APPLIED");
+      assert.equal(savedProject.resultHref, `/projects/${project.id}`);
+      assert.equal(project.activityTypeId, activity.id);
+      assert.equal(await db.workProjectStage.count({ where: { projectId: project.id } }), 4);
+
+      const projectSource = { reference: "S1", href: savedProject.resultHref, title: project.name };
+      const editDraft = parseActionTool({
+        name: "propose_project",
+        arguments: {
+          action: "project-update", target: "S1", summary: "", targetDate: "2026-12-29",
+        },
+      }, [projectSource]);
+      assert.equal(editDraft.targetId, project.id);
+      await assert.rejects(
+        draft(foreign, editDraft.kind, editDraft.targetId, editDraft.values),
+        { status: 404 },
+      );
+      await assert.rejects(
+        draft(member, "project-update", project.id, { targetDate: "2026-12-09" }),
+        /target date must be on or after the start date/,
+      );
+      const editPlan = await draft(member, editDraft.kind, editDraft.targetId, editDraft.values);
+      assert.equal(editPlan.before.summary, "First version");
+      assert.equal(editPlan.after.summary, null);
+      assert.equal((await change(member, editPlan.id, { action: "approve", version: 1 })).status, "APPLIED");
+      const editedProject = await db.workProject.findUniqueOrThrow({ where: { id: project.id } });
+      assert.equal(editedProject.summary, null);
+      assert.equal(editedProject.targetDate, "2026-12-29");
+      assert.equal(editedProject.objective, "Plan the release");
+
       const stage = await db.workProjectStage.create({
         data: { projectId: project.id, name: "Review", position: 0 },
       });
@@ -489,6 +541,7 @@ test(
         where: { project: { userId: { in: userIds } } },
       });
       await db.workProject.deleteMany({ where: { userId: { in: userIds } } });
+      await db.activityType.deleteMany({ where: { userId: { in: userIds } } });
       await db.workContact.deleteMany({ where: { userId: { in: userIds } } });
       await db.workMutationReceipt.deleteMany({
         where: { userId: { in: userIds } },

@@ -34,7 +34,15 @@ const eventFields = {
   completion: choice("COMPLETED", "INCOMPLETE"),
   timingKind: choice("TIMED", "ALL_DAY"),
   ...startFields,
-  end: optionalText,
+  start: {
+    ...optionalText,
+    description: "For ALL_DAY, send YYYY-MM-DD. For TIMED, send a local date and time.",
+  },
+  end: {
+    ...optionalText,
+    description: "For ALL_DAY, send the last included date as YYYY-MM-DD. For TIMED, send a local date and time.",
+  },
+  timeZone: { ...optionalText, description: "IANA time zone for TIMED events. Use null for ALL_DAY." },
   endOccurrence: startFields.startOccurrence,
   frequency: choice("DAILY", "WEEKLY", "MONTHLY", "YEARLY", "NONE"),
   repeatUntil: optionalText,
@@ -73,6 +81,22 @@ const taskFields = {
   },
 };
 const definitions = {
+  propose_project: {
+    kinds: ["project-create", "project-update"],
+    source: "projects",
+    description:
+      "Draft a new project or edits to a looked-up project for approval. Use its exact lookup reference for updates and null target for creation. Use YYYY-MM-DD dates and an existing activity type name. Null leaves a field unchanged. Use an empty string to clear an optional field.",
+    properties: {
+      action: target,
+      target: optionalText,
+      name: optionalText,
+      objective: optionalText,
+      summary: optionalText,
+      startDate: optionalText,
+      targetDate: optionalText,
+      activityType: optionalText,
+    },
+  },
   propose_task_create: {
     kinds: ["task-create"],
     source: "tasks",
@@ -121,7 +145,7 @@ const definitions = {
     kinds: ["event-create", "event-update", "task-session"],
     source: "calendar",
     description:
-      "Draft a Calendar event or work session. Use an event reference to edit, a task reference for a session, or null to create an event. Use an inclusive all-day end. Use completion only to mark a saved event or individual occurrence complete or incomplete. Confirm scope for other recurring edits.",
+      "Draft a Calendar event or work session. Use an event reference to edit, a task reference for a session, or null to create an event. For ALL_DAY send calendar dates only, with an inclusive end and null time fields. Use completion only for saved events or individual occurrences. Confirm scope for other recurring edits.",
     properties: {
       action: target,
       target: optionalText,
@@ -130,6 +154,7 @@ const definitions = {
       linkedTask: optionalText,
       durationMinutes: {
         type: ["integer", "null"],
+        description: "Optional duration for task-session only. Use null for events.",
         minimum: 1,
         maximum: 10080,
       },
@@ -210,6 +235,18 @@ export function parseActionTool(
   if (!tool.kinds.some((option) => option === kind))
     throw new AccessError("Choose a supported action.", 400);
   const proposalKind = kind as AssistantProposalKind;
+  if (proposalKind === "project-create" || proposalKind === "project-update") {
+    const { target } = input;
+    if (proposalKind === "project-create" && target != null)
+      throw new AccessError("Choose project update to edit an existing project.", 400);
+    return {
+      kind: proposalKind,
+      targetId: proposalKind === "project-update" ? referenceId(target, sources, "projects") : null,
+      values: Object.fromEntries(Object.entries(input).filter(
+        ([key, value]) => key !== "action" && key !== "target" && value != null,
+      )) as AssistantProposalValues,
+    };
+  }
   if (proposalKind === "event-create" && input.target != null)
     throw new AccessError(
       "Choose event update to edit an existing entry.",

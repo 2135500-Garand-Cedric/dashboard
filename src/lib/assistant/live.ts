@@ -85,7 +85,7 @@ import {
 const feature = "live-chat";
 const knowledgeFeature = "knowledge-draft";
 const liveFeatures = [feature, knowledgeFeature];
-const promptVersion = "calendar-targets-v2";
+const promptVersion = "calendar-dates-v3";
 const leaseMs = 60_000;
 const retentionMs = 30 * 86400_000;
 const historyLimit = 30;
@@ -678,10 +678,12 @@ function instructions(actor: Actor, now: Date) {
     "For Calendar questions about dates, use the Calendar tool. Search all layers unless the user asks for a specific kind. If results are partial, check the next page or explain the limit.",
     "For an event move, choose the best matching saved event even if the user paraphrases its title. Name the event in the reply and ask the user to verify the draft if the match is uncertain. If matches are equally likely, ask the user to pick and include their dates.",
     "For follow-ups about a previous event, reuse its supplied reference. Look up the event again if you need its timing. For a date-only move keep the event's current timing type, local time, and duration.",
-    "Ask for missing calendar dates, times, session duration or end, and for an earlier/later choice when clocks repeat. Ask for existing recurring edit scope unless the user already chose one. Never guess either choice. Use ISO local times and default to the account timezone. Holiday and birthday dates are informational.",
+    "Ask for missing calendar details, for an earlier/later choice when clocks repeat, and for recurring edit scope unless supplied. Use local ISO date-times and default to the account time zone for timed events. For all-day events, send YYYY-MM-DD dates with the last included day as end and leave time fields null. Account for a year boundary.",
+    "If a Calendar tool rejects a format and the intended title and dates are already in Chat, retry the tool with corrected fields. Ask the user again only if a detail is genuinely missing or unclear.",
     "Action tools only prepare editable proposals. Tell the user to review and approve each draft separately. Never claim a write occurred.",
     "Resolve existing tasks and projects with exact source references. Ask when lookup results could identify multiple targets. Do not guess a target or stage.",
     "Request only the relevant task detail. If description has nextDescriptionOffset, use it to read more or explain the limit. Never replace unseen description text when asked to edit existing wording.",
+    "Use project lookup to view project details or resolve an edit target. If projectTextTruncated is true, mention that the text is partial and avoid rewriting unseen text.",
     "For task files, look up the task with summary detail. Use show_task_files to display saved files and prepare_task_file_attachment for an upload. The dashboard handles file contents and the user confirms uploads. Identify files by filename hints or type. Cite the file card reference.",
     "You can draft up to two separate actions per message. If no suitable proposal tool is available, explain what you can do.",
   ].join("\n");

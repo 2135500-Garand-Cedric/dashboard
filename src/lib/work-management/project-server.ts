@@ -160,8 +160,8 @@ const fields = [
   "startDate",
   "targetDate",
 ];
-function projectFields(body: Record<string, unknown>) {
-  const result: Record<string, unknown> = {};
+export function parseProjectFields(body: Record<string, unknown>) {
+  const result: Record<string, string | number | null> = {};
   for (const field of ["name", "objective", "summary"])
     if (body[field] !== undefined)
       result[field] = workText(
@@ -178,10 +178,10 @@ function projectFields(body: Record<string, unknown>) {
       result[field] = body[field] === null ? null : calendarDate(body[field]);
   return result;
 }
-async function validateFields(
+export async function validateProjectFields(
   db: DB,
   data: Record<string, unknown>,
-  previous?: Awaited<ReturnType<typeof projectRow>>,
+  previous?: Pick<Awaited<ReturnType<typeof projectRow>>, "activityTypeId" | "startDate" | "targetDate">,
 ) {
   const activityTypeId =
     data.activityTypeId === undefined
@@ -206,10 +206,10 @@ async function validateFields(
 }
 export async function createProject(value: unknown, command: WorkCommand) {
   const body = workBody(value, fields),
-    data = projectFields(body);
+    data = parseProjectFields(body);
   if (!data.name) throw new WorkValidationError("Enter a project name.");
   return mutation("project:create", body, command, async (db) => {
-    await validateFields(db, data);
+    await validateProjectFields(db, data);
     const row = await db.workProject.create({
       data: { ...data, name: String(data.name), userId: workUserId() },
     });
@@ -234,7 +234,7 @@ export async function patchProject(
   command: WorkCommand,
 ) {
   const body = workBody(value, fields),
-    data = projectFields(body);
+    data = parseProjectFields(body);
   return mutation(`project:${id}:patch`, body, command, async (db) => {
     const row = await projectRow(db, id);
     version(row, command);
@@ -243,7 +243,7 @@ export async function patchProject(
         "Restore the project before editing it.",
         409,
       );
-    await validateFields(db, data, row);
+    await validateProjectFields(db, data, row);
     const changed = Object.fromEntries(
       Object.entries(data).filter(
         ([key, value]) => value !== row[key as keyof typeof row],

@@ -19,7 +19,7 @@ import {
   createTodo,
   patchTodo,
 } from "@/lib/work-management/server";
-import { taskMembership } from "@/lib/work-management/project-server";
+import { createProject, patchProject, taskMembership } from "@/lib/work-management/project-server";
 import { createNote as createTaskNote } from "@/lib/work-management/supporting";
 import { createNote as createNotepadNote } from "@/lib/notepad/server";
 import { noteText } from "@/lib/notepad/input";
@@ -56,6 +56,7 @@ import {
   isTaskDetailProposal,
   type TaskDetailCommand,
 } from "./task-proposals";
+import { inspectProjectDraft } from "./project-proposals";
 
 type DB = Prisma.TransactionClient;
 export type ProposalDraft = {
@@ -74,6 +75,7 @@ type Revisions = {
   article?: number;
   checklist?: number;
   people?: string;
+  activityType?: number;
 };
 type Stored = {
   targetId: number | null;
@@ -81,11 +83,14 @@ type Stored = {
   revisions: Revisions;
   calendar?: CalendarCommand;
   taskDetail?: TaskDetailCommand;
+  projectFields?: AssistantProposalValues;
 };
 type Preview = Pick<AssistantProposalView, "target" | "before" | "after">;
 
 const lifetimeMs = 15 * 60000;
 const domainGrants = {
+  "project-create": "projects.create",
+  "project-update": "projects.update",
   "task-create": "work.create",
   "task-update": "work.update",
   "task-note": "work.update",
@@ -189,6 +194,8 @@ async function inspectDraft(
     );
   if (isTaskDetailProposal(kind))
     return inspectTaskDetailDraft(db, actor.id, draft.targetId, kind, draft.values);
+  if (kind === "project-create" || kind === "project-update")
+    return inspectProjectDraft(db, actor.id, kind, draft.targetId, draft.values);
   const values = valuesFor(draft);
   const task =
     draft.targetId === null
@@ -439,6 +446,7 @@ function sameRevisions(original: Revisions, current: Revisions) {
     "article",
     "checklist",
     "people",
+    "activityType",
   ] as const;
   if (keys.some((key) => original[key] !== current[key]))
     throw new AccessError(failureMessages.stale, 409);
@@ -459,6 +467,16 @@ async function apply(
   };
   const values = args.values;
   return withDomainActor(actor, async () => {
+    if (kind === "project-create" || kind === "project-update") {
+      const fields = args.projectFields!;
+      const project = kind === "project-create"
+        ? await createProject(fields, command)
+        : await patchProject(args.targetId!, fields, {
+            ...command,
+            revision: args.revisions.project ?? undefined,
+          });
+      return `/projects/${(project as { id: number }).id}`;
+    }
     if (isCalendarProposal(kind) && args.calendar)
       return applyCalendarProposal(
         kind,

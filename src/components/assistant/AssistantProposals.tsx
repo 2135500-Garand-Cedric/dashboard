@@ -17,6 +17,8 @@ import type {
 import { assistantFetch } from "./client";
 
 const titles: Record<AssistantProposalKind, string> = {
+  "project-create": "Create project",
+  "project-update": "Update project",
   "task-create": "Create task",
   "task-update": "Update task",
   "task-note": "Add task note",
@@ -33,6 +35,12 @@ const titles: Record<AssistantProposalKind, string> = {
   "notepad-create": "Capture Notepad note",
 };
 const labels: Record<string, string> = {
+  name: "Name",
+  objective: "Objective",
+  summary: "Summary",
+  startDate: "Start date",
+  targetDate: "Target date",
+  activityType: "Calendar activity type",
   title: "Title",
   description: "Description",
   status: "Status",
@@ -229,7 +237,7 @@ function ProposalCard({
                   ? " ID"
                   : ""}
               </span>
-              {["body", "description", "affectedPeople"].includes(key) ? (
+              {["body", "description", "objective", "summary", "affectedPeople"].includes(key) ? (
                 <textarea
                   className={fieldClass}
                   rows={3}
@@ -320,7 +328,7 @@ function ProposalCard({
                       "durationMinutes",
                     ].includes(key)
                       ? "number"
-                      : ["date", "repeatUntil"].includes(key)
+                      : ["date", "repeatUntil", "startDate", "targetDate"].includes(key)
                         ? "date"
                         : ["start", "end"].includes(key)
                           ? draft.timingKind === "ALL_DAY"
@@ -463,7 +471,9 @@ function ProposalCard({
               ? "Open saved article"
               : row.resultHref.startsWith("/events/")
                 ? "Open saved Calendar entry"
-                : "Open saved task"}
+                : row.resultHref.startsWith("/projects/")
+                  ? "Open saved project"
+                  : "Open saved task"}
         </Link>
       )}
     </article>

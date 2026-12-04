@@ -25,6 +25,7 @@ import { saveRecurrence } from "@/lib/work-management/recurrence-server";
 import { createEvent, patchEvent } from "@/lib/work-management/server";
 import { isClosed } from "@/lib/work-management/types";
 import {
+  WorkValidationError,
   workId,
   workText,
   type WorkCommand,
@@ -336,6 +337,25 @@ async function inspectTaskDate(
   };
 }
 
+function allDayDate(value: unknown, field: "start" | "end") {
+  // An all-day date may arrive wrapped in a midnight timestamp. Keep the
+  // written calendar date so an offset cannot shift it backward or forward.
+  const text = typeof value === "string" ? value.trim() : value;
+  const midnight =
+    typeof text === "string"
+      ? /^(\d{4}-\d{2}-\d{2})T00:00(?::00(?:\.0+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/.exec(text)
+      : null;
+  try {
+    return calendarDate(midnight?.[1] ?? text);
+  } catch (error) {
+    if (!(error instanceof WorkValidationError)) throw error;
+    throw new AccessError(
+      `Enter the all-day event's ${field} as a valid YYYY-MM-DD date.`,
+      400,
+    );
+  }
+}
+
 function eventTiming(
   fields: Record<string, unknown>,
   zone: string,
@@ -368,12 +388,12 @@ function eventTiming(
   values.timingKind = String(kind);
   if (kind === "ALL_DAY") {
     if (
-      ["timeZone", "startOccurrence", "endOccurrence", "durationMinutes"].some(
+      ["startOccurrence", "endOccurrence", "durationMinutes"].some(
         (field) => fields[field] != null,
       )
     )
       throw new AccessError("All-day events use dates only.", 400);
-    const startDate = calendarDate(fields.start ?? event?.allDayStart);
+    const startDate = allDayDate(fields.start ?? event?.allDayStart, "start");
     const duration =
       event?.allDayStart && event.allDayEnd
         ? Date.parse(event.allDayEnd) - Date.parse(event.allDayStart)
@@ -383,7 +403,12 @@ function eventTiming(
         ? new Date(Date.parse(startDate) + duration - 86400000)
             .toISOString()
             .slice(0, 10)
-        : calendarDate(fields.end);
+        : allDayDate(fields.end, "end");
+    if (last < startDate)
+      throw new AccessError(
+        "The inclusive end date must be on or after the start date.",
+        400,
+      );
     const endExclusive = calendarDate(nextCalendarDate(last));
     Object.assign(values, { start: startDate, end: last });
     return { kind, startDate, endExclusive };
@@ -541,7 +566,10 @@ async function inspectEvent(
     body.scope = scope;
     body.seriesRevision = event.recurrence.revision;
   }
-  const zone = validTimeZone(fields.timeZone ?? event?.timeZone ?? accountZone);
+  const zone = validTimeZone(
+    (fields.timingKind === "ALL_DAY" ? null : fields.timeZone) ??
+    event?.timeZone ?? accountZone,
+  );
   const timing = eventTiming(fields, zone, values, event);
   if (!update && !timing)
     throw new AccessError(

@@ -82,7 +82,7 @@ const registry = {
     capability: "projects.read",
     definition: tool(
       "find_projects",
-      "Look up a non-archived dashboard project by ID or search its name. Set the unused field to null. Ask which record the user means if the results are ambiguous.",
+      "Look up a non-archived project by ID or name. A unique match includes its objective, summary, dates, activity type, and active stages. Set the unused field to null and ask when results are ambiguous.",
       lookupFields,
     ),
   },
@@ -136,6 +136,10 @@ type SourceRecord = {
   checklist?: { id: number; title: string; done: boolean }[];
   checklistHasMore?: boolean;
   targetDate?: string | null;
+  objective?: string | null;
+  summary?: string | null;
+  activityType?: string | null;
+  projectTextTruncated?: boolean;
   stages?: { id: number; name: string }[];
   startDate?: string | null;
   allDayStart?: string | null;
@@ -391,6 +395,9 @@ async function recordsFor(
     select: {
       id: true,
       name: true,
+      objective: true,
+      summary: true,
+      activityType: { select: { name: true } },
       status: true,
       startDate: true,
       targetDate: true,
@@ -411,6 +418,15 @@ async function recordsFor(
     status: row.status,
     startDate: row.startDate,
     targetDate: row.targetDate,
+    ...(rows.length === 1
+      ? {
+          objective: row.objective?.slice(0, 1200) ?? null,
+          summary: row.summary?.slice(0, 1200) ?? null,
+          activityType: row.activityType?.name ?? null,
+          projectTextTruncated: (row.objective?.length ?? 0) > 1200 ||
+            (row.summary?.length ?? 0) > 1200,
+        }
+      : {}),
     stages: row.stages.map((stage) => ({
       id: stage.id,
       name: stage.name.slice(0, titleLimit),

@@ -19,6 +19,7 @@ import {
   Bars3Icon,
   BanknotesIcon,
   BellIcon,
+  CalendarDateRangeIcon,
   CalendarDaysIcon,
   LanguageIcon,
   ClockIcon,
@@ -46,7 +47,7 @@ export default function SideMenu({
     { name: "Knowledge", href: "/knowledge", icon: BookOpenIcon },
     { name: "Assistant", href: "/assistant", icon: ChatBubbleLeftRightIcon },
     { name: "Notepad", href: "/notepad", icon: PencilSquareIcon },
-    { name: "Calendar", href: "/events", icon: FolderIcon },
+    { name: "Calendar", href: "/events", icon: CalendarDateRangeIcon },
     { name: "Finance", href: "/finance", icon: BanknotesIcon },
     {
       name: "Japanese Statistics",

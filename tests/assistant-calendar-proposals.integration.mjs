@@ -202,6 +202,24 @@ test(
       });
       assert.match(allDay.preview.after.start, /all day/);
       assert.equal((await approve(allDay)).status, "APPLIED");
+      await assert.rejects(
+        prepared("event-create", null, {
+          title,
+          timingKind: "ALL_DAY",
+          start: "2026-12-25T13:00:00Z",
+          end: "2027-01-04",
+        }),
+        /start as a valid YYYY-MM-DD date/,
+      );
+      await assert.rejects(
+        prepared("event-create", null, {
+          title,
+          timingKind: "ALL_DAY",
+          start: "2026-12-25",
+          end: "2026-01-04",
+        }),
+        /end date must be on or after the start/,
+      );
 
       const midnight = await draft("event-update", event.id, {
         timingKind: "TIMED",
@@ -474,24 +492,34 @@ test(
       const key = randomUUID();
       keys.push(key);
       let calls = 0;
+      const tripTitle = "Trip to Florida";
+      let validationMessage;
+      let draftStatus;
       const result = await sendLiveMessage(
         owner,
-        { key, message: "Draft an all-day event" },
+        {
+          key,
+          message: "Create an all-day Trip to Florida from 2026-12-25 through 2027-01-04 inclusive.",
+        },
         new AbortController().signal,
         {
           sources: allSources,
           provider: {
             async generate({ exchanges }) {
               calls++;
+              if (exchanges.length === 1)
+                validationMessage = JSON.parse(exchanges[0].outputJson).message;
+              if (exchanges.length === 2)
+                draftStatus = JSON.parse(exchanges[1].outputJson).status;
               return {
                 status: "completed",
                 model: "gpt-6-luna",
                 inputTokens: 100,
                 outputTokens: 20,
-                text: exchanges.length
+                text: exchanges.length === 2
                   ? "The calendar draft is ready for review."
                   : "",
-                ...(exchanges.length
+                ...(exchanges.length === 2
                   ? {}
                   : {
                       toolCalls: [
@@ -500,9 +528,11 @@ test(
                           name: "propose_calendar_event",
                           arguments: {
                             action: "event-create",
-                            title: title + " live",
+                            title: tripTitle,
                             timingKind: "ALL_DAY",
-                            start,
+                            start: exchanges.length ? "2026-12-25T00:00:00Z" : "December 25, 2026",
+                            end: "2027-01-04T00:00:00-05:00",
+                            timeZone: "America/Toronto",
                           },
                         },
                       ],
@@ -513,13 +543,31 @@ test(
         },
       );
       assert.equal(result.status, "SUCCEEDED");
-      assert.equal(calls, 2);
+      assert.equal(calls, 3);
+      assert.match(validationMessage, /start as a valid YYYY-MM-DD date/);
+      assert.equal(draftStatus, "drafted");
       assert.equal(
         await db.event.count({
-          where: { userId: owner.id, title: title + " live" },
+          where: { userId: owner.id, title: tripTitle },
         }),
         0,
       );
+      const [tripDraft] = (await listAssistantProposals(owner)).proposals;
+      assert.equal(tripDraft.values.start, "2026-12-25");
+      assert.equal(tripDraft.values.end, "2027-01-04");
+      const tripSaved = await changeAssistantProposal(owner, tripDraft.id, {
+        action: "approve",
+        version: tripDraft.version,
+      });
+      assert.equal(tripSaved.status, "APPLIED");
+      const trip = await db.event.findFirstOrThrow({
+        where: { userId: owner.id, title: tripTitle },
+      });
+      ownerEventIds.push(trip.id);
+      assert.equal(trip.allDayStart, "2026-12-25");
+      assert.equal(trip.allDayEnd, "2027-01-05");
+      assert.equal(trip.date, null);
+      assert.equal(trip.timeZone, null);
       await liveHistory(owner, true);
 
       const matchingEvent = await db.event.create({

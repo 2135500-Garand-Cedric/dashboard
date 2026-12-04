@@ -82,6 +82,8 @@ export type AssistantSettings = {
 };
 
 export type AssistantProposalKind =
+  | "project-create"
+  | "project-update"
   | "task-create"
   | "task-update"
   | "task-note"
