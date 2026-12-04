@@ -1,4 +1,5 @@
 "use client";
+import { DASHBOARD_REFRESH_MS } from "@/lib/dashboard-refresh";
 import { useInitialTaskLoad, useTaskRead } from "@/components/work/TaskInitialLoad";
 import { useEffect, useState } from "react";
 export default function FocusControl({
@@ -37,7 +38,7 @@ export default function FocusControl({
       });
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") setRefresh((value) => value + 1);
-    }, 60000);
+    }, DASHBOARD_REFRESH_MS);
 
     return () => {
       active = false;

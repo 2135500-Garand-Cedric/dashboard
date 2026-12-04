@@ -1,4 +1,5 @@
 "use client";
+import { DASHBOARD_REFRESH_MS } from "@/lib/dashboard-refresh";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { CalendarItem } from "@/lib/work-management/calendar-types";
@@ -25,14 +26,8 @@ export default function CalendarAgenda({
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const update = () => setNow(new Date());
-    const timer = window.setInterval(update, 30000);
-    window.addEventListener("focus", update);
-    document.addEventListener("visibilitychange", update);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", update);
-      document.removeEventListener("visibilitychange", update);
-    };
+    const timer = window.setInterval(update, DASHBOARD_REFRESH_MS);
+    return () => window.clearInterval(timer);
   }, []);
   const upcoming = items
     ? selectedDay

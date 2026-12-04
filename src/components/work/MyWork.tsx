@@ -1,27 +1,61 @@
 "use client";
-import { useDateTime } from "@/context/SettingsContext";
-import FilterPanel from "@/components/shared/FilterPanel";
-import { usePersistentQuery, newTaskHref } from "./usePersistentQuery";
+import { shortTaskDate } from "@/lib/work-management/date-format";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { createWorkWriter, workRead } from "@/lib/work-management/client";
 import {
-  STATUS_LABELS,
-  PRIORITY_LABELS,
-  PLANNING_LABELS as labels,
-  priorityOf,
-  type WorkTodo,
-  type WorkActivityType,
-} from "@/lib/work-management/types";
-import TaskQuickPanel from "./TaskQuickPanel";
-import ProjectPicker from "@/components/projects/ProjectPicker";
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CalendarDaysIcon,
+  PlusIcon,
+  StarIcon,
+} from "@heroicons/react/24/outline";
+import Can from "@/components/accounts/Can";
+import TaskModal from "@/components/shared/TaskModal";
+import { WorkTaskRow } from "@/components/todos/TaskList";
+import { useViewState } from "@/context/ViewStateContext";
+import { DASHBOARD_REFRESH_MS } from "@/lib/dashboard-refresh";
+import { workRead } from "@/lib/work-management/client";
+import type { WorkResults, WorkTodo } from "@/lib/work-management/types";
+import { usePersistentQuery } from "./usePersistentQuery";
+import {
+  TaskActionDialogs,
+  TaskFocusButton,
+  TaskRowActions,
+  useTaskActions,
+} from "./TaskActions";
+
+const button =
+  "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-sm hover:bg-foreground/5 disabled:opacity-50";
+const input =
+  "w-full min-w-0 rounded-md border border-card-border bg-card-bg p-2 text-sm dark:[color-scheme:dark]";
+const reasonLabels = {
+  overdue: "Overdue deadline",
+  today: "Due today",
+  followups: "Follow-up due",
+  "actionable-urgent": "Urgent",
+  new: "Needs review",
+  intervention: "Blocked",
+};
 type Data = {
   date: string;
   timeZone: string;
   nextDayAt: string;
-  totalActive: number;
-  sections: Record<string, { total: number; items: (WorkTodo & { focused: boolean })[] }>;
+  daily: {
+    counts: {
+      inbox: number;
+      overdue: number;
+      followups: number;
+      active: number;
+    };
+    focus: WorkTodo[];
+    attention: { task: WorkTodo; reasons: (keyof typeof reasonLabels)[] }[];
+    upcoming: {
+      task: WorkTodo;
+      dates: { kind: "deadline" | "followup"; date: string }[];
+    }[];
+    upcomingTotal: number;
+  };
   sessions: {
     total: number;
     page: number;
@@ -32,43 +66,47 @@ type Data = {
       date: string;
       endDate: string;
       timeZone: string | null;
+      completed: boolean;
       taskLinks: {
-        todo: { id: number; title: string; status: string; archivedAt: string | null };
+        todo: {
+          id: number;
+          title: string;
+          activityType: { name: string } | null;
+          project: { name: string } | null;
+        };
       }[];
     }[];
   };
 };
-const button = "rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50",
-  input = "mt-1 w-full min-w-0 rounded border border-card-border bg-card-bg p-2 text-sm";
-export default function MyWork() {
-  const { describeWorkDate } = useDateTime();
-  const params = useSearchParams(),
-    serialized = params.toString(),
-    selected = params.get("task"),
-    taskId = selected && /^[1-9]\d*$/.test(selected) ? Number(selected) : null;
-  usePersistentQuery("my-work", "/my-work", serialized);
-  const filterQuery = new URLSearchParams(serialized);
-  filterQuery.delete("task");
-  const query = filterQuery.toString();
-  const [data, setData] = useState<Data | null>(null),
-    [activityTypes, setActivityTypes] = useState<WorkActivityType[]>([]),
-    [catalogError, setCatalogError] = useState(""),
-    [catalogRefresh, setCatalogRefresh] = useState(0),
-    [error, setError] = useState(""),
-    [notice, setNotice] = useState(""),
-    [refresh, setRefresh] = useState(0),
-    [busy, setBusy] = useState(false);
-  const writer = useRef(createWorkWriter()),
-    lock = useRef(false);
-  const reload = useCallback(() => setRefresh((value) => value + 1), []);
+
+function FocusPicker({
+  onClose,
+  add,
+  busy,
+  saveError,
+  selected,
+}: {
+  onClose: () => void;
+  add: (task: WorkTodo) => void;
+  busy: boolean;
+  saveError: string;
+  selected: Set<number>;
+}) {
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const [results, setResults] = useState<WorkResults | null>(null);
+  const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
+    setResults(null);
     setError("");
-    setData(null);
     const timer = setTimeout(() => {
-      void workRead<Data>(`/api/my-work?${query}`)
-        .then((value) => {
-          if (active) setData(value);
+      void workRead<WorkResults>(
+        `/api/work-items?${new URLSearchParams({ q: query, page: String(page), planning: "active", includeFocus: "1" })}`,
+      )
+        .then((data) => {
+          if (active) setResults(data);
         })
         .catch((error) => {
           if (active) setError(error.message);
@@ -78,337 +116,480 @@ export default function MyWork() {
       active = false;
       clearTimeout(timer);
     };
-  }, [query, refresh]);
+  }, [query, page, retry]);
+  const choices = results?.items.filter(
+    (task) => !task.focused && !selected.has(task.id),
+  );
+  return (
+    <TaskModal open title="Add to today's focus" onClose={onClose} busy={busy}>
+      <input
+        autoFocus
+        aria-label="Find a task to focus on"
+        value={query}
+        placeholder="Search tasks…"
+        className={input}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setPage(1);
+        }}
+      />
+      {saveError && (
+        <p role="alert" className="my-2 text-sm text-rose-500">
+          {saveError}
+        </p>
+      )}
+      {error ? (
+        <p role="alert" className="my-2 text-sm text-rose-500">
+          {error}{" "}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => setRetry((value) => value + 1)}
+          >
+            Retry
+          </button>
+        </p>
+      ) : !choices ? (
+        <p role="status" className="my-2 text-sm">
+          Loading tasks…
+        </p>
+      ) : choices.length ? (
+        <ul className="my-2 max-h-64 divide-y divide-card-border overflow-y-auto">
+          {choices.map((task) => (
+            <li key={task.id}>
+              <button
+                type="button"
+                className={`${button} w-full justify-start text-left`}
+                disabled={busy}
+                onClick={() => add(task)}
+              >
+                <PlusIcon className="size-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 break-words">{task.title}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="my-2 text-sm text-foreground/65">
+          No more tasks on this page.
+        </p>
+      )}
+      {results && results.total > results.pageSize && (
+        <div className="flex justify-between gap-2">
+          <button
+            className={button}
+            type="button"
+            disabled={results.page <= 1}
+            onClick={() => setPage(results.page - 1)}
+          >
+            Previous
+          </button>
+          <button
+            className={button}
+            type="button"
+            disabled={results.page * results.pageSize >= results.total}
+            onClick={() => setPage(results.page + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )}
+    </TaskModal>
+  );
+}
+
+export default function MyWork() {
+  const params = useSearchParams();
+  const serialized = params.toString();
+  usePersistentQuery("my-work", "/my-work", serialized);
+  const query = new URLSearchParams({ layout: "compact" });
+  const sessionPage = params.get("sessionPage");
+  if (sessionPage) query.set("sessionPage", sessionPage);
+  const queryString = query.toString();
+  const returnTo = `/my-work${serialized ? `?${serialized}` : ""}`;
+  const [data, setData] = useState<Data | null>(null);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [picker, setPicker] = useState(false);
+  const [order, setOrder] = useViewState<number[]>(
+    `my-work:focus-order:${data?.date ?? ""}`,
+    [],
+  );
+  const reload = useCallback(() => setRefresh((value) => value + 1), []);
+  const actions = useTaskActions(data?.date, reload, () => setPicker(false));
   useEffect(() => {
     let active = true;
-    setCatalogError("");
-    void workRead<WorkActivityType[]>("/api/activity-types")
-      .then((rows) => {
-        if (active) setActivityTypes(rows);
+    setError("");
+    void workRead<Data>(`/api/my-work?${queryString}`)
+      .then((value) => {
+        if (active) setData(value);
       })
       .catch((error) => {
-        if (active) setCatalogError(error.message);
+        if (active) setError(error.message);
       });
     return () => {
       active = false;
     };
-  }, [catalogRefresh]);
+  }, [queryString, refresh]);
   useEffect(() => {
+    if (actions.busy) return;
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible" && !lock.current) reload();
-    }, 60000);
-    const visible = () => {
-      if (document.visibilityState === "visible") reload();
-    };
-    document.addEventListener("visibilitychange", visible);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", visible);
-    };
-  }, [reload]);
+      if (!document.hidden) reload();
+    }, DASHBOARD_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [actions.busy, reload]);
   useEffect(() => {
     if (!data?.nextDayAt) return;
     const timer = setTimeout(
       reload,
-      Math.max(100, Math.min(2147483647, Date.parse(data.nextDayAt) - Date.now() + 100)),
+      Math.max(100, Date.parse(data.nextDayAt) - Date.now() + 100),
     );
     return () => clearTimeout(timer);
   }, [data?.nextDayAt, reload]);
-  function navigate(key: string, value: string) {
-    const next = new URLSearchParams(serialized);
-    if (value) next.set(key, value);
-    else next.delete(key);
-    if (key !== "task" && key !== "sessionPage") next.delete("sessionPage");
-    window.history[key === "task" && value ? "pushState" : "replaceState"](
-      null,
-      "",
-      `/my-work${next.size ? `?${next}` : ""}`,
-    );
+
+  function changeSessionPage(page: number) {
+    window.history.replaceState(null, "", `/my-work?sessionPage=${page}`);
   }
-  async function perform(action: () => Promise<void>) {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      await action();
-      reload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to save this change.");
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
+  function all(planning: string) {
+    return `/todos?${new URLSearchParams({ planning })}`;
   }
-  const filters = new URLSearchParams(query);
-  filters.delete("sessionPage");
-  function allWork(section?: string) {
-    const next = new URLSearchParams(filters);
-    if (section) next.set("planning", section);
-    return `/todos${next.size ? `?${next}` : ""}`;
+  const taskHref = (id: number) =>
+    `/todos/${id}?${new URLSearchParams({ returnTo })}`;
+  const daily = data?.daily;
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const focus = [...(daily?.focus ?? [])].sort(
+    (a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity),
+  );
+  function reorder(index: number, offset: number) {
+    const ids = focus.map(({ id }) => id);
+    [ids[index], ids[index + offset]] = [ids[index + offset], ids[index]];
+    setOrder(ids);
   }
+  const formatDate = (date: string) =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "UTC",
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+    }).format(new Date(`${date}T12:00:00Z`));
+  const focusSet = new Set(focus.map((task) => task.id));
   return (
-    <div className="min-w-0 space-y-5 pb-8 pt-12 md:pt-2">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">My Work</h1>
-          <p className="mt-1 text-sm text-gray-500">
-            {data ? `${data.date} · ${data.totalActive} active tasks` : "Daily planning"}
-          </p>
-        </div>
-      </header>
-      <FilterPanel
-        name="my-work"
-        actions={
-          <>
-            <Link
-              href={newTaskHref(filters, `/my-work${query ? `?${query}` : ""}`)}
-              className={`${button} bg-blue-600 text-white`}
-            >
-              New task
-            </Link>
-            <button type="button" disabled={busy} onClick={reload} className={button}>
-              Refresh My Work
-            </button>
-          </>
-        }
-      >
-        <section
-          aria-label="My Work filters"
-          className="grid min-w-0 gap-3 rounded-xl border border-card-border bg-card-bg p-4 sm:grid-cols-2 xl:grid-cols-4"
-        >
-          <label className="text-sm">
-            Activity type
-            <select
-              aria-label="My Work activity type"
-              value={params.get("activityType") || ""}
-              onChange={(e) => navigate("activityType", e.target.value)}
-              className={input}
-            >
-              <option value="">All activity types</option>
-              <option value="none">Unclassified</option>
-              {activityTypes.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <ProjectPicker
-            value={params.get("project") || ""}
-            onChange={(value) => navigate("project", value)}
-            label="My Work project"
-          />
-        </section>
-      </FilterPanel>
-      {catalogError && (
-        <p role="alert" className="rounded border border-rose-500/40 p-3 text-rose-500">
-          {catalogError}{" "}
-          <button
-            type="button"
-            onClick={() => setCatalogRefresh((value) => value + 1)}
-            className="underline"
-          >
-            Retry activity types
-          </button>
-        </p>
-      )}
+    <div className="min-w-0 space-y-5">
+      <h2 className="font-semibold">
+        {data ? formatDate(data.date) : "Today"}
+      </h2>
       {error && (
-        <p role="alert" className="rounded border border-rose-500/40 p-3 text-rose-500">
+        <p role="alert" className="text-sm text-rose-500">
           {error}{" "}
-          <button type="button" onClick={reload} className="underline">
-            Retry My Work
+          <button type="button" className="underline" onClick={reload}>
+            Retry today
           </button>
         </p>
       )}
-      {notice && (
-        <p role="status" className="text-emerald-500">
-          {notice}
-        </p>
-      )}
-      {!data ? (
-        !error && <p role="status">Loading My Work…</p>
+      {!data || !daily ? (
+        !error && (
+          <p role="status" className="text-sm">
+            Loading My Work…
+          </p>
+        )
       ) : (
         <>
-          <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-            {Object.entries(labels).map(([key, label]) => {
-              const section = data.sections[key];
-              return (
-                <section
-                  key={key}
-                  aria-label={label}
-                  className="min-w-0 space-y-3 rounded-xl border border-card-border bg-card-bg p-4"
-                >
-                  <header className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="font-semibold">
-                      {label} <span className="text-gray-500">({section.total})</span>
-                    </h2>
-                    <Link href={allWork(key)} className="text-sm text-blue-400 underline">
-                      View all
-                    </Link>
-                  </header>
-                  {section.total === 0 ? (
-                    <p className="text-sm text-gray-500">
-                      {key === "focus"
-                        ? "Choose focus from any task here or in All Work."
-                        : "No matching tasks."}
-                    </p>
-                  ) : (
-                    <ul className="space-y-3">
-                      {section.items.map((task) => (
-                        <li
-                          key={task.id}
-                          className="min-w-0 space-y-2 rounded border border-card-border p-3"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigate("task", String(task.id));
-                            }}
-                            className="w-full break-words text-left text-sm font-medium text-blue-400"
-                          >
-                            {task.reference} · {task.title}
-                          </button>
-                          <p className="text-xs text-gray-500">
-                            {task.activityType?.name || "Unclassified"} ·{" "}
-                            {STATUS_LABELS[task.status] ?? task.status} ·{" "}
-                            {priorityOf(task)
-                              ? PRIORITY_LABELS[priorityOf(task)!]
-                              : "Priority not recorded"}
-                            {task.isBlocked ? " · Blocked" : ""}
-                          </p>
-                          {task.nextAction && (
-                            <p className="break-words text-sm">{task.nextAction}</p>
+          <div
+            aria-label="Today’s task counts"
+            className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+          >
+            {[
+              ["new", "To review", daily.counts.inbox, ""],
+              ["overdue", "Overdue", daily.counts.overdue, "text-rose-500"],
+              [
+                "followups",
+                "Follow-ups",
+                daily.counts.followups,
+                "text-amber-600 dark:text-amber-400",
+              ],
+              ["active", "Active tasks", daily.counts.active, ""],
+            ].map(([filter, label, total, color]) => (
+              <Link
+                key={filter}
+                href={all(String(filter))}
+                className="rounded-lg bg-foreground/[0.045] px-3 py-2 hover:bg-foreground/[0.08]"
+              >
+                <span className={`block text-lg font-semibold ${color}`}>
+                  {total}
+                </span>
+                <span className="text-xs text-foreground/65">{label}</span>
+              </Link>
+            ))}
+          </div>
+          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <section aria-label="Today's focus" className="min-w-0">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  <StarIcon
+                    className="size-4 text-amber-500"
+                    aria-hidden="true"
+                  />
+                  Today&apos;s focus
+                  <span className="font-normal text-foreground/65">
+                    {focus.filter((task) => task.status === "DONE").length}/
+                    {focus.length}
+                  </span>
+                </h2>
+                <Can capability="work.update">
+                  <button
+                    type="button"
+                    className={button}
+                    aria-label="Add task to today's focus"
+                    onClick={() => setPicker(true)}
+                  >
+                    <PlusIcon className="size-4" aria-hidden="true" />
+                  </button>
+                </Can>
+              </div>
+              {focus.length ? (
+                <ul className="divide-y divide-card-border rounded-lg bg-foreground/[0.035]">
+                  {focus.map((task, index) => (
+                    <WorkTaskRow
+                      key={task.id}
+                      task={task}
+                      href={taskHref(task.id)}
+                      metadata={{ status: true }}
+                      secondary={
+                        [
+                          task.isBlocked && "Blocked",
+                          task.activeFollowUp &&
+                            `${task.activeFollowUp.state === "DUE" ? "Follow-up due" : "Follow-up"} · ${shortTaskDate(task.activeFollowUp.date, task.activeFollowUp.at, data.timeZone)}`,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || undefined
+                      }
+                      actions={
+                        <div className="flex shrink-0 items-center">
+                          {focus.length > 1 && (
+                            <div className="flex flex-col">
+                              <button
+                                type="button"
+                                aria-label={`Move ${task.title} up`}
+                                disabled={index === 0}
+                                onClick={() => reorder(index, -1)}
+                                className="grid size-6 place-items-center rounded text-foreground/60 hover:bg-foreground/5 disabled:opacity-25"
+                              >
+                                <ArrowUpIcon
+                                  className="size-3"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Move ${task.title} down`}
+                                disabled={index === focus.length - 1}
+                                onClick={() => reorder(index, 1)}
+                                className="grid size-6 place-items-center rounded text-foreground/60 hover:bg-foreground/5 disabled:opacity-25"
+                              >
+                                <ArrowDownIcon
+                                  className="size-3"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            </div>
                           )}
-                          {task.deadlineDate || task.deadlineAt ? (
-                            <p className="text-xs">
-                              Due:{" "}
-                              {describeWorkDate({
-                                date: task.deadlineDate ?? null,
-                                at: task.deadlineAt ?? null,
-                                timeZone: task.deadlineTimeZone ?? null,
-                              })}
-                            </p>
-                          ) : (
-                            <p className="text-xs text-gray-500">No deadline</p>
-                          )}
-                          {task.activeFollowUp && (
-                            <Link
-                              href={`/todos/${task.id}#task-dates`}
-                              className="block text-xs text-blue-400 underline"
-                            >
-                              Follow-up: {describeWorkDate(task.activeFollowUp)}
-                            </Link>
-                          )}
-                          <button
-                            type="button"
-                            disabled={busy}
-                            aria-label={`${task.focused ? "Remove focus" : "Focus today"} ${task.reference}`}
-                            onClick={() =>
-                              void perform(async () => {
-                                await writer.current(
-                                  `/api/todos/${task.id}/focus`,
-                                  "POST",
-                                  { date: data.date, active: !task.focused },
-                                  task.revision,
-                                );
-                              })
-                            }
-                            className={button}
-                          >
-                            {task.focused ? "Remove focus" : "Focus today"}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              );
-            })}
-            <section
-              aria-label="Today's work sessions"
-              className="space-y-3 rounded-xl border border-card-border bg-card-bg p-4"
-            >
-              <h2 className="font-semibold">Today&apos;s work sessions ({data.sessions.total})</h2>
-              <p className="text-xs text-gray-500">
-                Uncompleted sessions overlapping this local day. Session counts are events, not
-                additional tasks. Closed/archived targets remain labelled.
-              </p>
-              {data.sessions.items.length === 0 ? (
-                <p className="text-sm text-gray-500">
-                  No sessions scheduled.{" "}
-                  <Link href="/events" className="text-blue-400 underline">
-                    Open calendar
-                  </Link>
-                </p>
-              ) : (
-                <ul className="space-y-3">
-                  {data.sessions.items.map((event) => (
-                    <li key={event.id} className="rounded border border-card-border p-3">
-                      <Link
-                        href={`/events/${event.id}`}
-                        className="break-words text-blue-400 underline"
-                      >
-                        {event.title}
-                      </Link>
-                      <p className="mt-1 text-xs">
-                        {describeWorkDate({
-                          date: null,
-                          at: event.date,
-                          timeZone: event.timeZone || data.timeZone,
-                        })}{" "}
-                        →{" "}
-                        {describeWorkDate({
-                          date: null,
-                          at: event.endDate,
-                          timeZone: event.timeZone || data.timeZone,
-                        })}
-                      </p>
-                      {event.taskLinks.map((link) => (
-                        <Link
-                          key={link.todo.id}
-                          href={`/todos/${link.todo.id}`}
-                          className="mt-1 block break-words text-xs text-blue-400"
-                        >
-                          {link.todo.title} · {link.todo.status}
-                          {link.todo.archivedAt ? " · Archived" : ""}
-                        </Link>
-                      ))}
-                    </li>
+                          <TaskFocusButton task={task} actions={actions} />
+                          <TaskRowActions task={task} actions={actions} />
+                        </div>
+                      }
+                    />
                   ))}
                 </ul>
+              ) : (
+                <p className="py-2 text-sm text-foreground/65">
+                  Choose the tasks you want to focus on today.
+                </p>
               )}
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  disabled={data.sessions.page <= 1}
-                  onClick={() => navigate("sessionPage", String(data.sessions.page - 1))}
-                  className={button}
-                >
-                  Previous sessions
-                </button>
-                <button
-                  type="button"
-                  disabled={data.sessions.page * data.sessions.pageSize >= data.sessions.total}
-                  onClick={() => navigate("sessionPage", String(data.sessions.page + 1))}
-                  className={button}
-                >
-                  Next sessions
-                </button>
-              </div>
             </section>
+            <Can capability="calendar.read">
+              <section
+                aria-label="Today's schedule"
+                className="min-w-0 space-y-2"
+              >
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  <CalendarDaysIcon
+                    className="size-4 text-foreground/60"
+                    aria-hidden="true"
+                  />
+                  Today&apos;s schedule
+                </h2>
+                {data.sessions.items.length ? (
+                  <ul className="divide-y divide-card-border rounded-lg border border-card-border px-3">
+                    {data.sessions.items.map((session) => {
+                      const task = session.taskLinks[0]?.todo;
+                      const area =
+                        task?.project?.name ?? task?.activityType?.name;
+                      const format = new Intl.DateTimeFormat("en-US", {
+                        timeZone: data.timeZone,
+                        hour: "numeric",
+                        minute: "2-digit",
+                      });
+                      return (
+                        <li key={session.id} className="py-2 text-sm">
+                          <p className="text-xs text-accent">
+                            {format.format(new Date(session.date))} –{" "}
+                            {format.format(new Date(session.endDate))}
+                          </p>
+                          {task && (
+                            <Link
+                              className="block break-words hover:text-accent"
+                              href={taskHref(task.id)}
+                            >
+                              {task.title}
+                            </Link>
+                          )}
+                          <Link
+                            href={`/events/${session.id}`}
+                            className="text-xs text-foreground/65 underline"
+                          >
+                            {session.completed
+                              ? "Completed work session"
+                              : "Work session"}
+                            {!task && ` · ${session.title}`}
+                          </Link>
+                          {area && (
+                            <span className="text-xs text-foreground/65">
+                              {" "}
+                              · {area}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-foreground/65">
+                    No work sessions today.
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <Link href="/events" className="text-accent">
+                    Open calendar
+                  </Link>
+                  {data.sessions.total > data.sessions.pageSize && (
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        className={button}
+                        disabled={data.sessions.page <= 1}
+                        onClick={() =>
+                          changeSessionPage(data.sessions.page - 1)
+                        }
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        className={button}
+                        disabled={
+                          data.sessions.page * data.sessions.pageSize >=
+                          data.sessions.total
+                        }
+                        onClick={() =>
+                          changeSessionPage(data.sessions.page + 1)
+                        }
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </Can>
           </div>
+          {actions.error && !actions.closure && (
+            <p role="alert" className="text-sm text-rose-500">
+              {actions.error}
+            </p>
+          )}
+          <section
+            aria-label="Needs attention"
+            className="border-t border-card-border pt-4"
+          >
+            <h2 className="mb-1 text-sm font-semibold">Needs attention</h2>
+            {daily.attention.length ? (
+              <ul className="divide-y divide-card-border">
+                {daily.attention.map(({ task, reasons }) => (
+                  <WorkTaskRow
+                    key={task.id}
+                    task={task}
+                    href={taskHref(task.id)}
+                    metadata={{}}
+                    secondary={
+                      <span
+                        className={
+                          reasons.includes("overdue") ? "text-rose-500" : ""
+                        }
+                      >
+                        {reasons
+                          .map((reason) => reasonLabels[reason])
+                          .join(" · ")}
+                      </span>
+                    }
+                    actions={<TaskFocusButton task={task} actions={actions} />}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="py-2 text-sm text-foreground/65">
+                Nothing else needs your attention.
+              </p>
+            )}
+          </section>
+          <section
+            aria-label="Upcoming tasks"
+            className="border-t border-card-border pt-4"
+          >
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">Upcoming · next 7 days</h2>
+              {!!daily.upcomingTotal && (
+                <Link href={all("next-seven")} className="text-sm text-accent">
+                  View all
+                </Link>
+              )}
+            </div>
+            {daily.upcoming.length ? (
+              <ul className="divide-y divide-card-border">
+                {daily.upcoming.map(({ task, dates }) => (
+                  <WorkTaskRow
+                    key={task.id}
+                    task={task}
+                    href={taskHref(task.id)}
+                    hideDeadline
+                    metadata={{}}
+                    secondary={dates
+                      .map(({ kind }) =>
+                        kind === "deadline"
+                          ? `Deadline ${shortTaskDate(task.deadlineDate ?? null, task.deadlineAt ?? null, data.timeZone)}`
+                          : `Follow-up ${shortTaskDate(task.activeFollowUp?.date ?? null, task.activeFollowUp?.at ?? null, data.timeZone)}`,
+                      )
+                      .join(" · ")}
+                    actions={<TaskFocusButton task={task} actions={actions} />}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="py-2 text-sm text-foreground/65">
+                No deadlines or follow-ups in the next seven days.
+              </p>
+            )}
+          </section>
+          {picker && (
+            <FocusPicker
+              onClose={() => setPicker(false)}
+              add={actions.toggleFocus}
+              selected={focusSet}
+              busy={actions.busy}
+              saveError={actions.error}
+            />
+          )}
+          <TaskActionDialogs actions={actions} />
         </>
-      )}
-      {taskId && (
-        <TaskQuickPanel
-          key={taskId}
-          id={taskId}
-          returnTo={`/my-work${query ? `?${query}` : ""}`}
-          onClose={() => navigate("task", "")}
-          onChanged={reload}
-        />
       )}
     </div>
   );

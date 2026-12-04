@@ -534,7 +534,15 @@ export async function workArticles(
   return {
     items: await db.knowledgeArticle.findMany({
       where,
-      select: articleSummarySelect,
+      select: {
+        ...articleSummarySelect,
+        ...(indirect && actorCan("work.read") ? {
+          tasks: {
+            where: { userId: currentUserId(), todo: { projectId: id, userId: currentUserId() } },
+            select: { todo: { select: { id: true, title: true } } },
+          },
+        } : {}),
+      },
       orderBy: [{ pinned: "desc" }, { updatedAt: "desc" }],
       skip: (page - 1) * pageSize,
       take: pageSize,

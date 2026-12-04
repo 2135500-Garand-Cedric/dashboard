@@ -1,3 +1,4 @@
+import { actorCan } from "@/lib/accounts/module-access.mjs";
 import { currentUserId } from "@/lib/accounts/context.mjs";
 import { readSnapshot } from "./read-snapshot";
 import type { Prisma, WorkAttachment, WorkNote } from "@/generated/prisma";
@@ -343,13 +344,20 @@ export async function taskTimeline(
   params: URLSearchParams,
 ) {
   const filter = params.get("filter") || "notes";
-  if (!["notes", "all"].includes(filter))
+  if (
+    !(
+      typeof parent === "number"
+        ? ["notes", "all"]
+        : ["notes", "project-notes", "task-notes", "all"]
+    ).includes(filter)
+  )
     throw new WorkValidationError("Choose Notes only or All activity.");
   const requested = pageNumber(params),
     pageSize = 20;
   return readSnapshot(prisma, async (db) => {
     await parentRow(db, parent);
-    const where =
+    const notesOnly = filter !== "all";
+    const ownedWhere =
       typeof parent === "number"
         ? supportWhere(parent)
         : {
@@ -366,12 +374,18 @@ export async function taskTimeline(
               },
             ],
           };
-    const activityWhere = {
-      ...where,
+    const where: Prisma.WorkNoteWhereInput = {
+      ...ownedWhere,
+      ...(typeof parent !== "number" && filter === "project-notes"
+        ? { projectId: parent.projectId, todoId: null }
+        : {}),
+      ...(filter === "task-notes" ? { projectId: null } : {}),
+    };
+    const activityWhere: Prisma.WorkActivityWhereInput = {
+      ...ownedWhere,
       action: { notIn: ["KEY_CREATE", "KEY_EDIT", "KEY_REMOVE"] },
     };
-    const noteCount =
-      filter === "notes" ? await db.workNote.count({ where }) : 0;
+    const noteCount = notesOnly ? await db.workNote.count({ where }) : 0;
     const followUpCount =
       filter === "notes" && typeof parent === "number"
         ? await db.workFollowUp.count({
@@ -382,10 +396,9 @@ export async function taskTimeline(
             },
           })
         : 0;
-    const total =
-      filter === "notes"
-        ? noteCount + followUpCount
-        : await db.workActivity.count({ where: activityWhere });
+    const total = notesOnly
+      ? noteCount + followUpCount
+      : await db.workActivity.count({ where: activityWhere });
     const page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize))),
       skip = (page - 1) * pageSize;
     if (filter === "notes" && typeof parent === "number") {
@@ -443,7 +456,7 @@ export async function taskTimeline(
         activity: [],
       };
     }
-    if (filter === "notes")
+    if (notesOnly)
       return {
         filter,
         total,
@@ -460,12 +473,15 @@ export async function taskTimeline(
         ).map(timelineNote),
         activity: [],
       };
+    const includeSourceTask =
+      typeof parent !== "number" && actorCan("work.read");
     const activity = await db.workActivity.findMany({
       where: activityWhere,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       skip,
       take: pageSize,
       include: {
+        todo: { select: { id: true, title: true } },
         noteRevision: { include: { note: { include: timelineNoteInclude } } },
       },
     });
@@ -475,8 +491,11 @@ export async function taskTimeline(
       page,
       pageSize,
       notes: [],
-      activity: activity.map((entry) => ({
+      activity: activity.map(({ todo, ...entry }) => ({
         ...entry,
+        ...(includeSourceTask && todo
+          ? { sourceTask: { ...todo, reference: taskReference(todo.id) } }
+          : {}),
         noteRevision:
           entry.noteRevision?.note.userId === workUserId() &&
           (typeof parent === "number"

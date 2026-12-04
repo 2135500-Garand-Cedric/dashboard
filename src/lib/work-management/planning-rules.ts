@@ -12,7 +12,25 @@ export const PLANNING_SECTIONS = [
   "undated",
   "backlog",
 ] as const;
-export type PlanningSection = (typeof PLANNING_SECTIONS)[number];
+export const DAILY_ATTENTION = [
+  "overdue",
+  "today",
+  "followups",
+  "actionable-urgent",
+  "new",
+  "intervention",
+] as const;
+export const DAILY_FILTERS = [
+  "active",
+  "today",
+  "next-seven",
+  "attention",
+  "actionable-urgent",
+  "intervention",
+] as const;
+export type PlanningSection =
+  | (typeof PLANNING_SECTIONS)[number]
+  | (typeof DAILY_FILTERS)[number];
 export function planningWindow(day: string, zone: string) {
   calendarDate(day);
   let through = day;
@@ -24,6 +42,17 @@ export function planningWindow(day: string, zone: string) {
     upcomingEnd: dayStart(through, zone),
   };
 }
+export function blockingDependencyWhere(
+  owner: number,
+): Prisma.TodoDependencyWhereInput {
+  return {
+    OR: [
+      { legacyReviewReason: { not: null } },
+      { prerequisite: { userId: { not: owner } } },
+      { prerequisite: { status: { not: "DONE" } } },
+    ],
+  };
+}
 export function planningWhere(
   section: PlanningSection,
   day: string,
@@ -31,25 +60,78 @@ export function planningWhere(
   now: Date,
   owner: number,
 ): Prisma.TodoWhereInput {
-  const window = planningWindow(day, zone);
   switch (section) {
+    case "active":
+      return {};
+    case "attention":
+      return {
+        OR: DAILY_ATTENTION.map((reason) =>
+          planningWhere(reason, day, zone, now, owner),
+        ),
+      };
+    case "today":
+      return {
+        OR: [
+          { deadlineDate: day },
+          {
+            deadlineAt: { gte: now, lt: dayStart(nextCalendarDate(day), zone) },
+          },
+        ],
+      };
+    case "next-seven": {
+      const from = nextCalendarDate(day);
+      const to = planningWindow(from, zone).through;
+      const dates = { gte: from, lt: to };
+      const times = { gte: dayStart(from, zone), lt: dayStart(to, zone) };
+      return {
+        OR: [
+          { deadlineDate: dates },
+          { deadlineAt: times },
+          {
+            followUps: {
+              some: { status: "ACTIVE", OR: [{ date: dates }, { at: times }] },
+            },
+          },
+        ],
+      };
+    }
+    case "actionable-urgent":
+      return {
+        priorityLevel: "URGENT",
+        status: { in: ["NEW", "TODO", "IN_PROGRESS"] },
+        NOT: planningWhere("blocked", day, zone, now, owner),
+      };
+    case "intervention":
+      return {
+        status: "IN_PROGRESS",
+        ...planningWhere("blocked", day, zone, now, owner),
+      };
     case "new":
       return { status: "NEW" };
     case "focus":
-      return { focusRecords: { some: { userId: owner, date: day, active: true } } };
+      return {
+        focusRecords: { some: { userId: owner, date: day, active: true } },
+      };
     case "overdue":
-      return { OR: [{ deadlineDate: { lt: day } }, { deadlineAt: { lt: now } }] };
-    case "upcoming":
+      return {
+        OR: [{ deadlineDate: { lt: day } }, { deadlineAt: { lt: now } }],
+      };
+    case "upcoming": {
+      const window = planningWindow(day, zone);
       return {
         OR: [
           { deadlineDate: { gte: day, lt: window.through } },
           { deadlineAt: { gte: now, lt: window.upcomingEnd } },
         ],
       };
+    }
     case "followups":
       return {
         followUps: {
-          some: { status: "ACTIVE", OR: [{ date: { lte: day } }, { at: { lte: now } }] },
+          some: {
+            status: "ACTIVE",
+            OR: [{ date: { lte: day } }, { at: { lte: now } }],
+          },
         },
       };
     case "waiting":
@@ -57,13 +139,7 @@ export function planningWhere(
     case "blocked":
       return {
         prerequisites: {
-          some: {
-            OR: [
-              { legacyReviewReason: { not: null } },
-              { prerequisite: { userId: { not: owner } } },
-              { prerequisite: { status: { not: "DONE" } } },
-            ],
-          },
+          some: blockingDependencyWhere(owner),
         },
       };
     case "urgent":

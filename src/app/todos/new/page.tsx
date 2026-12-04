@@ -13,8 +13,16 @@ import type {
   WorkActivityType,
   WorkTodo,
   WorkProject,
+  WorkStatus,
 } from "@/lib/work-management/types";
-import { KIND_LABELS, PRIORITY_LABELS } from "@/lib/work-management/types";
+import {
+  KIND_LABELS,
+  PRIORITY_LABELS,
+  STATUS_LABELS,
+  WORK_PRIORITIES,
+  WORK_STATUSES,
+  isClosed,
+} from "@/lib/work-management/types";
 
 const write = createWorkWriter();
 const input =
@@ -25,6 +33,13 @@ function TaskForm() {
   const params = useSearchParams(),
     router = useRouter(),
     search = params.toString();
+  const requestedStatus = params.get("status") as WorkStatus | null;
+  const initialStatus =
+    requestedStatus &&
+    WORK_STATUSES.includes(requestedStatus) &&
+    !isClosed(requestedStatus)
+      ? requestedStatus
+      : undefined;
   const initial = useMemo(
     () => ({
       firstDeadline: params.get("deadline") || "",
@@ -35,7 +50,9 @@ function TaskForm() {
       activityType: params.get("activityType") || "",
       project: params.get("project") || "",
       stage: params.get("stage") || "",
-      priority: "NORMAL",
+      priority:
+        WORK_PRIORITIES.find((level) => level === params.get("priority")) ??
+        "NORMAL",
       kind: "TASK",
     }),
     [params],
@@ -94,7 +111,7 @@ function TaskForm() {
   useEffect(() => {
     void loadActivityTypes();
     if (projectsAllowed) void loadProjects();
-  }, []);
+  }, [projectsAllowed]);
   useEffect(() => {
     let active = true;
     setProjectDetails(null);
@@ -128,6 +145,11 @@ function TaskForm() {
         ← Back
       </button>
       <h1 className="text-2xl font-bold">New task</h1>
+      {initialStatus && (
+        <p className="text-sm text-foreground/70">
+          Initial status: {STATUS_LABELS[initialStatus]}
+        </p>
+      )}
       <form
         aria-label="New task"
         className="space-y-4 rounded-xl border border-card-border bg-card-bg p-5"
@@ -167,6 +189,7 @@ function TaskForm() {
                   }
                 : {}),
               title: draft.title,
+              ...(initialStatus ? { status: initialStatus } : {}),
               description: draft.description || null,
               ...(draft.activityType
                 ? {

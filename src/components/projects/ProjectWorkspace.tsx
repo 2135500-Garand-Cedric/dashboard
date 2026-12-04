@@ -3,16 +3,22 @@ import Can from "@/components/accounts/Can";
 import WorkDocumentation from "@/components/knowledge/WorkDocumentation";
 import {
   CalendarDaysIcon,
-  ArrowPathIcon,
+  EllipsisHorizontalIcon,
+  TagIcon,
   PencilSquareIcon,
+  SparklesIcon,
   CheckCircleIcon,
   XCircleIcon,
   ArchiveBoxIcon,
   ArrowUturnLeftIcon,
 } from "@heroicons/react/24/outline";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useCapability } from "@/context/AccessContext";
+import { useSnackbar } from "@/context/SnackbarContext";
+import { writtenEventDate } from "@/lib/work-management/event-display";
 import DashboardBackLink from "@/components/DashboardBack";
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createWorkWriter, workRead } from "@/lib/work-management/client";
 import type {
   WorkProject,
@@ -23,10 +29,9 @@ import AllWork from "@/components/work/AllWork";
 import TaskTimeline from "@/components/work/TaskTimeline";
 import TaskAttachments from "@/components/work/TaskAttachments";
 import { useWorkDraftGuard } from "@/components/work/useWorkDraftGuard";
-import ProjectSchedule from "./ProjectSchedule";
+import ProjectOverview, { ProjectProgress } from "./ProjectOverview";
 import ProjectEditor from "./ProjectEditor";
 import ProjectStages from "./ProjectStages";
-import ProjectMilestones from "./ProjectMilestones";
 const button =
   "inline-flex items-center justify-center gap-2 rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50";
 const actionStyle: Record<string, string> = {
@@ -49,6 +54,9 @@ function ActionIcon({ action }: { action: string }) {
           : ArrowUturnLeftIcon;
   return <Icon className="h-4 w-4" />;
 }
+const tabs = ["Tasks", "Overview", "Activity", "Resources"] as const;
+type Tab = Lowercase<(typeof tabs)[number]>;
+
 type Review = {
   project: WorkProject;
   counts: WorkProject["counts"];
@@ -57,6 +65,20 @@ type Review = {
   action: string;
 };
 export default function ProjectWorkspace({ id }: { id: number }) {
+  const params = useSearchParams();
+  const requestedTab = params.get("tab");
+  const tab: Tab =
+    requestedTab === "overview" ||
+    requestedTab === "activity" ||
+    requestedTab === "resources"
+      ? requestedTab
+      : "tasks";
+  const [visited, setVisited] = useState<Tab[]>([]);
+  const canEdit = useCapability("projects.update");
+  const canReadWork = useCapability("work.read");
+  const assistant = useCapability("assistant.use");
+  const { showMessage } = useSnackbar();
+  const actions = useRef<HTMLDetailsElement>(null);
   const [project, setProject] = useState<WorkProject | null>(null),
     [error, setError] = useState(""),
     [editing, setEditing] = useState(false),
@@ -86,34 +108,59 @@ export default function ProjectWorkspace({ id }: { id: number }) {
   );
   const [taskRefresh, setTaskRefresh] = useState(0);
   const current = useRef(id);
+  const requests = useRef({ generation: 0 }).current;
   current.current = id;
   const load = useCallback(async () => {
+    const generation = ++requests.generation;
     try {
       const row = await workRead<WorkProject>(`/api/projects/${id}`);
-      if (current.current === id) {
-        setProject(row);
+      if (current.current === id && requests.generation === generation) {
+        setProject((previous) =>
+          !previous || row.revision >= previous.revision ? row : previous,
+        );
         setTaskRefresh((value) => value + 1);
       }
     } catch (e) {
-      if (current.current === id)
+      if (current.current === id && requests.generation === generation)
         setError(e instanceof Error ? e.message : "Unable to load project.");
     }
-  }, [id]);
+  }, [id, requests]);
   useEffect(() => {
-    let active = true;
     setProject(null);
     setError("");
-    void workRead<WorkProject>(`/api/projects/${id}`)
-      .then((row) => {
-        if (active) setProject(row);
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
+    void load();
     return () => {
-      active = false;
+      requests.generation++;
     };
+  }, [load, requests]);
+  useEffect(() => {
+    setVisited((previous) =>
+      previous.includes(tab) ? previous : [...previous, tab],
+    );
+  }, [tab]);
+  useEffect(() => {
+    if (window.location.hash !== "#project-milestones") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", "overview");
+    window.history.replaceState(null, "", url);
   }, [id]);
+  const projectLoaded = !!project;
+  useEffect(() => {
+    if (
+      tab === "overview" &&
+      projectLoaded &&
+      window.location.hash === "#project-milestones"
+    )
+      document.getElementById("project-milestones")?.scrollIntoView();
+  }, [tab, projectLoaded]);
+  function selectTab(value: Tab) {
+    if (value === tab) return;
+    const url = new URL(window.location.href);
+    if (value === "tasks") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", value);
+    url.hash = "";
+    window.history.pushState(null, "", url);
+  }
   useEffect(() => {
     if (review) dialog.current?.showModal();
   }, [review]);
@@ -136,7 +183,7 @@ export default function ProjectWorkspace({ id }: { id: number }) {
   const supportBusy = notesState.busy || filesState.busy;
   if (!project)
     return (
-      <div className="pt-12 md:pt-2">
+      <div className="py-3">
         {error ? (
           <p role="alert">
             {error}{" "}
@@ -157,208 +204,302 @@ export default function ProjectWorkspace({ id }: { id: number }) {
       </div>
     );
   return (
-    <div className="min-w-0 space-y-5 pb-8 pt-12 md:pt-2">
+    <div className="mx-auto min-w-0 max-w-[1180px] rounded-xl border border-card-border bg-card-bg p-3.5 sm:p-5 lg:p-6">
       <header className="space-y-3">
-        <DashboardBackLink href="/projects" className={button} />
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs text-gray-500">
-              {project.reference} · {project.status}
-              {project.archivedAt ? " · Archived" : ""}
-            </p>
-            <h1 className="break-words text-2xl font-bold">{project.name}</h1>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-foreground/65">
+            <DashboardBackLink
+              href="/projects"
+              className="rounded px-1 py-2 hover:bg-foreground/5"
+            >
+              Projects
+            </DashboardBackLink>
+            <span aria-hidden="true">/</span>
+            <span>{project.reference}</span>
           </div>
-          <div className="ml-auto flex max-w-full flex-wrap justify-end gap-2">
-            <Link
-              href={`/events?project=${id}`}
-              className={`${button} border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400`}
-            >
-              <CalendarDaysIcon className="h-4 w-4" />
-              Project calendar
-            </Link>
-            <button
-              type="button"
-              disabled={busy || supportBusy || editing}
-              onClick={() => {
-                if (leave()) {
-                  setError("");
-                  void load();
-                }
-              }}
-              className={`${button} bg-slate-500/10`}
-            >
-              <ArrowPathIcon className="h-4 w-4" />
-              Reload project
-            </button>
-            {!project.archivedAt && (
-              <Can capability="projects.update">
-                <button
-                  type="button"
-                  disabled={busy || supportBusy || editing}
-                  onClick={() => setEditing(true)}
-                  className={`${button} border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400`}
-                >
-                  <PencilSquareIcon className="h-4 w-4" />
-                  Edit project
-                </button>
-              </Can>
-            )}
-            <Can capability="projects.update">
-              {(project.archivedAt
-                ? ["restore"]
-                : project.status === "ACTIVE"
-                  ? ["complete", "cancel", "archive"]
-                  : ["reopen", "archive"]
-              ).map((action) => (
-                <button
-                  type="button"
-                  key={action}
-                  disabled={busy || supportBusy || editing}
-                  onClick={() =>
-                    void perform(async () => {
-                      if (!leave()) return;
-                      if (["complete", "cancel", "archive"].includes(action)) {
-                        const preview = await workRead<Omit<Review, "action">>(
-                          `/api/projects/${id}/transition`,
-                        );
-                        setReview({ ...preview, action });
-                        setAck(false);
-                        setSummary("");
-                      } else if (
-                        window.confirm(
-                          `${action === "restore" ? "Restore" : "Reopen"} this project? Tasks and sessions keep their current state.`,
-                        )
-                      ) {
-                        setProject(
-                          await writer.current<WorkProject>(
-                            `/api/projects/${id}/transition`,
-                            "POST",
-                            { action },
-                            project.revision,
-                          ),
-                        );
-                      }
-                    })
-                  }
-                  className={`${button} ${actionStyle[action]}`}
-                >
-                  <ActionIcon action={action} />
-                  {action === "complete"
-                    ? "Complete project"
-                    : action === "cancel"
-                      ? "Cancel project"
-                      : action === "archive"
-                        ? "Archive project"
-                        : action === "reopen"
-                          ? "Reopen project"
-                          : "Restore project"}
-                </button>
-              ))}
+          <div className="flex shrink-0 items-center gap-1">
+            <Can capability="calendar.read">
+              <Link
+                href={`/events?project=${id}`}
+                aria-label="Project calendar"
+                title="Project calendar"
+                className="rounded-md p-2 hover:bg-foreground/5"
+              >
+                <CalendarDaysIcon className="size-5" aria-hidden="true" />
+              </Link>
             </Can>
+            {(canEdit || assistant) && (
+              <details ref={actions} className="relative">
+                <summary
+                  aria-label="Project actions"
+                  className="flex size-9 cursor-pointer list-none items-center justify-center rounded-md hover:bg-foreground/5 [&::-webkit-details-marker]:hidden"
+                >
+                  <EllipsisHorizontalIcon
+                    className="size-5"
+                    aria-hidden="true"
+                  />
+                </summary>
+                <div className="absolute right-0 z-20 mt-1 flex w-52 flex-col gap-1 rounded-lg border border-card-border bg-card-bg p-2 shadow-xl">
+                  {assistant && (
+                    <Link href={`/assistant?project=${id}`} className={button}>
+                      <SparklesIcon className="size-4" aria-hidden="true" />{" "}
+                      Assistant
+                    </Link>
+                  )}
+                  {canEdit && !project.archivedAt && (
+                    <button
+                      type="button"
+                      disabled={busy || supportBusy || editing}
+                      onClick={() => {
+                        actions.current?.removeAttribute("open");
+                        setEditing(true);
+                      }}
+                      className={button}
+                    >
+                      <PencilSquareIcon className="size-4" aria-hidden="true" />{" "}
+                      Edit project
+                    </button>
+                  )}
+                  {canEdit &&
+                    (project.archivedAt
+                      ? ["restore"]
+                      : project.status === "ACTIVE"
+                        ? ["complete", "cancel", "archive"]
+                        : ["reopen", "archive"]
+                    ).map((action) => (
+                      <button
+                        key={action}
+                        type="button"
+                        disabled={busy || supportBusy || editing}
+                        className={`${button} ${actionStyle[action]}`}
+                        onClick={() => {
+                          actions.current?.removeAttribute("open");
+                          void perform(async () => {
+                            if (!leave()) return;
+                            if (
+                              ["complete", "cancel", "archive"].includes(action)
+                            ) {
+                              const preview = await workRead<
+                                Omit<Review, "action">
+                              >(`/api/projects/${id}/transition`);
+                              setReview({ ...preview, action });
+                              setAck(false);
+                              setSummary("");
+                            } else if (
+                              window.confirm(
+                                `${action === "restore" ? "Restore" : "Reopen"} this project?`,
+                              )
+                            ) {
+                              setProject(
+                                await writer.current<WorkProject>(
+                                  `/api/projects/${id}/transition`,
+                                  "POST",
+                                  { action },
+                                  project.revision,
+                                ),
+                              );
+                              setTaskRefresh((value) => value + 1);
+                              showMessage(
+                                action === "restore"
+                                  ? "Project restored."
+                                  : "Project reopened.",
+                              );
+                            }
+                          });
+                        }}
+                      >
+                        <ActionIcon action={action} />
+                        <span className="capitalize">{action} project</span>
+                      </button>
+                    ))}
+                </div>
+              </details>
+            )}
           </div>
         </div>
+        <h1 className="min-w-0 text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">
+          {project.name}
+        </h1>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          <span
+            className={`inline-flex items-center gap-1.5 capitalize ${project.status === "ACTIVE" && !project.archivedAt ? "text-emerald-700 dark:text-emerald-400" : "text-foreground/70"}`}
+          >
+            <span
+              aria-hidden="true"
+              className="size-2 rounded-full bg-current"
+            />
+            {project.archivedAt ? "Archived" : project.status.toLowerCase()}
+          </span>
+          {project.activityType && (
+            <span className="inline-flex items-center gap-1.5">
+              <TagIcon
+                className="size-4 text-foreground/55"
+                aria-hidden="true"
+              />
+              {project.activityType.name}
+            </span>
+          )}
+          {(project.startDate || project.targetDate) && (
+            <span className="inline-flex items-center gap-1.5 text-foreground/80">
+              <CalendarDaysIcon
+                className="size-4 shrink-0 text-foreground/55"
+                aria-hidden="true"
+              />
+              {project.startDate &&
+                writtenEventDate(project.startDate, "UTC", true)}
+              {project.startDate && project.targetDate
+                ? " – "
+                : project.targetDate
+                  ? "Target "
+                  : ""}
+              {project.targetDate &&
+                writtenEventDate(project.targetDate, "UTC", true)}
+            </span>
+          )}
+        </div>
+        <ProjectProgress
+          completed={project.counts.completed}
+          total={project.counts.total}
+        />
+        <nav
+          aria-label="Project sections"
+          className="grid grid-cols-4 border-b border-card-border sm:flex sm:gap-5"
+        >
+          {tabs.map((label) => {
+            const value = label.toLowerCase() as Tab;
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-current={tab === value ? "page" : undefined}
+                aria-controls={`project-${value}`}
+                onClick={() => selectTab(value)}
+                className={`min-w-0 border-b-2 py-2.5 text-xs sm:text-sm ${tab === value ? "border-blue-500 font-medium text-accent" : "border-transparent text-foreground/70 hover:text-foreground"}`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </nav>
       </header>
-      {error && (
+      {error && !review && (
         <p
           role="alert"
-          className="rounded border border-rose-500/30 p-3 text-rose-500"
+          className="my-3 rounded border border-rose-500/30 p-3 text-sm text-rose-500"
         >
           {error}
         </p>
       )}
-      {editing ? (
-        <ProjectEditor
-          project={project}
-          onSaved={(row) => {
-            setProject(row);
-            setEditing(false);
-          }}
-          onCancel={() => setEditing(false)}
-        />
-      ) : (
-        <section
-          aria-label="Project summary"
-          className="space-y-4 rounded-xl border border-card-border bg-card-bg p-5"
-        >
-          <ProjectSchedule project={project} />
-          <div className="grid gap-5 lg:grid-cols-2">
-            <div>
-              <h2 className="font-semibold">Objective</h2>
-              <p className="mt-2 whitespace-pre-wrap break-words text-sm">
-                {project.objective || "No objective recorded."}
-              </p>
-            </div>
-            <div>
-              <h2 className="font-semibold">Current summary</h2>
-              <p className="mt-2 whitespace-pre-wrap break-words text-sm">
-                {project.summary || "No summary recorded."}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-x-6 gap-y-2">
-            <strong>
-              {project.counts.completed}/{project.counts.total} tasks completed
-            </strong>
-            <span>{project.counts.unfinished} unfinished</span>
-            <span>{project.counts.cancelled} cancelled</span>
-            <span>{project.counts.archived} archived</span>
-          </div>
-
-          {project.completionSummary && (
-            <p className="whitespace-pre-wrap break-words text-sm">
-              Closure summary: {project.completionSummary}
-            </p>
-          )}
-        </section>
+      {editing && (
+        <div className="mt-4">
+          <ProjectEditor
+            project={project}
+            onSaved={(row) => {
+              setProject(row);
+              setEditing(false);
+              showMessage("Project saved.");
+            }}
+            onCancel={() => setEditing(false)}
+          />
+        </div>
       )}
-      <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(300px,360px)]">
-        <div className="min-w-0 space-y-5">
-          <ProjectMilestones project={project} onChanged={setProject} />
-          <Can capability="knowledge.read">
-            <WorkDocumentation kind="project" id={id} title={project.name} />
-          </Can>
-          <div className="rounded-xl border border-card-border bg-card-bg p-4">
-            <TaskTimeline
-              ref={notes}
-              id={id}
-              basePath={`/api/projects/${id}`}
-              revision={project.revision}
-              onStateChange={setNotesState}
-              onRecordsChanged={() => {
+      {(tab === "tasks" || visited.includes("tasks")) && (
+        <section
+          id="project-tasks"
+          aria-label="Project tasks"
+          hidden={tab !== "tasks"}
+          className="mt-4"
+        >
+          {canReadWork && (
+            <AllWork
+              projectId={id}
+              refreshSignal={taskRefresh}
+              projectStages={project.stages}
+              stageProgress={project.stageProgress}
+              projectActivityType={project.activityType}
+              basePath={`/projects/${id}`}
+              onTasksChanged={() => {
                 void load();
               }}
+              allowCapture={project.status === "ACTIVE" && !project.archivedAt}
             />
-            <Can capability="work.files.read">
-              <TaskAttachments
-                ref={files}
-                id={id}
-                basePath={`/api/projects/${id}`}
-                onStateChange={setFilesState}
-                onRecordsChanged={() => {
-                  void load();
-                }}
-              />
-            </Can>
-          </div>
-        </div>
-        <ProjectStages project={project} onChanged={setProject} />
-      </div>
-      <section className="rounded-xl border border-card-border bg-card-bg p-4">
-        <Suspense fallback={<p role="status">Loading project tasks…</p>}>
-          <AllWork
-            projectId={id}
-            refreshSignal={taskRefresh}
-            projectStages={project.stages}
-            projectActivityType={project.activityType}
-            basePath={`/projects/${id}`}
-            onTasksChanged={() => {
+          )}
+          <details className="mt-3 border-t border-card-border py-2">
+            <summary className="cursor-pointer py-1 text-sm font-medium">
+              Manage stages
+            </summary>
+            <div className="pt-2">
+              <ProjectStages project={project} onChanged={setProject} />
+            </div>
+          </details>
+        </section>
+      )}
+      {(tab === "overview" || visited.includes("overview")) && (
+        <section
+          id="project-overview"
+          aria-label="Project overview"
+          hidden={tab !== "overview"}
+          className="mt-4"
+        >
+          <ProjectOverview project={project} onChanged={setProject} />
+        </section>
+      )}
+      {(tab === "activity" || visited.includes("activity")) && (
+        <section
+          id="project-activity"
+          aria-label="Project activity"
+          hidden={tab !== "activity"}
+          className="mt-4"
+        >
+          <TaskTimeline
+            compact
+            ref={notes}
+            id={id}
+            basePath={`/api/projects/${id}`}
+            revision={project.revision}
+            refreshToken={taskRefresh}
+            onStateChange={setNotesState}
+            onRecordsChanged={() => {
               void load();
             }}
-            allowCapture={project.status === "ACTIVE" && !project.archivedAt}
           />
-        </Suspense>
-      </section>
+        </section>
+      )}
+      {(tab === "resources" || visited.includes("resources")) && (
+        <section
+          id="project-resources"
+          aria-label="Project resources"
+          hidden={tab !== "resources"}
+          className="mt-4 space-y-3"
+        >
+          <Can capability="work.files.read">
+            <details>
+              <summary className="cursor-pointer rounded-md bg-foreground/5 px-3 py-2 text-sm font-medium">
+                Project attachments
+              </summary>
+              <div data-task-resource-body className="px-2 py-2">
+                <TaskAttachments
+                  ref={files}
+                  id={id}
+                  basePath={`/api/projects/${id}`}
+                  onStateChange={setFilesState}
+                  onRecordsChanged={() => {
+                    void load();
+                  }}
+                />
+              </div>
+            </details>
+          </Can>
+          <Can capability="knowledge.read">
+            <WorkDocumentation
+              compact
+              kind="project"
+              id={id}
+              title={project.name}
+            />
+          </Can>
+        </section>
+      )}
       {review && (
         <dialog
           ref={dialog}
@@ -431,7 +572,9 @@ export default function ProjectWorkspace({ id }: { id: number }) {
                     review.project.revision,
                   );
                   setProject(row);
+                  setTaskRefresh((value) => value + 1);
                   setReview(null);
+                  showMessage("Project updated.");
                 })
               }
               className={`${button} bg-blue-600 text-white`}

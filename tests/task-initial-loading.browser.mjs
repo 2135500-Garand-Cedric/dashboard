@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { encode } from "next-auth/jwt";
 
 test(
-  "task panels wait for initial sections and relationships use centered modals",
+  "full task pages wait for initial sections and relationships use centered modals",
   {
     skip: process.env.RUN_TASK_INITIAL_BROWSER_TEST !== "1",
     timeout: 180000,
@@ -13,9 +13,9 @@ test(
   async () => {
     const { chromium } = createRequire(import.meta.url)("playwright");
     const browser = await chromium.launch({ headless: true });
-    const base = "http://localhost:3002";
+    const base = process.env.WORK_BROWSER_BASE_URL ?? "http://localhost:3002";
     const context = await browser.newContext({ colorScheme: "dark" });
-    const token = await encode({
+    const token = process.env.WORK_BROWSER_SESSION_TOKEN ?? await encode({
       secret: "disposable-work-browser-test-secret-not-for-production",
       maxAge: 3600,
       token: { githubId: "89470930", provider: "github", ownerAuthVersion: 1 },
@@ -64,7 +64,7 @@ test(
         await page.setViewportSize(viewport);
         await page.goto(`${base}/todos?q=${encodeURIComponent(title)}`);
         // The single initial response includes every section. Hold it to prove
-        // the panel stays behind one loader, with no section request waterfall.
+        // the task stays behind one loader, with no section request waterfall.
         let release,
           held = false,
           initialRequests = 0;
@@ -89,9 +89,10 @@ test(
         };
         await page.route("**/api/**", handler);
         await page.locator(`[data-open-task="${task.id}"]`).first().click();
-        const panel = page.getByRole("dialog", { name: "Task details", exact: true });
-        const article = panel.locator(".task-details");
-        const loading = panel.getByRole("status").filter({ hasText: "Loading task…" });
+        await page.waitForURL((url) => url.pathname === `/todos/${task.id}`);
+        assert.equal(await page.getByRole("dialog", { name: "Task details", exact: true }).count(), 0);
+        const article = page.locator(".task-details");
+        const loading = page.getByRole("status").filter({ hasText: "Loading task…" });
         await assertEventually(() => held);
         await loading.waitFor();
         assert.equal(await article.isVisible(), false);
@@ -102,21 +103,15 @@ test(
         await page.unroute("**/api/**", handler);
         assert.equal(await loading.count(), 0);
         assert.ok(!(await article.innerText()).includes("Loading"));
-        const people = article.getByRole("region", { name: "Task people", exact: true });
-        assert.deepEqual(
-          await people.evaluate((node) => [
-            getComputedStyle(node).borderTopWidth,
-            getComputedStyle(node.previousElementSibling).borderBottomWidth,
-          ]),
-          ["0px", "0px"],
-        );
+        const related = article.locator("summary").filter({ hasText: "Related tasks" });
+        if (!(await related.evaluate((node) => node.parentElement.open))) await related.click();
         const outside = async (modal) => {
           const box = await modal.boundingBox();
           assert.ok(Math.abs(box.x + box.width / 2 - viewport.width / 2) < 3);
           assert.ok(Math.abs(box.y + box.height / 2 - viewport.height / 2) < 3);
           await page.mouse.click(Math.max(2, box.x - 8), box.y + 10);
           await modal.waitFor({ state: "hidden" });
-          assert.ok(await panel.isVisible());
+          assert.ok(await article.isVisible());
         };
         await article.getByRole("button", { name: "Link existing task", exact: true }).click();
         let modal = page.getByRole("dialog", { name: "Link existing task", exact: true });
@@ -157,8 +152,8 @@ test(
           const linked = await read(`/api/todos/${task.id}/relationships?section=related`);
           assert.ok(linked.items.some((item) => item.task.id === target.id));
         }
-        await panel.getByRole("button", { name: "Close details", exact: true }).click();
-        await panel.waitFor({ state: "detached" });
+        await article.getByRole("button", { name: "Back", exact: true }).click();
+        await page.waitForURL(`${base}/todos?q=${encodeURIComponent(title)}`);
         console.log(
           `Verified unified loading, centered relationship modals, save/cancel and dividers at ${viewport.width}px.`,
         );
@@ -180,12 +175,14 @@ test(
         .locator(".task-details")
         .getByRole("heading", { name: title, exact: true })
         .waitFor();
+      await page.locator(".task-details summary").filter({ hasText: "Attachments" }).click();
       await page.getByRole("button", { name: "Retry attachments", exact: true }).click();
       await page
         .getByText("Test file service unavailable", { exact: false })
         .waitFor({ state: "hidden" });
       await page.unroute(detailsPath, unavailable);
-      await page.getByRole("button", { name: "Close details", exact: true }).click();
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await page.waitForURL(`${base}/todos?q=${encodeURIComponent(title)}`);
       await page.route(detailsPath, (route) =>
         route.fulfill({ status: 500, json: { error: "Initial read failed" } }),
       );

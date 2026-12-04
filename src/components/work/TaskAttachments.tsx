@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 import {
   useInitialTaskLoad,
@@ -33,13 +34,21 @@ const TaskAttachments = forwardRef<
   {
     id: number;
     basePath?: string;
+    onCountChange?: (count: number) => void;
     onStateChange: (state: SupportEditorState) => void;
     onRecordsChanged: () => void;
   }
 >(function TaskAttachments(
-  { id, basePath = `/api/todos/${id}`, onStateChange, onRecordsChanged },
+  {
+    id,
+    basePath = `/api/todos/${id}`,
+    onStateChange,
+    onRecordsChanged,
+    onCountChange,
+  },
   ref,
 ) {
+  const { showMessage } = useSnackbar();
   const cached = drafts.get(basePath),
     [file, setFile] = useState<File | null>(cached?.file ?? null),
     [replacement, setReplacement] = useState<WorkAttachment | null>(
@@ -59,6 +68,7 @@ const TaskAttachments = forwardRef<
     [notice, setNotice] = useState(""),
     [preview, setPreview] = useState<WorkAttachment | null>(null),
     [imageError, setImageError] = useState(false);
+  const publishSuccess = basePath.startsWith("/api/todos/") ? showMessage : setNotice;
   const selectionTarget = useRef<WorkAttachment | null>(null);
   const lock = useRef(false),
     liveDraft = useRef<{
@@ -81,6 +91,10 @@ const TaskAttachments = forwardRef<
     [discard, file],
   );
   const read = useTaskRead();
+  const count = data?.total;
+  useEffect(() => {
+    if (count !== undefined) onCountChange?.(count);
+  }, [count, onCountChange]);
   useInitialTaskLoad(!data && !loadError);
   useEffect(() => {
     onStateChange({ dirty: !!file, busy });
@@ -247,7 +261,7 @@ const TaskAttachments = forwardRef<
                   discard();
                   setPreview(null);
                   setPage(1);
-                  setNotice(
+                  publishSuccess(
                     result.cleanupPending
                       ? "Attachment saved. Cleanup of the previous file is pending; retry cleanup below."
                       : "Attachment saved.",
@@ -369,7 +383,7 @@ const TaskAttachments = forwardRef<
                                 );
                                 if (preview?.id === item.id) setPreview(null);
                                 if (replacement?.id === item.id) discard();
-                                setNotice(
+                                publishSuccess(
                                   result.cleanupPending
                                     ? "Attachment removed; file cleanup is pending. Retry cleanup below."
                                     : "Attachment removed.",
@@ -397,7 +411,7 @@ const TaskAttachments = forwardRef<
                             undefined,
                             item.revision,
                           );
-                          setNotice(
+                          publishSuccess(
                             result.cleanupPending
                               ? "File cleanup is still pending. Check private storage permissions and try again."
                               : "File cleanup completed.",

@@ -1,4 +1,5 @@
 "use client";
+import { DASHBOARD_REFRESH_MS } from "@/lib/dashboard-refresh";
 import { useDateTime } from "@/context/SettingsContext";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -45,7 +46,7 @@ export default function TodoDashboardTile() {
       });
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") setRefresh((value) => value + 1);
-    }, 60000);
+    }, DASHBOARD_REFRESH_MS);
     return () => {
       clearInterval(timer);
       active = false;
@@ -56,14 +57,14 @@ export default function TodoDashboardTile() {
       <div className="mb-4 flex items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Tasks</h2>
         <Link href="/my-work" className="text-sm text-blue-400 underline">
-          My Work
+          Today
         </Link>
         <button
           type="button"
           onClick={() => pageRouter("/", "/todos")}
           className="text-sm text-blue-500"
         >
-          View all
+          All tasks
         </button>
       </div>
       {error ? (

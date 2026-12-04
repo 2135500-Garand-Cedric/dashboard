@@ -1,4 +1,4 @@
-import { actorCan, assertCapability } from "@/lib/accounts/module-access.mjs";
+import { actorCan } from "@/lib/accounts/module-access.mjs";
 import { currentUserId } from "@/lib/accounts/context.mjs";
 import { saveRecurrenceInTransaction } from "./recurrence-server";
 import { recordSaveFailure } from "@/lib/audit/failure";
@@ -28,7 +28,9 @@ import {
   workQueryWhere,
   workQueryOrder,
   WORK_PAGE_SIZE,
+  type WorkQuery,
 } from "./query";
+import { blockingDependencyWhere } from "./planning-rules";
 import { taskReference, isClosed } from "./types";
 import {
   TASK_FIELDS,
@@ -51,7 +53,7 @@ import {
 } from "./graph";
 
 import { getAppTimeZone } from "@/lib/time-zone-context";
-import { dateSortInstant, workDateState } from "./dates";
+import { dateSortInstant, localToday, workDateState } from "./dates";
 import { retireFollowUps } from "./date-lifecycle";
 
 import { validateNewMembership, appendProjectActivity } from "./project-core";
@@ -345,9 +347,109 @@ export async function getTodo(id: number) {
     isolationLevel: "RepeatableRead",
   });
 }
+async function workListSnapshot(query: WorkQuery) {
+  const owner = workUserId(),
+    zone = getAppTimeZone(),
+    now = new Date();
+  const focusDate = localToday(now, zone);
+  const projectsAllowed = actorCan("projects.read");
+  await ensureOccurrences(prisma, owner, now);
+  return readSnapshot(prisma, async (db) => {
+    const rows = await db.todo.findMany({
+      where: {
+        AND: [
+          workQueryWhere(query, owner, now, zone),
+          (await recurrenceVisibility(db, now)).task,
+        ],
+      },
+      select: {
+        id: true,
+        title: true,
+        revision: true,
+        status: true,
+        priorityLevel: true,
+        archivedAt: true,
+        activityTypeId: true,
+        activityType: {
+          select: { id: true, name: true, color: true, active: true },
+        },
+        project: {
+          select: { id: true, name: true, status: true, userId: true },
+        },
+        deadlineDate: true,
+        deadlineAt: true,
+        deadlineTimeZone: true,
+        followUps: { where: { status: "ACTIVE" }, take: 1 },
+        prerequisites: {
+          where: blockingDependencyWhere(owner),
+          select: { dependentId: true },
+          take: 1,
+        },
+        focusRecords: {
+          where: { userId: owner, date: focusDate, active: true },
+          select: { todoId: true },
+          take: 1,
+        },
+        updatedAt: true,
+        createdAt: true,
+      },
+      orderBy: workQueryOrder("updated"),
+    });
+    const dateOrders = new Map<string, number>();
+    function dateOrder(
+      value: Parameters<typeof dateSortInstant>[0],
+      kind: "deadline" | "followup",
+    ) {
+      if (value.at) return new Date(value.at).getTime();
+      if (!value.date) return null;
+      const key = `${kind}:${value.date}`;
+      if (!dateOrders.has(key))
+        dateOrders.set(key, dateSortInstant(value, kind, zone));
+      return dateOrders.get(key)!;
+    }
+    const items = rows.map(
+      ({ followUps, focusRecords, prerequisites, project, ...task }) => {
+        const deadline = {
+          date: task.deadlineDate,
+          at: task.deadlineAt,
+          timeZone: task.deadlineTimeZone,
+        };
+        const activeFollowUp = followUps[0] ?? null;
+        return {
+          ...task,
+          project:
+            projectsAllowed && project?.userId === owner
+              ? { id: project.id, name: project.name, status: project.status }
+              : null,
+          focused: focusRecords.length > 0,
+          isBlocked: prerequisites.length > 0,
+          deadlineState: workDateState(
+            deadline,
+            "deadline",
+            now,
+            zone,
+            !task.archivedAt && !isClosed(task.status),
+          ),
+          activeFollowUp,
+          deadlineOrder: dateOrder(deadline, "deadline"),
+          followUpOrder: activeFollowUp
+            ? dateOrder(activeFollowUp, "followup")
+            : null,
+        };
+      },
+    );
+    return {
+      items,
+      focusDate,
+      total: items.length,
+      snapshotTimeZone: zone,
+    };
+  });
+}
 export async function searchWork(params: URLSearchParams) {
-  const query = parseWorkQuery(params),
-    baseWhere = workQueryWhere(query, workUserId());
+  const query = parseWorkQuery(params);
+  if (params.get("snapshot") === "1") return workListSnapshot(query);
+  const baseWhere = workQueryWhere(query, workUserId());
   await ensureOccurrences(prisma, workUserId());
   return prisma.$transaction(
     async (db) => {
@@ -417,8 +519,18 @@ export async function searchWork(params: URLSearchParams) {
         const rank = new Map(orderIds.map((id, index) => [id, index]));
         rows.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
       }
+      const items = await serializeTodos(db, rows);
+      if (query.includeFocus) {
+        const focusDate = localToday(new Date(), getAppTimeZone());
+        const records = await db.workFocus.findMany({
+          where: { userId: workUserId(), date: focusDate, active: true, todoId: { in: rows.map((row) => row.id) } },
+          select: { todoId: true },
+        });
+        const focused = new Set(records.map((record) => record.todoId));
+        return { items: items.map((task) => ({ ...task, focused: focused.has(task.id) })), total, page, pageSize: WORK_PAGE_SIZE, focusDate };
+      }
       return {
-        items: await serializeTodos(db, rows),
+        items,
         total,
         page,
         pageSize: WORK_PAGE_SIZE,

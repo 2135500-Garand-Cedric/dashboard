@@ -1,4 +1,5 @@
 "use client";
+import { DASHBOARD_REFRESH_MS } from "@/lib/dashboard-refresh";
 import { useCapability } from "@/context/AccessContext";
 import {
   createContext,
@@ -48,16 +49,12 @@ export function InboxProvider({ children }: { children: React.ReactNode }) {
   }, [load]);
   useEffect(() => {
     void load();
-    const timer = setInterval(load, 30000);
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
+    const timer = setInterval(load, DASHBOARD_REFRESH_MS);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
       controller.current?.abort();
     };
-  }, [load, refresh]);
+  }, [load]);
   return (
     <Context.Provider value={{ unread, error, version, refresh }}>
       {children}

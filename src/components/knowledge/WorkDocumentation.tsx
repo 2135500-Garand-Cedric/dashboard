@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -20,15 +21,24 @@ export default function WorkDocumentation({
   kind,
   id,
   title,
+  onCountChange,
+  compact = false,
 }: {
   kind: "task" | "project";
   id: number;
   title: string;
+  onCountChange?: (count: number) => void;
+  compact?: boolean;
 }) {
   return (
-    <section aria-label="Documentation" className={card}>
+    <section
+      aria-label="Documentation"
+      className={compact ? "space-y-2 border-t border-card-border pt-3" : card}
+    >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Documentation</h2>
+        <h2 className="text-lg font-semibold">
+          {compact ? "Project documentation" : "Documentation"}
+        </h2>
         <Can capability="knowledge.create">
           <Link
             className={button}
@@ -38,7 +48,7 @@ export default function WorkDocumentation({
           </Link>
         </Can>
       </div>
-      <WorkArticles kind={kind} id={id} />
+      <WorkArticles kind={kind} id={id} onCountChange={onCountChange} />
       {kind === "project" && (
         <div className="mt-4 border-t border-card-border pt-3">
           <h3 className="mb-3 text-sm font-medium text-gray-400">
@@ -54,11 +64,14 @@ function WorkArticles({
   kind,
   id,
   indirect = false,
+  onCountChange,
 }: {
   kind: string;
   id: number;
   indirect?: boolean;
+  onCountChange?: (count: number) => void;
 }) {
+  const { showMessage } = useSnackbar();
   const read = useTaskRead(),
     [page, setPage] = useState(1),
     [data, setData] = useState<Page<ArticleSummary> | null>(null),
@@ -84,6 +97,9 @@ function WorkArticles({
     };
   }, [read, url, refresh]);
   useInitialTaskLoad(!data && !error);
+  useEffect(() => {
+    if (data) onCountChange?.(data.total);
+  }, [data, onCountChange]);
   async function link(article: ArticleSummary, linked: boolean) {
     setBusy(true);
     setError("");
@@ -94,6 +110,8 @@ function WorkArticles({
         linked,
       });
       setPicker(false);
+      if (kind === "task")
+        showMessage(linked ? "Article linked." : "Article unlinked.");
       setRefresh((value) => value + 1);
     } catch (err) {
       setError(
@@ -134,13 +152,29 @@ function WorkArticles({
                 key={article.id}
                 className="flex items-start justify-between gap-3"
               >
-                <Link
-                  href={`/knowledge/${article.id}`}
-                  className="text-blue-300"
-                >
-                  {article.title}
-                  {article.archivedAt ? " · Archived" : ""}
-                </Link>
+                <div className="min-w-0 break-words">
+                  <Link
+                    href={`/knowledge/${article.id}`}
+                    className="text-accent"
+                  >
+                    {article.title}
+                    {article.archivedAt ? " · Archived" : ""}
+                  </Link>
+                  {!!article.tasks?.length && (
+                    <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-foreground/65">
+                      {article.tasks.map(({ todo }) => (
+                        <li key={todo.id}>
+                          <Link
+                            href={`/todos/${todo.id}`}
+                            className="underline"
+                          >
+                            {todo.title}
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
                 {!indirect && (
                   <button
                     className={button}

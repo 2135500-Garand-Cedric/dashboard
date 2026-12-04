@@ -15,9 +15,8 @@ export default function AuthBoundary({
   useEffect(() => {
     const channel = new BroadcastChannel("dashboard-auth");
     let controller: AbortController | null = null;
-    const check = async (hide = false) => {
+    const check = async () => {
       if (document.visibilityState !== "visible") return;
-      if (hide) setVisible(false);
       controller?.abort();
       controller = new AbortController();
       try {
@@ -56,7 +55,7 @@ export default function AuthBoundary({
       }
     };
     channel.onmessage = changed;
-    const focused = () => void check(true);
+    const focused = () => void check();
     const timer = window.setInterval(() => void check(), 30000);
     document.addEventListener("visibilitychange", focused);
     window.addEventListener("pageshow", restore);

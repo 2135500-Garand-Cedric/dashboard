@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, ReactNode, useEffect } from "react";
+import { createContext, useContext, useState, ReactNode, useEffect, useRef, useCallback } from "react";
 
 interface SnackbarContextType {
   showMessage: (message: string, duration?: number) => void;
@@ -12,13 +12,16 @@ export const SnackbarProvider = ({ children }: { children: ReactNode }) => {
   const [message, setMessage] = useState<string | null>(null);
   const [visible, setVisible] = useState(false);
 
-  const showMessage = (msg: string, duration = 10000) => {
+  const dismissTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const showMessage = useCallback((msg: string, duration = 10000) => {
+    clearTimeout(dismissTimer.current);
     setMessage(msg);
     setVisible(true);
+    dismissTimer.current = setTimeout(() => setVisible(false), duration);
+  }, []);
 
-    // Fade out after duration
-    setTimeout(() => setVisible(false), duration);
-  };
+  useEffect(() => () => clearTimeout(dismissTimer.current), []);
 
   // Remove message from DOM after fade-out
   useEffect(() => {
@@ -33,6 +36,7 @@ export const SnackbarProvider = ({ children }: { children: ReactNode }) => {
       {children}
       {message && (
         <div
+          role="status"
           className={`
             fixed top-5 left-1/2 transform -translate-x-1/2
             bg-gray-800 text-white px-6 py-3 rounded-lg shadow-lg font-medium text-base

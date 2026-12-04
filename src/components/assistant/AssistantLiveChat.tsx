@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { taskReference } from "@/lib/work-management/types";
 import {
   fieldClass,
   primaryButton,
@@ -72,6 +73,17 @@ export default function AssistantLiveChat({
         (row.status === "PENDING" || row.status === "UNKNOWN") &&
         !turns.some((turn) => turn.key === row.requestKey),
       );
+
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const task = query.get("task");
+    const project = query.get("project");
+    if (task && /^[1-9]\d{0,9}$/.test(task)) {
+      setDraft((current) => current || `For ${taskReference(Number(task))}, `);
+    } else if (project && /^[1-9]\d{0,9}$/.test(project)) {
+      setDraft((current) => current || `For PROJECT-${project.padStart(4, "0")}, `);
+    }
+  }, []);
 
   useEffect(() => {
     setAppleMobile(

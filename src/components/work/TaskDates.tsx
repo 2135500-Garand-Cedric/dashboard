@@ -1,5 +1,6 @@
 "use client";
-import Can from "@/components/accounts/Can";
+import { useSnackbar } from "@/context/SnackbarContext";
+import { useCapability } from "@/context/AccessContext";
 import RepeatedTimeChoice from "@/components/shared/RepeatedTimeChoice";
 import {
   useInitialTaskLoad,
@@ -17,6 +18,7 @@ import {
 import { createWorkWriter } from "@/lib/work-management/client";
 import {
   localParts,
+  localToday,
   type StoredWorkDate,
 } from "@/lib/work-management/date-format";
 import type {
@@ -58,11 +60,12 @@ export default forwardRef<
     onChanged: (task: WorkTodo) => void;
   }
 >(function TaskDates({ task, disabled, onStateChange, onChanged }, ref) {
-  const { describeWorkDate } = useDateTime();
+  const { showMessage } = useSnackbar();
+  const { describeWorkDate, timeZone } = useDateTime();
+  const canSchedule = useCapability("work.schedule");
   const [data, setData] = useState<WorkDatesView | null>(null),
     [reload, setReload] = useState(0),
-    [error, setError] = useState(""),
-    [notice, setNotice] = useState("");
+    [error, setError] = useState("");
   const [draft, setDraft] = useState<Draft | null>(
       () => drafts.get(task.id) ?? null,
     ),
@@ -116,7 +119,6 @@ export default forwardRef<
     value?: StoredWorkDate & { id?: number; reason?: string | null },
   ) {
     setError("");
-    setNotice("");
     setDraft({
       action,
       revision: task.revision,
@@ -157,7 +159,6 @@ export default forwardRef<
     lock.current = true;
     setBusy(true);
     setError("");
-    setNotice("");
     try {
       const result = await writer<WorkTodo>(
         `/api/todos/${task.id}/dates`,
@@ -168,7 +169,7 @@ export default forwardRef<
       clear();
       onChanged(result);
       setReload((value) => value + 1);
-      setNotice("Task dates saved.");
+      showMessage("Task dates saved.");
     } catch (error) {
       setError(
         error instanceof Error
@@ -183,8 +184,17 @@ export default forwardRef<
   const needsDate =
     draft &&
     ["deadline", "followup-create", "followup-snooze"].includes(draft.action);
+  const deadlineDay =
+    data?.deadline.date ??
+    (data?.deadline.at ? localToday(new Date(data.deadline.at), timeZone) : null);
+  const deadlineToday =
+    data?.actionable && deadlineDay === localToday(new Date(), timeZone);
   return (
-    <section id="task-dates" aria-label="Task dates" className="my-5 min-w-0">
+    <section
+      id="task-dates"
+      aria-label="Task dates"
+      className="min-w-0 scroll-mt-20"
+    >
       {error && !draft && (
         <p role="alert" className="mb-3 text-sm text-rose-500">
           {error}{" "}
@@ -197,78 +207,49 @@ export default forwardRef<
           </button>
         </p>
       )}
-      {notice && (
-        <p role="status" className="mb-3 text-sm text-emerald-500">
-          {notice}
-        </p>
-      )}
       {!data ? (
         !error && <p role="status">Loading task dates…</p>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          <section
-            aria-label="Task deadline"
-            className={`rounded-xl border p-4 sm:p-5 ${data.deadlineState === "OVERDUE" ? "border-rose-500/60 bg-rose-500/10" : "border-rose-500/25 bg-rose-500/5"}`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-semibold text-rose-500">Deadline</h2>
-              <button
-                type="button"
-                disabled={disabled || busy || !!draft}
-                onClick={() => start("deadline", data.deadline)}
-                className={button}
-              >
-                {data.deadline.date || data.deadline.at
+        <div className="space-y-2">
+          <section aria-label="Task deadline">
+            <p className="text-xs font-medium text-foreground/60">Deadline</p>
+            <button
+              type="button"
+              aria-label={
+                data.deadline.date || data.deadline.at
                   ? "Edit deadline"
-                  : "Set deadline"}
-              </button>
-            </div>
-            <p className="mt-3 break-words text-xl font-semibold">
+                  : "Set deadline"
+              }
+              disabled={disabled || busy || !!draft}
+              onClick={() => start("deadline", data.deadline)}
+              className={`w-full rounded py-1.5 text-left text-sm hover:bg-foreground/5 ${data.deadlineState === "OVERDUE" ? "text-rose-500" : deadlineToday ? "text-amber-500" : ""}`}
+            >
               {data.deadline.date || data.deadline.at
                 ? describeWorkDate(data.deadline)
-                : "No deadline"}
-            </p>
-            {data.deadlineState === "OVERDUE" && (
-              <p className="mt-2 text-sm font-semibold text-rose-500">
-                Overdue
-              </p>
-            )}
+                : "Not set"}
+              {data.deadlineState === "OVERDUE"
+                ? " · Overdue"
+                : deadlineToday
+                  ? " · Due today"
+                  : ""}
+            </button>
           </section>
-          <section
-            aria-label="Task follow-up"
-            className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-4 sm:p-5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-semibold text-amber-500">Follow-up</h2>
-              {!data.activeFollowUp && (
-                <Can capability="work.schedule">
-                  <button
-                    type="button"
-                    disabled={disabled || busy || !!draft || !data.actionable}
-                    onClick={() => start("followup-create")}
-                    className={button}
-                  >
-                    Schedule follow-up
-                  </button>
-                </Can>
-              )}
-            </div>
+          <section aria-label="Task follow-up">
+            <p className="text-xs font-medium text-foreground/60">Follow-up</p>
             {data.activeFollowUp ? (
-              <>
-                <p className="mt-3 break-words text-xl font-semibold">
+              <details>
+                <summary
+                  className={`cursor-pointer rounded py-1.5 text-sm hover:bg-foreground/5 ${data.activeFollowUp.state === "DUE" ? "text-amber-500" : ""}`}
+                >
                   {describeWorkDate(data.activeFollowUp)}
-                </p>
+                  {data.activeFollowUp.state === "DUE" && " · Follow-up due"}
+                </summary>
                 {data.activeFollowUp.reason && (
-                  <p className="mt-2 whitespace-pre-wrap break-words text-sm">
+                  <p className="whitespace-pre-wrap break-words text-sm">
                     {data.activeFollowUp.reason}
                   </p>
                 )}
-                {data.activeFollowUp.state === "DUE" && (
-                  <p className="mt-2 text-sm font-semibold text-amber-500">
-                    Follow-up due
-                  </p>
-                )}
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-2 flex flex-wrap gap-2">
                   {[
                     "followup-complete",
                     "followup-snooze",
@@ -285,9 +266,19 @@ export default forwardRef<
                     </button>
                   ))}
                 </div>
-              </>
+              </details>
+            ) : canSchedule ? (
+              <button
+                type="button"
+                aria-label="Schedule follow-up"
+                disabled={disabled || busy || !!draft || !data.actionable}
+                onClick={() => start("followup-create")}
+                className="w-full rounded py-1.5 text-left text-sm text-foreground/60 hover:bg-foreground/5"
+              >
+                Not set
+              </button>
             ) : (
-              <p className="mt-3 text-lg">No active follow-up</p>
+              <p className="py-1.5 text-sm text-foreground/55">Not set</p>
             )}
           </section>
         </div>

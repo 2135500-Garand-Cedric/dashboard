@@ -41,8 +41,7 @@ export default function SideMenu({
   const menuItems = [
     { name: "Main Dashboard", href: "/", icon: HomeIcon },
     { name: "Weekly report", href: "/weekly-report", icon: CalendarDaysIcon },
-    { name: "My Work", href: "/my-work", icon: DocumentTextIcon },
-    { name: "All Work", href: "/todos", icon: DocumentTextIcon },
+    { name: "Tasks", href: "/my-work", icon: DocumentTextIcon },
     { name: "Projects", href: "/projects", icon: FolderIcon },
     { name: "Knowledge", href: "/knowledge", icon: BookOpenIcon },
     { name: "Assistant", href: "/assistant", icon: ChatBubbleLeftRightIcon },

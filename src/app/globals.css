@@ -331,3 +331,39 @@ body {
 .knowledge-markdown blockquote { border-left: 3px solid var(--accent); padding-left: 1rem; color: var(--muted-foreground, #94a3b8); }
 .knowledge-markdown th, .knowledge-markdown td { border: 1px solid var(--color-card-border); padding: 0.5rem 0.8rem; text-align: left; }
 .knowledge-markdown th { background: rgb(59 130 246 / 0.08); }
+
+[data-task-resource-body] > section {
+  border: 0;
+  background: transparent;
+  padding: 0.25rem 0;
+}
+[data-task-resource-body] > section > h2,
+[data-task-resource-body] > section > div:first-child > h2 {
+  display: none;
+}
+details.task-extra-properties > summary::-webkit-details-marker {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .task-extra-properties[open] > summary {
+    display: none;
+  }
+}
+
+.project-progress {
+  appearance: none;
+  border: 0;
+  background: var(--card-border);
+  accent-color: var(--success);
+}
+.project-progress::-webkit-progress-bar {
+  background: var(--card-border);
+}
+.project-progress::-webkit-progress-value {
+  background: var(--success);
+  border-radius: inherit;
+}
+.project-progress::-moz-progress-bar {
+  background: var(--success);
+  border-radius: inherit;
+}

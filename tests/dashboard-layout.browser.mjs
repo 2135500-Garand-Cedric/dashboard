@@ -176,21 +176,22 @@ test(
         taskIds.push(task.id);
         await page.waitForURL((url) => url.pathname === "/todos");
         await page.locator(`[data-open-task="${task.id}"]`).first().click();
-        const panel = page.getByRole("dialog", { name: "Task details", exact: true });
-        await panel.getByRole("heading", { name: prefix, exact: true }).waitFor();
+        await page.waitForURL((url) => url.pathname === `/todos/${task.id}`);
+        const details = page.locator(".task-details");
+        const back = details.getByRole("button", { name: "Back", exact: true });
+        await details.getByRole("heading", { name: prefix, exact: true }).waitFor();
         if (viewport.width >= 768) {
-          const rect = await panel.boundingBox();
-          await panel.getByRole("button", { name: "Edit", exact: true }).click();
-          await panel
+          await details.getByRole("button", { name: prefix, exact: true }).click();
+          await details
             .getByRole("textbox", { name: "Task title", exact: true })
             .fill(`${prefix} unsaved`);
           page.once("dialog", (dialog) => dialog.dismiss());
-          await page.mouse.click(Math.max(2, rect.x - 12), 180);
-          assert.ok(await panel.isVisible(), "Cancelled discard keeps the task panel open.");
+          await back.click();
+          assert.ok(await details.isVisible(), "Cancelled discard keeps the task page open.");
           page.once("dialog", (dialog) => dialog.accept());
-          await page.mouse.click(Math.max(2, rect.x - 12), 180);
-        } else await page.keyboard.press("Escape");
-        await panel.waitFor({ state: "detached" });
+        }
+        await back.click();
+        await page.waitForURL((url) => url.pathname === "/todos");
         await page.getByRole("button", { name: "Hide search and filters", exact: true }).click();
         await nav("Settings");
         assert.equal(

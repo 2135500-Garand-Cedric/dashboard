@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma";
 import { recurrenceVisibility } from "./recurrence-visibility";
 import { ensureOccurrences } from "@/lib/recurrence/engine.mjs";
 import { readSnapshot } from "./read-snapshot";
@@ -5,11 +6,12 @@ import { prisma } from "@/lib/prisma";
 import { getAppTimeZone } from "@/lib/time-zone-context";
 import { parseWorkQuery, workQueryWhere, workQueryOrder } from "./query";
 import {
+  DAILY_ATTENTION,
   PLANNING_SECTIONS,
   planningWhere,
   planningWindow,
 } from "./planning-rules";
-import { localToday, calendarDate } from "./dates";
+import { localToday, calendarDate, nextCalendarDate } from "./dates";
 import {
   todoInclude,
   serializeTodos,
@@ -20,7 +22,8 @@ import {
   workUserId,
 } from "./server";
 import { appendTaskActivity } from "./activity-server";
-import { isClosed } from "./types";
+import { localParts } from "./date-format";
+import { isClosed, WORK_PRIORITIES } from "./types";
 import {
   workBody,
   workId,
@@ -96,11 +99,158 @@ export async function setFocus(
     return getTodoInDb(db, id);
   });
 }
+async function dailyTasks(
+  db: Prisma.TransactionClient,
+  base: Prisma.TodoWhereInput,
+  date: string,
+  now: Date,
+) {
+  const zone = getAppTimeZone(),
+    owner = workUserId();
+  const actionable = {
+    AND: [
+      base,
+      { status: { notIn: ["DONE", "CANCELLED"] as ("DONE" | "CANCELLED")[] } },
+    ],
+  };
+  const focus = planningWhere("focus", date, zone, now, owner);
+  const select = {
+    id: true,
+    priorityLevel: true,
+    deadlineDate: true,
+    deadlineAt: true,
+    followUps: {
+      where: { status: "ACTIVE" as const },
+      select: { date: true, at: true },
+      take: 1,
+    },
+  } satisfies Prisma.TodoSelect;
+  const dateKey = (day: string | null, instant: Date | null) =>
+    day ?? (instant ? localParts(instant, zone) : "");
+  const [pinned, groups, upcoming, totalActive] = await Promise.all([
+    db.todo.findMany({
+      where: { AND: [base, focus, { status: { not: "CANCELLED" } }] },
+      select: { id: true },
+      orderBy: { id: "asc" },
+    }),
+    Promise.all(
+      DAILY_ATTENTION.map((reason) =>
+        db.todo.findMany({
+          where: {
+            AND: [actionable, planningWhere(reason, date, zone, now, owner)],
+          },
+          select,
+        }),
+      ),
+    ),
+    db.todo.findMany({
+      where: {
+        AND: [actionable, planningWhere("next-seven", date, zone, now, owner)],
+      },
+      select,
+    }),
+    db.todo.count({ where: actionable }),
+  ]);
+  const pinnedIds = new Set(pinned.map(({ id }) => id));
+  const attention = new Map<number, (typeof DAILY_ATTENTION)[number][]>();
+  groups.forEach((group, index) => {
+    const reason = DAILY_ATTENTION[index];
+    const key = (row: (typeof group)[number]) =>
+      reason === "followups"
+        ? dateKey(row.followUps[0]?.date ?? null, row.followUps[0]?.at ?? null)
+        : reason === "overdue" || reason === "today"
+          ? dateKey(row.deadlineDate, row.deadlineAt)
+          : "";
+    group.sort(
+      (a, b) =>
+        key(a).localeCompare(key(b)) ||
+        WORK_PRIORITIES.indexOf(a.priorityLevel ?? "NORMAL") -
+          WORK_PRIORITIES.indexOf(b.priorityLevel ?? "NORMAL") ||
+        a.id - b.id,
+    );
+    for (const { id } of group) {
+      if (pinnedIds.has(id)) continue;
+      const reasons = attention.get(id) ?? [];
+      reasons.push(reason);
+      attention.set(id, reasons);
+    }
+  });
+  const start = nextCalendarDate(date),
+    end = planningWindow(start, zone).through;
+  const upcomingRows = upcoming
+    .map((row) => {
+      const deadline = dateKey(row.deadlineDate, row.deadlineAt);
+      const followUp = dateKey(
+        row.followUps[0]?.date ?? null,
+        row.followUps[0]?.at ?? null,
+      );
+      return {
+        id: row.id,
+        dates: [
+          ...(deadline >= start && deadline < end
+            ? [{ kind: "deadline" as const, date: deadline }]
+            : []),
+          ...(followUp >= start && followUp < end
+            ? [{ kind: "followup" as const, date: followUp }]
+            : []),
+        ].sort((a, b) => a.date.localeCompare(b.date)),
+      };
+    })
+    .filter(({ dates }) => dates.length)
+    .sort(
+      (a, b) => a.dates[0].date.localeCompare(b.dates[0].date) || a.id - b.id,
+    );
+  const attentionPreview = [...attention].slice(0, 8);
+  const upcomingPreview = upcomingRows.slice(0, 7);
+  const ids = [
+    ...new Set([
+      ...pinnedIds,
+      ...attentionPreview.map(([id]) => id),
+      ...upcomingPreview.map(({ id }) => id),
+    ]),
+  ];
+  const rows = await serializeTodos(
+    db,
+    await db.todo.findMany({
+      where: { userId: owner, id: { in: ids } },
+      include: todoInclude,
+    }),
+    now,
+  );
+  const byId = new Map(
+    rows.map((row) => [row.id, { ...row, focused: pinnedIds.has(row.id) }]),
+  );
+  return {
+    counts: {
+      inbox: groups[4].length,
+      overdue: groups[0].length,
+      followups: groups[2].length,
+      active: totalActive,
+    },
+    focus: pinned.map(({ id }) => byId.get(id)!),
+    attention: attentionPreview.map(([id, reasons]) => ({
+      task: byId.get(id)!,
+      reasons,
+    })),
+    attentionTotal: attention.size,
+    upcoming: upcomingPreview.map(({ id, dates }) => ({
+      task: byId.get(id)!,
+      dates,
+    })),
+    upcomingTotal: upcomingRows.length,
+  };
+}
+
 export async function myWork(params: URLSearchParams, now = new Date()) {
   // Only organizational filters are accepted; callers cannot change section semantics.
   for (const key of params.keys())
-    if (!["activityType", "context", "project", "sessionPage"].includes(key))
+    if (
+      !["activityType", "context", "project", "sessionPage", "layout"].includes(
+        key,
+      )
+    )
       throw new WorkValidationError("Choose valid My Work filters.");
+  const compact = params.get("layout") === "compact";
   const query = parseWorkQuery(params),
     base = workQueryWhere(query, workUserId(), now),
     date = localToday(now, getAppTimeZone()),
@@ -119,11 +269,12 @@ export async function myWork(params: URLSearchParams, now = new Date()) {
           })[];
         }
       > = {};
-      for (const name of PLANNING_SECTIONS) {
+      for (const name of compact ? [] : PLANNING_SECTIONS) {
         const where = {
           AND: [
             base,
             visible.task,
+            { status: { notIn: ["DONE" as const, "CANCELLED" as const] } },
             planningWhere(name, date, getAppTimeZone(), now, workUserId()),
           ],
         };
@@ -176,7 +327,7 @@ export async function myWork(params: URLSearchParams, now = new Date()) {
         userId: workUserId(),
         ...visible.event,
         kind: "WORK_SESSION",
-        completed: false,
+        ...(compact ? {} : { completed: false }),
         date: { lt: window.end },
         endDate: { gt: window.start },
         taskLinks: { some: { role: "SESSION_TARGET", todo: organizational } },
@@ -193,6 +344,7 @@ export async function myWork(params: URLSearchParams, now = new Date()) {
           title: true,
           date: true,
           endDate: true,
+          completed: true,
           timeZone: true,
           taskLinks: {
             where: { role: "SESSION_TARGET", todo: { userId: workUserId() } },
@@ -203,6 +355,12 @@ export async function myWork(params: URLSearchParams, now = new Date()) {
                   title: true,
                   status: true,
                   archivedAt: true,
+                  ...(compact
+                    ? {
+                        activityType: { select: { name: true } },
+                        project: { select: { name: true } },
+                      }
+                    : {}),
                 },
               },
             },
@@ -212,15 +370,27 @@ export async function myWork(params: URLSearchParams, now = new Date()) {
         take: pageSize,
         skip: (page - 1) * pageSize,
       });
+      const daily = compact
+        ? await dailyTasks(db, { AND: [base, visible.task] }, date, now)
+        : undefined;
       return {
         date,
         timeZone: getAppTimeZone(),
         generatedAt: now.toISOString(),
         nextDayAt: window.end.toISOString(),
-        totalActive: await db.todo.count({
-          where: { AND: [base, visible.task] },
-        }),
+        totalActive:
+          daily?.counts.active ??
+          (await db.todo.count({
+            where: {
+              AND: [
+                base,
+                visible.task,
+                { status: { notIn: ["DONE", "CANCELLED"] } },
+              ],
+            },
+          })),
         pageSize,
+        ...(daily ? { daily } : {}),
         sections,
         sessions: { items: sessions, total, page, pageSize },
       };

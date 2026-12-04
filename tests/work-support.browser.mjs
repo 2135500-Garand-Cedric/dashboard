@@ -62,20 +62,16 @@ test(
         await page.setViewportSize(viewport);
         await page.goto(`${base}/todos?q=${task.reference}`);
         await activate(page.locator(`[data-open-task="${task.id}"]`));
-        const panel = page.getByRole("dialog", { name: "Task details", exact: true });
-        await panel.getByRole("heading", { name: task.title, exact: true }).waitFor();
-        const notes = panel.getByRole("region", { name: "Notes and activity", exact: true }),
-          attachments = panel.getByRole("region", { name: "Task attachments", exact: true });
-        await activate(notes.getByRole("button", { name: "Add note", exact: true }));
+        await page.waitForURL((url) => url.pathname === `/todos/${task.id}`);
+        const details = page.locator(".task-details");
+        await details.getByRole("heading", { name: task.title, exact: true }).waitFor();
+        const notes = details.getByRole("region", { name: "Notes and activity", exact: true }),
+          attachments = details.getByRole("region", { name: "Task attachments", exact: true });
         const body = `<script>window.workInjected = true</script>\n${"Progress 日本語 ".repeat(70)}`;
         await notes.getByRole("textbox", { name: "Note text", exact: true }).fill(body);
         assert.equal(await notes.getByLabel("Documentation links", { exact: true }).count(), 0);
         assert.equal(await notes.getByLabel("Note occurred at", { exact: true }).count(), 0);
-        await page
-          .getByRole("dialog", { name: "Add note", exact: true })
-          .getByRole("button", { name: "Close Add note", exact: true })
-          .click();
-        await activate(notes.getByRole("button", { name: "Add note", exact: true }));
+        await activate(notes.getByRole("button", { name: "Notes only", exact: true }));
         assert.equal(
           await notes.getByRole("textbox", { name: "Note text", exact: true }).inputValue(),
           body,
@@ -86,7 +82,7 @@ test(
               new URL(response.url()).pathname === `/api/todos/${task.id}/notes` &&
               response.request().method() === "POST",
           ),
-          activate(notes.getByRole("button", { name: "Save note", exact: true })),
+          activate(notes.getByRole("button", { name: "Add note", exact: true })),
         ]);
         assert.equal(savedResponse.status(), 201);
         const saved = await savedResponse.json();
@@ -100,7 +96,7 @@ test(
           .getByRole("textbox", { name: "Note text", exact: true })
           .fill("Updated progress note");
         await activate(notes.getByRole("button", { name: "Save note", exact: true }));
-        await notes.getByText("Note saved.", { exact: true }).waitFor();
+        await page.getByRole("status").filter({ hasText: "Note saved." }).waitFor();
         card = notes.getByRole("article", { name: `Note ${saved.id}`, exact: true });
         await activate(
           card.getByRole("button", { name: `Revisions for note ${saved.id}`, exact: true }),
@@ -132,8 +128,10 @@ test(
         );
         page.once("dialog", (dialog) => dialog.accept());
         await activate(notes.getByRole("button", { name: "Cancel note edit", exact: true }));
-        await activate(notes.getByRole("button", { name: "Reload timeline", exact: true }));
+        await page.reload();
+        await activate(notes.getByRole("button", { name: "Notes only", exact: true }));
         await notes.getByText("Changed in another tab", { exact: true }).first().waitFor();
+        await activate(details.locator("summary").filter({ hasText: "Attachments" }));
         assert.equal(
           await attachments
             .getByLabel("Attachment camera", { exact: true })
@@ -165,7 +163,7 @@ test(
           .filter({ hasText: "previous selection was kept" })
           .waitFor();
         page.once("dialog", (dialog) => dialog.dismiss());
-        await activate(panel.getByRole("button", { name: "Close details", exact: true }));
+        await activate(details.getByRole("button", { name: "Back", exact: true }));
         const [uploadResponse] = await Promise.all([
           page.waitForResponse(
             (response) =>
@@ -215,7 +213,7 @@ test(
         await activate(
           attachments.getByRole("button", { name: "Replace attachment", exact: true }),
         );
-        await attachments.getByText("Attachment saved.", { exact: true }).waitFor();
+        await page.getByRole("status").filter({ hasText: "Attachment saved." }).waitFor();
         await activate(
           attachments.getByRole("button", { name: `Preview attachment ${image.id}`, exact: true }),
         );
@@ -237,7 +235,7 @@ test(
           buffer: samplePng,
         });
         await activate(attachments.getByRole("button", { name: "Upload attachment", exact: true }));
-        await attachments.getByText("Attachment saved.", { exact: true }).waitFor();
+        await page.getByRole("status").filter({ hasText: "Attachment saved." }).waitFor();
         await activate(notes.getByRole("button", { name: "Notes only", exact: true }));
         card = notes.getByRole("article", { name: `Note ${saved.id}`, exact: true });
         page.once("dialog", (dialog) => dialog.accept());
@@ -246,7 +244,7 @@ test(
           .getByText("Note removed. Earlier versions remain in revision history.", { exact: true })
           .waitFor();
         assert.equal(
-          await panel.getByRole("button", { name: "Delete task", exact: true }).isDisabled(),
+          await details.getByRole("button", { name: "Delete task", exact: true }).isDisabled(),
           true,
         );
         assert.ok(
@@ -254,8 +252,8 @@ test(
         );
         if (viewport.width === 1440)
           await page.screenshot({ path: "/tmp/work-phase04-desktop.png" });
-        await activate(panel.getByRole("button", { name: "Close details", exact: true }));
-        await panel.waitFor({ state: "hidden" });
+        await activate(details.getByRole("button", { name: "Back", exact: true }));
+        await page.waitForURL((url) => url.pathname === "/todos");
         console.log(`Verified notes and attachments at ${viewport.width}×${viewport.height}.`);
       }
       assert.deepEqual(errors, []);

@@ -20,6 +20,7 @@ export type ArticleSummary = {
   archivedAt: string | null;
   updatedAt: string;
   snippet?: string;
+  tasks?: { todo: { id: number; title: string } }[];
 };
 export type Page<T> = { items: T[]; page: number; pageSize: number; total: number };
 export function useKnowledgeRead<T>(url: string) {

@@ -40,3 +40,29 @@ export function describeWorkDate(
       ? localParts(value.at, timeZone).replace("T", " ")
       : "None";
 }
+
+export function shortTaskDate(
+  date: string | null,
+  at: string | null,
+  timeZone: string,
+) {
+  if (!date && !at) return "";
+  const now = new Date();
+  const instant = new Date(at ?? `${date}T12:00:00Z`);
+  const day = date ?? localToday(instant, timeZone);
+  const today = localToday(now, timeZone);
+  const tomorrow = new Date(`${today}T12:00:00Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const label =
+    day === today
+      ? "Today"
+      : day === tomorrow.toISOString().slice(0, 10)
+        ? "Tomorrow"
+        : new Intl.DateTimeFormat("en-US", {
+            month: "short",
+            day: "numeric",
+            timeZone: date ? "UTC" : timeZone,
+          }).format(instant);
+  if (!at) return label;
+  return `${label}, ${new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone }).format(instant)}`;
+}

@@ -42,7 +42,7 @@ test(
       assert.ok(!finance.url().includes("onboarding"));
       assert.equal(
         await finance
-          .getByRole("link", { name: "All Work", exact: true })
+          .getByRole("link", { name: "Tasks", exact: true })
           .count(),
         0,
       );

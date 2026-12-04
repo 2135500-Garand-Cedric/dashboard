@@ -68,9 +68,20 @@ export interface WorkContact {
 }
 export interface WorkResults {
   items: WorkTodo[];
+  focusDate?: string;
   total: number;
   page: number;
   pageSize: number;
+}
+export interface WorkListTask extends WorkTodo {
+  deadlineOrder: number | null;
+  followUpOrder: number | null;
+}
+export interface WorkListSnapshot {
+  items: WorkListTask[];
+  focusDate: string;
+  total: number;
+  snapshotTimeZone: string;
 }
 export interface ChecklistItem {
   id: number;
@@ -80,6 +91,7 @@ export interface ChecklistItem {
   revision: number;
 }
 export interface WorkTodo {
+  focused?: boolean;
   projectId?: number | null;
   stageId?: number | null;
   project?: { id: number; name: string; status: string } | null;
@@ -146,6 +158,7 @@ export interface WorkActivityEntry {
   createdAt: string;
   todoReference: string | null;
   changes: Record<string, { before: unknown; after: unknown }>;
+  sourceTask?: { id: number; title: string; reference: string } | null;
 }
 
 export interface WorkNote {
@@ -292,6 +305,8 @@ export interface WorkProject {
     cancelled: number;
     archived: number;
   };
+  stageProgress?: Record<string, { total: number; completed: number }>;
+  attention?: { waiting: number; overdue: number };
   stages: {
     id: number;
     projectId: number;

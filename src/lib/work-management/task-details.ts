@@ -45,6 +45,10 @@ export async function readTaskDetails(id: number) {
         `/api/todos/${id}/timeline?filter=notes&page=1`,
         taskTimeline(id, new URLSearchParams()),
       ),
+      add(
+        `/api/todos/${id}/timeline?filter=all&page=1`,
+        taskTimeline(id, new URLSearchParams({ filter: "all" })),
+      ),
       add(`/api/todos/${id}/dates`, readTaskDates(id, new URLSearchParams())),
       add(
         `/api/todos/${id}/recurrence`,

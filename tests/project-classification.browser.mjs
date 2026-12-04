@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { encode } from "next-auth/jwt";
 
 test(
-  "project activity types, clear dates, default task classification and retired task fields on phone and desktop",
+  "project tabs, read-only staged tasks, activity and inline classification at phone and desktop widths",
   {
     skip: process.env.RUN_PROJECT_CLASSIFICATION_BROWSER_TEST !== "1",
     timeout: 240000,
@@ -13,12 +13,12 @@ test(
   async () => {
     const { chromium } = createRequire(import.meta.url)("playwright");
     const browser = await chromium.launch({ headless: true });
-    const base = "http://localhost:3002";
+    const base = process.env.WORK_BROWSER_BASE_URL ?? "http://localhost:3002";
     const context = await browser.newContext({
       colorScheme: "dark",
       timezoneId: "Pacific/Honolulu",
     });
-    const token = await encode({
+    const token = process.env.WORK_BROWSER_SESSION_TOKEN ?? await encode({
       secret: "disposable-work-browser-test-secret-not-for-production",
       maxAge: 3600,
       token: { githubId: "89470930", provider: "github", ownerAuthVersion: 1 },
@@ -78,24 +78,19 @@ test(
         projects.push(project.id);
         assert.equal(project.activityTypeId, a.id);
         await page.waitForURL(`${base}/projects/${project.id}`);
-        const schedule = page.getByRole("region", {
-          name: "Project dates and activity type",
-          exact: true,
-        });
-        await schedule.getByText("Nov 16, 2026", { exact: true }).waitFor();
-        await schedule.getByText("Dec 4, 2026", { exact: true }).waitFor();
-        assert.equal(
-          await schedule
-            .locator(".border-l-4")
-            .evaluate((node) => getComputedStyle(node).borderLeftColor),
-          "rgb(21, 128, 61)",
-        );
-        await page.getByRole("button", { name: "+ New task", exact: true }).click();
+        const header = page.locator("header").filter({ has: page.getByRole("heading", { name, exact: true }) });
+        await header.getByText(/Nov 16, 2026.*Dec 4, 2026/).waitFor();
+        assert.ok(await page.getByRole("button", { name: "Tasks", exact: true }).isVisible());
+        const stage = project.stages.find((row) => row.name === "Implementation");
+        const work = page.getByRole("region", { name: "Work list", exact: true });
+        await work.locator("summary").filter({ hasText: "Implementation" }).click();
+        await work.getByRole("link", { name: "Add task to Implementation", exact: true }).click();
         await page.waitForURL((url) => url.pathname === "/todos/new");
         const taskForm = page.getByRole("form", { name: "New task", exact: true });
         const taskType = taskForm.getByLabel("Task activity type", { exact: true });
         await taskType.locator(`option[value="${a.id}"]`).waitFor({ state: "attached" });
         assert.equal(await taskType.inputValue(), String(a.id));
+        assert.equal(await taskForm.getByLabel("Task stage", { exact: true }).inputValue(), String(stage.id));
         assert.equal(
           await taskForm.getByRole("textbox", { name: "Company", exact: true }).count(),
           0,
@@ -105,6 +100,7 @@ test(
           0,
         );
         await taskForm.getByLabel("Title", { exact: true }).fill(`${name} task`);
+        await taskForm.getByLabel("Task deadline", { exact: true }).fill("2027-01-08");
         if (viewport.width === 390) await taskType.selectOption(String(b.id));
         const [saved] = await Promise.all([
           page.waitForResponse(
@@ -116,30 +112,72 @@ test(
         const task = await saved.json();
         tasks.push(task.id);
         assert.equal(task.activityTypeId, viewport.width === 390 ? b.id : a.id);
+        assert.equal(task.stageId, stage.id);
         assert.equal(Object.hasOwn(task, "company"), false);
         assert.equal(Object.hasOwn(task, "course"), false);
         await page.waitForURL(`${base}/projects/${project.id}`);
         await page.locator(`[data-open-task="${task.id}"]`).first().click();
-        const panel = page.getByRole("dialog", { name: "Task details", exact: true });
-        await panel
-          .locator(".task-details header")
-          .first()
-          .getByRole("button", { name: "Edit", exact: true })
-          .click();
-        assert.equal(await panel.getByLabel("Company", { exact: true }).count(), 0);
-        assert.equal(await panel.getByLabel("Course", { exact: true }).count(), 0);
-        await panel.getByRole("button", { name: "Discard edits", exact: true }).click();
-        await panel.getByRole("button", { name: "Close details", exact: true }).click();
-        await page.getByRole("button", { name: "Edit project", exact: true }).click();
-        await page.getByLabel("Project activity type", { exact: true }).selectOption(String(b.id));
-        await page.getByRole("button", { name: "Save project", exact: true }).click();
-        await schedule.getByText(b.name, { exact: true }).waitFor();
-        assert.equal(
-          await schedule
-            .locator(".border-l-4")
-            .evaluate((node) => getComputedStyle(node).borderLeftColor),
-          "rgb(124, 58, 237)",
+        await page.waitForURL((url) => url.pathname === `/todos/${task.id}`);
+        const details = page.locator(".task-details");
+        await details.locator('summary[aria-label="Task actions"]').click();
+        await details.getByRole("button", { name: "Edit task details", exact: true }).click();
+        assert.equal(await details.getByLabel("Company", { exact: true }).count(), 0);
+        assert.equal(await details.getByLabel("Course", { exact: true }).count(), 0);
+        await details.getByRole("button", { name: "Discard edits", exact: true }).click();
+        await details.getByRole("button", { name: "Back", exact: true }).click();
+        await page.waitForURL(`${base}/projects/${project.id}`);
+        const currentTask = await read(`/api/todos/${task.id}`);
+        await write(
+          `/api/todos/${task.id}`,
+          { status: "WAITING", priorityLevel: "URGENT" },
+          currentTask.revision,
+          "patch",
         );
+        await page.goto(`${base}/projects/${project.id}?mode=board&status=DONE&view=archived`);
+        const projectTasks = page.getByRole("region", { name: "Project tasks", exact: true });
+        const taskRow = work.locator(`[data-open-task="${task.id}"]`);
+        await taskRow.getByText("Waiting", { exact: true }).waitFor();
+        await taskRow.getByRole("img", { name: "Urgent priority" }).waitFor();
+        assert.match(await taskRow.locator('time[datetime="2027-01-08"]').innerText(), /Jan 8/);
+        assert.equal(await projectTasks.getByRole("combobox").count(), 2);
+        assert.equal(await page.getByRole("region", { name: "Work board", exact: true }).count(), 0);
+        assert.equal(await projectTasks.getByRole("button", { name: "Advanced filters" }).count(), 0);
+        assert.equal(await projectTasks.getByRole("checkbox").count(), 0);
+        await projectTasks.getByLabel("Group tasks").selectOption("status");
+        await work.locator("summary").filter({ hasText: "Waiting" }).waitFor();
+        await projectTasks.getByLabel("Project task sort").selectOption("deadline");
+        await taskRow.waitFor();
+        await page.getByRole("button", { name: "Overview", exact: true }).click();
+        const overview = page.getByRole("region", { name: "Project overview", exact: true });
+        assert.equal(await overview.getByText(/Completion calculation/).count(), 0);
+        assert.equal(
+          await overview.getByRole("region", { name: "Project properties" }).getByText("Status", { exact: true }).count(),
+          0,
+        );
+        await overview.getByRole("button", { name: "Edit activity type", exact: true }).click();
+        await overview.getByLabel("Activity type", { exact: true }).selectOption(String(b.id));
+        await overview.getByRole("button", { name: "Save", exact: true }).click();
+        await header.getByText(b.name, { exact: true }).waitFor();
+        await overview.getByRole("button", { name: "Edit objective", exact: true }).click();
+        await overview.getByLabel("Objective", { exact: true }).fill("Validate the project workspace.");
+        await overview.getByRole("button", { name: "Save", exact: true }).click();
+        await overview.getByText("Validate the project workspace.", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "Activity", exact: true }).click();
+        const activity = page.getByRole("region", { name: "Project activity", exact: true });
+        assert.equal(await activity.getByRole("button", { name: "Project notes" }).getAttribute("aria-pressed"), "true");
+        await activity.getByLabel("Note text", { exact: true }).fill("Project workspace update.");
+        await activity.getByRole("button", { name: "Add note", exact: true }).click();
+        await activity.getByText("Project workspace update.", { exact: true }).waitFor();
+        await write(`/api/todos/${task.id}/notes`, { body: "Inherited task update." });
+        await activity.getByRole("button", { name: "Task notes", exact: true }).click();
+        await activity.getByText("Inherited task update.", { exact: true }).waitFor();
+        assert.equal(await activity.getByText("Project workspace update.", { exact: true }).count(), 0);
+        await activity.getByRole("button", { name: "All activity", exact: true }).click();
+        await activity.getByRole("link", { name: new RegExp(`${name} task`) }).first().waitFor();
+        await page.getByRole("button", { name: "Resources", exact: true }).click();
+        const resources = page.getByRole("region", { name: "Project resources", exact: true });
+        await resources.getByRole("link", { name: "Create article", exact: true }).waitFor();
+        await page.getByRole("button", { name: "Tasks", exact: true }).click();
         assert.equal(
           (await read(`/api/todos/${task.id}`)).activityTypeId,
           viewport.width === 390 ? b.id : a.id,
@@ -151,7 +189,7 @@ test(
           path: `/tmp/project-classification-${viewport.width}.png`,
           fullPage: true,
         });
-        await page.getByRole("button", { name: "+ New task", exact: true }).click();
+        await page.getByRole("link", { name: "+ New task", exact: true }).click();
         await page
           .getByLabel("Task activity type", { exact: true })
           .locator(`option[value="${b.id}"]`)
@@ -161,11 +199,25 @@ test(
           String(b.id),
         );
         await page.getByRole("button", { name: "← Back", exact: true }).click();
+        if (viewport.width === 1440) {
+          await taskRow.waitFor();
+          await Promise.all([
+            assert.rejects(
+              page.waitForRequest((request) => new URL(request.url()).pathname === "/api/work-items", { timeout: 1000 }),
+              { name: "TimeoutError" },
+            ),
+            page.evaluate(() => {
+              window.dispatchEvent(new Event("focus"));
+              window.dispatchEvent(new Event("pageshow"));
+              document.dispatchEvent(new Event("visibilitychange"));
+            }),
+          ]);
+        }
         await page.goto(`${base}/todos?company=old&course=old`);
         await page.waitForURL(
           (url) => !url.searchParams.has("company") && !url.searchParams.has("course"),
         );
-        await page.getByRole("button", { name: "Show search and filters", exact: true }).click();
+        assert.equal(await page.getByRole("button", { name: "Advanced filters", exact: true }).count(), 0);
         assert.equal(await page.getByRole("textbox", { name: "Company", exact: true }).count(), 0);
         assert.equal(await page.getByRole("textbox", { name: "Course", exact: true }).count(), 0);
         await page.goto(`${base}/my-work?company=old&course=old`);
@@ -175,9 +227,27 @@ test(
         assert.equal(await page.getByLabel("My Work company", { exact: true }).count(), 0);
         assert.equal(await page.getByLabel("My Work course", { exact: true }).count(), 0);
         console.log(
-          `Verified project activity selection, written date cards, task type defaults/overrides, type changes and retired fields at ${viewport.width}px.`,
+          `Verified project activity selection, header dates and workspace tabs, task type defaults/overrides, type changes and retired fields at ${viewport.width}px.`,
         );
       }
+      // A full load isolates the timer from navigation and restored query state.
+      await page.clock.install();
+      const isMyWorkRequest = (request) => new URL(request.url()).pathname === "/api/my-work";
+      await page.goto(`${base}/my-work`);
+      await page.getByRole("region", { name: "Needs attention" }).waitFor();
+      await Promise.all([
+        assert.rejects(page.waitForRequest(isMyWorkRequest, { timeout: 1000 }), { name: "TimeoutError" }),
+        page.evaluate(() => {
+          window.dispatchEvent(new Event("focus"));
+          window.dispatchEvent(new Event("pageshow"));
+          document.dispatchEvent(new Event("visibilitychange"));
+        }),
+        page.clock.fastForward(60_000),
+      ]);
+      await Promise.all([
+        page.waitForResponse((response) => isMyWorkRequest(response.request()) && response.ok()),
+        page.clock.fastForward(14 * 60_000),
+      ]);
       assert.deepEqual(errors, []);
     } catch (error) {
       if (page)

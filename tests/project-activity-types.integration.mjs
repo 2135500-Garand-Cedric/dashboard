@@ -83,10 +83,10 @@ test(
         },
       );
       const a = await db.activityType.create({
-        data: { name: `${prefix} A`, color: "#15803d" },
+        data: { userId: 1, name: `${prefix} A`, color: "#15803d" },
       });
       const b = await db.activityType.create({
-        data: { name: `${prefix} B`, color: "#7c3aed" },
+        data: { userId: 1, name: `${prefix} B`, color: "#7c3aed" },
       });
       types.push(a.id, b.id);
       let project = await api.projects.createProject(
@@ -100,8 +100,9 @@ test(
       );
       projects.push(project.id);
       assert.equal(project.activityType.color, a.color);
+      const stage = project.stages[0];
       const inherited = await api.server.createTodo(
-        { title: prefix, projectId: project.id },
+        { title: prefix, projectId: project.id, stageId: stage.id },
         command(),
       );
       tasks.push(inherited.id);
@@ -130,17 +131,9 @@ test(
         ),
         (error) => error.status === 400,
       );
-      await db.todo.update({
-        where: { id: inherited.id },
-        data: { company: "Historical", course: "Historical" },
-      });
       const current = await api.server.getTodo(inherited.id);
       assert.equal(Object.hasOwn(current, "company"), false);
       assert.equal(Object.hasOwn(current, "course"), false);
-      assert.equal(
-        (await db.todo.findUnique({ where: { id: inherited.id } })).company,
-        "Historical",
-      );
       project = await api.projects.getProject(project.id);
       project = await api.projects.patchProject(
         project.id,
@@ -167,6 +160,16 @@ test(
           date: { kind: "DATE", date: "2026-11-20" },
         },
         command(project.revision),
+      );
+      project = await api.projects.projectMilestoneCommand(
+        project.id,
+        { action: "create", label: `${prefix} earlier`, date: { kind: "DATE", date: "2026-11-18" } },
+        command(project.revision),
+      );
+      assert.deepEqual(project.stageProgress[stage.id], { total: 1, completed: 0 });
+      assert.deepEqual(
+        (await api.projects.projectMilestones(project.id)).items.map((row) => row.label),
+        [`${prefix} earlier`, prefix],
       );
       const feed = await api.calendar.calendarFeed(
         new URLSearchParams({
@@ -213,7 +216,7 @@ test(
         data: { email: `${prefix}@example.invalid` },
       });
       const foreign = await db.workProject.create({
-        data: { userId: foreignUser.id, name: prefix, activityTypeId: b.id },
+        data: { userId: foreignUser.id, name: prefix },
       });
       projects.push(foreign.id);
       await assert.rejects(

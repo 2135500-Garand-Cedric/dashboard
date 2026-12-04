@@ -1,4 +1,5 @@
 "use client";
+import { DASHBOARD_REFRESH_MS } from "@/lib/dashboard-refresh";
 import { useSettings } from "@/context/SettingsContext";
 import { useEffect, useState } from "react";
 import { CalendarDaysIcon } from "@heroicons/react/24/outline";
@@ -54,7 +55,7 @@ export default function EventDashboardTile({ refreshToken = 0 }: { refreshToken?
     })();
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") setRefresh((value) => value + 1);
-    }, 60000);
+    }, DASHBOARD_REFRESH_MS);
     return () => {
       active = false;
       clearInterval(timer);

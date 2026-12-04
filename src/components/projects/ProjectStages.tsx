@@ -28,44 +28,42 @@ export default function ProjectStages({
     lock = useRef(false),
     leave = useWorkDraftGuard(!!draft, () => setDraft(null));
   return (
-    <section
-      aria-label="Project stages"
-      className="space-y-3 rounded-xl border border-card-border bg-card-bg p-4"
-    >
-      <h2 className="font-semibold">Stages</h2>
+    <section aria-label="Project stages" className="space-y-2">
       <ul className="space-y-2">
         {project.stages.map((row) => (
           <li
             key={row.id}
-            className="flex flex-wrap items-center justify-between gap-2 rounded border border-card-border p-3"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-card-border px-1 py-1.5"
           >
             <span className="break-words text-sm">
               {row.position + 1}. {row.name}
               {!row.active ? " · Inactive" : ""}
             </span>
-            <button
-              type="button"
-              disabled={
-                busy ||
-                !!draft ||
-                !!project.archivedAt ||
-                project.status !== "ACTIVE"
-              }
-              onClick={() =>
-                setDraft({
-                  id: row.id,
-                  name: row.name,
-                  position: row.position,
-                  active: row.active,
-                  revision: project.revision,
-                })
-              }
-              aria-label={`Edit stage ${row.name}`}
-              title={`Edit stage ${row.name}`}
-              className={`${button} text-blue-500`}
-            >
-              <PencilSquareIcon className="h-4 w-4" />
-            </button>
+            <Can capability="projects.update">
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  !!draft ||
+                  !!project.archivedAt ||
+                  project.status !== "ACTIVE"
+                }
+                onClick={() =>
+                  setDraft({
+                    id: row.id,
+                    name: row.name,
+                    position: row.position,
+                    active: row.active,
+                    revision: project.revision,
+                  })
+                }
+                aria-label={`Edit stage ${row.name}`}
+                title={`Edit stage ${row.name}`}
+                className={`${button} text-blue-500`}
+              >
+                <PencilSquareIcon className="h-4 w-4" />
+              </button>
+            </Can>
           </li>
         ))}
       </ul>

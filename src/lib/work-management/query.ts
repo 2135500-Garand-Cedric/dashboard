@@ -5,26 +5,42 @@ import { WorkValidationError, workId } from "./validation";
 import { getAppTimeZone } from "@/lib/time-zone-context";
 import { calendarDate, localToday, dayStart, nextCalendarDate } from "./dates";
 
-import { PLANNING_SECTIONS, planningWhere } from "./planning-rules";
+import {
+  DAILY_FILTERS,
+  PLANNING_SECTIONS,
+  planningWhere,
+} from "./planning-rules";
 export const WORK_PAGE_SIZE = 30;
 export function parseWorkQuery(params: URLSearchParams) {
-  const choice = (name: string, values: readonly string[], fallback: string) => {
+  const choice = (
+    name: string,
+    values: readonly string[],
+    fallback: string,
+  ) => {
     const value = params.get(name) || fallback;
-    if (!values.includes(value)) throw new WorkValidationError(`Choose a valid ${name} filter.`);
+    if (!values.includes(value))
+      throw new WorkValidationError(`Choose a valid ${name} filter.`);
     return value;
   };
   const text = (name: string, max: number) => {
     const value = (params.get(name) || "").trim();
-    if (value.length > max) throw new WorkValidationError(`The ${name} filter is too long.`);
+    if (value.length > max)
+      throw new WorkValidationError(`The ${name} filter is too long.`);
     return value;
   };
   const id = (name: string, unclassified = false) => {
     const value = params.get(name) || "";
-    return value === "" || (unclassified && value === "none") ? value : String(workId(value));
+    return value === "" || (unclassified && value === "none")
+      ? value
+      : String(workId(value));
   };
   return {
     q: text("q", 500),
-    planning: choice("planning", ["", ...PLANNING_SECTIONS], ""),
+    planning: choice(
+      "planning",
+      ["", ...PLANNING_SECTIONS, ...DAILY_FILTERS],
+      "",
+    ),
     view: ["history", "all"].includes(params.get("view") || "")
       ? "active"
       : choice("view", ["active", "archived"], "active"),
@@ -38,13 +54,26 @@ export function parseWorkQuery(params: URLSearchParams) {
     kind: choice("kind", ["", "none", ...WORK_KINDS], ""),
     due: choice("due", ["", "overdue", "today", "upcoming", "none"], ""),
     followup: choice("followup", ["", "due", "scheduled", "none"], ""),
-    deadlineFrom: params.get("deadlineFrom") ? calendarDate(params.get("deadlineFrom")) : "",
-    deadlineTo: params.get("deadlineTo") ? calendarDate(params.get("deadlineTo")) : "",
+    deadlineFrom: params.get("deadlineFrom")
+      ? calendarDate(params.get("deadlineFrom"))
+      : "",
+    deadlineTo: params.get("deadlineTo")
+      ? calendarDate(params.get("deadlineTo"))
+      : "",
     sort: choice(
       "sort",
-      ["updated", "created", "priority", "title", "deadline", "followup"],
+      [
+        "updated",
+        "created",
+        "priority",
+        "title",
+        "deadline",
+        "followup",
+        "status",
+      ],
       "updated",
     ),
+    includeFocus: params.get("includeFocus") === "1",
     page: params.has("page") ? workId(params.get("page")) : 1,
   };
 }
@@ -76,12 +105,18 @@ export function workQueryWhere(
         ? { projectId: null }
         : { projectId: Number(query.project), project: { userId } },
     );
-  if (query.stage) AND.push({ stageId: Number(query.stage), stage: { project: { userId } } });
+  if (query.stage)
+    AND.push({ stageId: Number(query.stage), stage: { project: { userId } } });
   if (query.activityType)
-    AND.push({ activityTypeId: query.activityType === "none" ? null : Number(query.activityType) });
+    AND.push({
+      activityTypeId:
+        query.activityType === "none" ? null : Number(query.activityType),
+    });
   for (const field of ["system"] as const)
-    if (query[field]) AND.push({ [field]: { contains: query[field], mode: "insensitive" } });
-  if (query.status) AND.push({ status: query.status as Prisma.EnumTodoStatusFilter["equals"] });
+    if (query[field])
+      AND.push({ [field]: { contains: query[field], mode: "insensitive" } });
+  if (query.status)
+    AND.push({ status: query.status as Prisma.EnumTodoStatusFilter["equals"] });
   if (query.priority)
     AND.push({
       priorityLevel:
@@ -112,11 +147,14 @@ export function workQueryWhere(
       status: { notIn: ["DONE", "CANCELLED"] as ("DONE" | "CANCELLED")[] },
       archivedAt: null,
     };
-    if (query.due === "none") dateFilters.push({ deadlineDate: null, deadlineAt: null });
+    if (query.due === "none")
+      dateFilters.push({ deadlineDate: null, deadlineAt: null });
     if (query.due && query.due !== "none") {
       dateFilters.push(actionable);
       if (query.due === "overdue")
-        dateFilters.push({ OR: [{ deadlineDate: { lt: today } }, { deadlineAt: { lt: now } }] });
+        dateFilters.push({
+          OR: [{ deadlineDate: { lt: today } }, { deadlineAt: { lt: now } }],
+        });
       if (query.due === "today")
         dateFilters.push({
           OR: [
@@ -130,9 +168,12 @@ export function workQueryWhere(
           ],
         });
       if (query.due === "upcoming")
-        dateFilters.push({ OR: [{ deadlineDate: { gte: today } }, { deadlineAt: { gte: now } }] });
+        dateFilters.push({
+          OR: [{ deadlineDate: { gte: today } }, { deadlineAt: { gte: now } }],
+        });
     }
-    if (query.followup === "none") dateFilters.push({ followUps: { none: { status: "ACTIVE" } } });
+    if (query.followup === "none")
+      dateFilters.push({ followUps: { none: { status: "ACTIVE" } } });
     if (query.followup && query.followup !== "none")
       dateFilters.push(actionable, {
         followUps: {
@@ -144,8 +185,14 @@ export function workQueryWhere(
           },
         },
       });
-    if (query.deadlineFrom && query.deadlineTo && query.deadlineFrom > query.deadlineTo)
-      throw new WorkValidationError("The deadline range start must be before its end.");
+    if (
+      query.deadlineFrom &&
+      query.deadlineTo &&
+      query.deadlineFrom > query.deadlineTo
+    )
+      throw new WorkValidationError(
+        "The deadline range start must be before its end.",
+      );
     if (query.deadlineFrom || query.deadlineTo)
       dateFilters.push({
         OR: [
@@ -157,7 +204,9 @@ export function workQueryWhere(
           },
           {
             deadlineAt: {
-              ...(query.deadlineFrom ? { gte: dayStart(query.deadlineFrom, zone) } : {}),
+              ...(query.deadlineFrom
+                ? { gte: dayStart(query.deadlineFrom, zone) }
+                : {}),
               ...(query.deadlineTo
                 ? { lt: dayStart(nextCalendarDate(query.deadlineTo), zone) }
                 : {}),
@@ -180,10 +229,21 @@ export function workQueryWhere(
   }
   return { AND };
 }
-export function workQueryOrder(sort: string): Prisma.TodoOrderByWithRelationInput[] {
+export function workQueryOrder(
+  sort: string,
+): Prisma.TodoOrderByWithRelationInput[] {
+  if (sort === "status")
+    return [{ status: "asc" }, { updatedAt: "desc" }, { id: "desc" }];
   return sort === "priority"
-    ? [{ priorityLevel: { sort: "asc", nulls: "last" } }, { updatedAt: "desc" }, { id: "desc" }]
+    ? [
+        { priorityLevel: { sort: "asc", nulls: "last" } },
+        { updatedAt: "desc" },
+        { id: "desc" },
+      ]
     : sort === "title"
       ? [{ title: "asc" }, { id: "asc" }]
-      : [{ [sort === "created" ? "createdAt" : "updatedAt"]: "desc" }, { id: "desc" }];
+      : [
+          { [sort === "created" ? "createdAt" : "updatedAt"]: "desc" },
+          { id: "desc" },
+        ];
 }

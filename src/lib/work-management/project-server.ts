@@ -10,7 +10,12 @@ import {
   projectReference,
   appendProjectActivity,
 } from "./project-core";
-import { calendarDate, parseWorkDate } from "./dates";
+import {
+  calendarDate,
+  dateSortInstant,
+  localToday,
+  parseWorkDate,
+} from "./dates";
 import {
   workBody,
   workId,
@@ -61,15 +66,60 @@ export async function projectCounts(
 }
 export async function getProjectInDb(db: DB, id: number) {
   const row = await projectRow(db, id);
-  return {
-    ...row,
-    reference: projectReference(id),
-    timeZone: getAppTimeZone(),
-    counts: await projectCounts(db, id),
-    stages: await db.workProjectStage.findMany({
+  const timeZone = getAppTimeZone();
+  const now = new Date();
+  const visible = (await recurrenceVisibility(db)).task;
+  const where = { projectId: id, userId: workUserId(), ...visible };
+  const [counts, stages, stageGroups, overdue] = await Promise.all([
+    projectCounts(db, id, false, visible),
+    db.workProjectStage.findMany({
       where: { projectId: id },
       orderBy: [{ position: "asc" }, { id: "asc" }],
     }),
+    db.todo.groupBy({
+      by: ["stageId", "status", "archivedAt"],
+      where,
+      _count: true,
+    }),
+    db.todo.count({
+      where: {
+        AND: [
+          where,
+          { archivedAt: null, status: { notIn: ["DONE", "CANCELLED"] } },
+          {
+            OR: [
+              { deadlineDate: { lt: localToday(now, timeZone) } },
+              { deadlineAt: { lt: now } },
+            ],
+          },
+        ],
+      },
+    }),
+  ]);
+  const stageProgress: Record<string, { total: number; completed: number }> =
+    {};
+  let waiting = 0;
+  for (const group of stageGroups) {
+    if (group.status === "WAITING" && !group.archivedAt)
+      waiting += group._count;
+    if (
+      group.status === "CANCELLED" ||
+      (group.archivedAt && group.status !== "DONE")
+    )
+      continue;
+    const key = group.stageId == null ? "unassigned" : String(group.stageId);
+    const progress = (stageProgress[key] ??= { total: 0, completed: 0 });
+    progress.total += group._count;
+    if (group.status === "DONE") progress.completed += group._count;
+  }
+  return {
+    ...row,
+    reference: projectReference(id),
+    timeZone,
+    counts,
+    stages,
+    stageProgress,
+    attention: { waiting, overdue },
   };
 }
 export const getProject = (id: number) =>
@@ -181,7 +231,10 @@ export function parseProjectFields(body: Record<string, unknown>) {
 export async function validateProjectFields(
   db: DB,
   data: Record<string, unknown>,
-  previous?: Pick<Awaited<ReturnType<typeof projectRow>>, "activityTypeId" | "startDate" | "targetDate">,
+  previous?: Pick<
+    Awaited<ReturnType<typeof projectRow>>,
+    "activityTypeId" | "startDate" | "targetDate"
+  >,
 ) {
   const activityTypeId =
     data.activityTypeId === undefined
@@ -513,14 +566,25 @@ export async function projectMilestones(id: number) {
   return prisma.$transaction(
     async (db) => {
       const row = await projectRow(db, id);
+      const timeZone = getAppTimeZone();
+      const items = await db.workKeyDate.findMany({
+        where: { projectId: id, todoId: null, removedAt: null },
+        orderBy: { id: "asc" },
+        take: 100,
+      });
       return {
         projectRevision: row.revision,
-        timeZone: getAppTimeZone(),
-        items: await db.workKeyDate.findMany({
-          where: { projectId: id, todoId: null, removedAt: null },
-          orderBy: { id: "asc" },
-          take: 100,
-        }),
+        timeZone,
+        items: items
+          .map((item) => ({
+            item,
+            instant: dateSortInstant(item, "followup", timeZone),
+          }))
+          .sort(
+            (left, right) =>
+              left.instant - right.instant || left.item.id - right.item.id,
+          )
+          .map(({ item }) => item),
       };
     },
     { isolationLevel: "RepeatableRead" },

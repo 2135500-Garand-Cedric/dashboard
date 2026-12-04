@@ -46,7 +46,7 @@ test(
         at,
       );
     const fixtureType = await db.activityType.create({
-      data: { name: prefix, color: "#3b82f6" },
+      data: { userId: 1, name: prefix, color: "#3b82f6" },
     });
     const view = (filter = {}, at = now) =>
       api.myWork(
@@ -202,6 +202,67 @@ test(
         },
       );
       await t.test(
+        "compact Today deduplicates attention and combines upcoming dates",
+        async () => {
+          const current = await view({ layout: "compact" });
+          assert.deepEqual(current.daily.counts, {
+            inbox: 1,
+            overdue: 1,
+            followups: 1,
+            active: 2,
+          });
+          assert.deepEqual(
+            current.daily.attention.map(({ task, reasons }) => [
+              task.id,
+              reasons,
+            ]),
+            [
+              [a.id, ["overdue", "actionable-urgent", "new"]],
+              [b.id, ["today", "followups"]],
+            ],
+          );
+          await focus(a, true);
+          const pinned = await view({ layout: "compact" });
+          assert.ok(pinned.daily.focus.some(({ id }) => id === a.id));
+          assert.ok(
+            !pinned.daily.attention.some(({ task }) => task.id === a.id),
+          );
+          assert.equal(pinned.daily.counts.overdue, 1);
+          await focus(a, false);
+
+          const upcoming = await scoped({
+            status: "TODO",
+            firstDeadline: { kind: "DATE", date: "2026-11-18" },
+          });
+          await services.dates.taskDateCommand(
+            upcoming.id,
+            {
+              action: "followup-create",
+              date: { kind: "DATE", date: "2026-11-12" },
+            },
+            command(upcoming),
+          );
+          const tomorrow = await view({ layout: "compact" });
+          assert.deepEqual(
+            tomorrow.daily.upcoming.map(({ task, dates }) => [task.id, dates]),
+            [
+              [
+                upcoming.id,
+                [
+                  { kind: "followup", date: "2026-11-12" },
+                  { kind: "deadline", date: "2026-11-18" },
+                ],
+              ],
+            ],
+          );
+          await tasks.patchTodo(
+            upcoming.id,
+            { archived: true },
+            command(await tasks.getTodo(upcoming.id)),
+          );
+        },
+      );
+      await t.test(
         "Toronto midnight and DST never carry yesterday's pin",
         async () => {
           const beforeMidnight = new Date("2026-11-12T04:59:59Z"),
@@ -282,6 +343,11 @@ test(
           assert.ok(
             !(await view()).sections.focus.items.some(
               (item) => item.id === row.id,
+            ),
+          );
+          assert.ok(
+            (await view({ layout: "compact" })).daily.focus.some(
+              (item) => item.id === row.id && item.status === "DONE",
             ),
           );
           await assert.rejects(focus(row, true), (e) => e.status === 409);
@@ -406,6 +472,7 @@ test(
         async () => {
           contextFixture = await db.activityType.create({
             data: {
+              userId: 1,
               name: `${prefix} filtered`,
               color: "#3b82f6",
               active: true,
@@ -511,8 +578,23 @@ test(
             await db.$executeRawUnsafe("DROP FUNCTION phase09_fail_audit()");
           }
           const after = await captureInventory(db);
-          for (const [table, entry] of Object.entries(before.tables))
-            assert.equal(after.tables[table].hash, entry.hash, table);
+          for (const [table, entry] of Object.entries(before.tables)) {
+            if (table !== "AuditEvent") {
+              assert.equal(after.tables[table].hash, entry.hash, table);
+              continue;
+            }
+            const previous = new Set(entry.rows);
+            const newRows = after.tables[table].rows.filter(
+              (row) => !previous.has(row),
+            );
+            assert.equal(after.tables[table].count, entry.count + 1);
+            assert.equal(newRows.length, 1);
+            const failure = JSON.parse(newRows[0]);
+            assert.equal(failure.userId, 1);
+            assert.equal(failure.category, "WORK");
+            assert.equal(failure.action, "save.failed");
+            assert.equal(failure.outcome, "FAILED");
+          }
         },
       );
       assert.deepEqual(
