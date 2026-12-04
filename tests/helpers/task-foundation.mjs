@@ -33,16 +33,14 @@ export function loadTaskFoundation(validation) {
     "./validation": validation,
     "./date-format": format,
   });
+  const planning = load("../../src/lib/work-management/planning-rules.ts", {
+    "./dates": dates,
+  });
   const query = load("../../src/lib/work-management/query.ts", {
     "./validation": validation,
     "./types": types,
     "./dates": dates,
-    "./planning-rules": load(
-      "../../src/lib/work-management/planning-rules.ts",
-      {
-        "./dates": dates,
-      },
-    ),
+    "./planning-rules": planning,
     "@/lib/app-time-zone": zone,
     "@/lib/time-zone-context": { getAppTimeZone: () => zone.APP_TIME_ZONE },
   });
@@ -92,6 +90,7 @@ export function loadTaskFoundation(validation) {
     "./types": types,
     "./task-foundation": fields,
     "./query": query,
+    "./planning-rules": planning,
     "./activity-server": activity,
     "./graph": graph,
   };
