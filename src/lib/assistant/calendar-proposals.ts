@@ -455,6 +455,7 @@ async function inspectEvent(
     "title",
     "description",
     "activityLabel",
+    "completion",
     "timingKind",
     "start",
     "end",
@@ -492,6 +493,13 @@ async function inspectEvent(
     null;
   if (update && !event)
     throw new AccessError("Choose a saved event or work session.", 404);
+  const completion = fields.completion;
+  if (completion != null) {
+    if (!event || (completion !== "COMPLETED" && completion !== "INCOMPLETE"))
+      throw new AccessError("Choose a completion status for a saved event.", 400);
+    if (fields.scope === "SERIES")
+      throw new AccessError("Complete each occurrence individually.", 400);
+  }
   if (!session && fields.durationMinutes != null)
     throw new AccessError(
       "Enter an exact end time, or leave the event without an end time.",
@@ -526,7 +534,7 @@ async function inspectEvent(
   const before: AssistantProposalValues = {};
   const after: AssistantProposalValues = {};
   const body: Record<string, Prisma.InputJsonValue | null> = {};
-  const scope = scopeFor(fields.scope, Boolean(event?.recurrence));
+  const scope = scopeFor(fields.scope ?? (completion != null ? "CURRENT" : null), Boolean(event?.recurrence));
   if (event?.recurrence) {
     values.scope = scope;
     after.scope = previewScope(scope);
@@ -564,6 +572,13 @@ async function inspectEvent(
     after[key] = value;
     if (event) before[key] = event[field];
     body[field] = value;
+  }
+  if (event && completion != null) {
+    const completed = completion === "COMPLETED";
+    values.completion = completion;
+    before.completion = event.completed ? "Completed" : "Incomplete";
+    after.completion = completed ? "Completed" : "Incomplete";
+    body.completed = completed;
   }
   if (task && !session) {
     values.linkedTaskId = task.id;

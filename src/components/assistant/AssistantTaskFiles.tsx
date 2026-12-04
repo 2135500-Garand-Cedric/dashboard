@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
+import { PaperClipIcon } from "@heroicons/react/24/outline";
 import PrivatePdfPreview from "@/components/documents/PrivatePdfPreview";
 import { primaryButton, secondaryButton } from "@/components/finance/shared";
 import type { AssistantSourceLink } from "@/lib/assistant/contracts";
@@ -39,23 +40,19 @@ export function TaskFilePicker({ onSelect, disabled }: {
   disabled: boolean;
 }) {
   const library = useRef<HTMLInputElement>(null);
-  const camera = useRef<HTMLInputElement>(null);
   return (
     <div className="flex flex-wrap gap-2">
-      <button type="button" className={secondaryButton} disabled={disabled} onClick={() => library.current?.click()}>
-        Choose photo or PDF
-      </button>
-      <button type="button" className={secondaryButton} disabled={disabled} onClick={() => camera.current?.click()}>
-        Take photo
+      <button
+        type="button"
+        className={`${secondaryButton} min-h-11 min-w-11 justify-center`}
+        aria-label="Choose photo or PDF"
+        title="Choose photo or PDF"
+        disabled={disabled}
+        onClick={() => library.current?.click()}
+      >
+        <PaperClipIcon className="h-5 w-5" aria-hidden="true" />
       </button>
       <input ref={library} type="file" accept={acceptedFiles} hidden aria-label="Choose task file"
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          if (file) onSelect(file);
-          event.currentTarget.value = "";
-        }}
-      />
-      <input ref={camera} type="file" accept="image/*" capture="environment" hidden aria-label="Task photo camera"
         onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           if (file) onSelect(file);

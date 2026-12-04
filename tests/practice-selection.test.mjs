@@ -4,8 +4,16 @@ import { loadWorkModule } from "./helpers/work-support.mjs";
 const { practicePriority, selectPracticeWords } = loadWorkModule(
   "src/lib/japanese/practice-selection.ts",
 );
+const { localDaysAgo } = loadWorkModule("src/lib/work-management/date-format.ts");
 const now = new Date("2026-12-02T12:00:00Z");
 const word = (id, status, lastPracticed) => ({ id, status, lastPracticed });
+test("practice dates count local calendar days and distinguish unseen words", () => {
+  const zone = "America/Toronto";
+  const sunday = new Date("2026-03-08T12:00:00Z");
+  assert.equal(localDaysAgo("2026-03-08T00:00:00Z", sunday, zone), 1);
+  assert.equal(localDaysAgo("2026-03-08T11:50:00Z", sunday, zone), 0);
+  assert.equal(localDaysAgo(null, sunday, zone), null);
+});
 test("three tiers use ratings and strict one/two calendar-month cutoffs", () => {
   assert.equal(practicePriority(word(1, "PERFECT", null), now), "WEAK");
   assert.equal(practicePriority(word(1, "WEAK", now), now), "WEAK");

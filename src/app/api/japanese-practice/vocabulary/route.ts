@@ -231,6 +231,12 @@ export async function POST(req: Request) {
       const nbWords: number = body.nbWords || 10;
       const activityId: number = body.activity || 1;
       const starredOnly: boolean = body.starredOnly || false;
+      if (body.weakOnly !== undefined && typeof body.weakOnly !== "boolean")
+        return NextResponse.json(
+          { success: false, error: "Choose a valid Weak only filter." },
+          { status: 400 },
+        );
+      const weakOnly = body.weakOnly === true;
 
       if (
         !Array.isArray(categories) ||
@@ -296,6 +302,7 @@ export async function POST(req: Request) {
       const activityVocabs = await prisma.activityVocab.findMany({
         where: {
           activityId,
+          ...(weakOnly ? { status: "WEAK" } : {}),
           ...(eligibleIds
             ? { vocabId: { in: eligibleIds }, verbFormId: null }
             : {}),

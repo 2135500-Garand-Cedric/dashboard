@@ -37,8 +37,12 @@ test(
     const { updateAssistantSettings } = modules.load(
       "src/lib/assistant/ledger.ts",
     );
-    const { validateProposalDraft, storeProposals, changeAssistantProposal } =
-      modules.load("src/lib/assistant/proposals.ts");
+    const {
+      validateProposalDraft,
+      storeProposals,
+      changeAssistantProposal,
+      listAssistantProposals,
+    } = modules.load("src/lib/assistant/proposals.ts");
     const { parseActionTool, assistantActionTools } = modules.load(
       "src/lib/assistant/action-tools.ts",
     );
@@ -53,6 +57,7 @@ test(
       "src/lib/assistant/read-tools.ts",
     );
     const keys = [];
+    const ownerEventIds = [];
     const title = `Calendar test ${randomUUID()}`;
     const today = new Date();
     const start = new Date(today.getTime() + 5 * 86400000)
@@ -281,6 +286,14 @@ test(
         where: { id: scheduled.id },
       });
       assert.equal(rescheduled.endDate - rescheduled.date, 3600000);
+      const completionProposal = await draft("event-update", scheduled.id, {
+        completion: "COMPLETED",
+      });
+      assert.equal(completionProposal.preview.before.completion, "Incomplete");
+      assert.equal(completionProposal.preview.after.completion, "Completed");
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: scheduled.id } })).completed, false);
+      assert.equal((await approve(completionProposal)).status, "APPLIED");
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: scheduled.id } })).completed, true);
 
       const repeating = await draft("event-create", null, {
         title: title + " series",
@@ -295,6 +308,16 @@ test(
         where: { id: eventId },
       });
       assert.ok(seriesEvent.recurrenceId);
+      await assert.rejects(
+        prepared("event-update", eventId, { completion: "COMPLETED", scope: "SERIES" }),
+        /individually/,
+      );
+      const completeOccurrence = await draft("event-update", eventId, {
+        completion: "COMPLETED",
+      });
+      assert.equal(completeOccurrence.arguments.values.scope, "CURRENT");
+      assert.equal((await approve(completeOccurrence)).status, "APPLIED");
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: eventId } })).completed, true);
       await assert.rejects(
         prepared("event-update", eventId, { title: "Missing scope" }),
         /entire series/,
@@ -499,6 +522,127 @@ test(
       );
       await liveHistory(owner, true);
 
+      const matchingEvent = await db.event.create({
+        data: {
+          userId: owner.id,
+          title: `${title} Workbook 4`,
+          allDayStart: start,
+          allDayEnd: new Date(Date.parse(start) + 86400000).toISOString().slice(0, 10),
+        },
+      });
+      ownerEventIds.push(matchingEvent.id);
+      const otherEvent = await db.event.create({
+        data: {
+          userId: owner.id,
+          title: `${title} Supplier meeting`,
+          date: new Date(`${start}T13:00:00Z`),
+        },
+      });
+      ownerEventIds.push(otherEvent.id);
+      const completion = {
+        status: "completed",
+        model: "gpt-6-luna",
+        inputTokens: 100,
+        outputTokens: 20,
+      };
+      const eventHref = `/events/${matchingEvent.id}`;
+      const calendarLookup = {
+        id: "call_calendar",
+        name: "find_calendar_events",
+        arguments: { id: null, from: start, through: start, layer: null, page: 1 },
+      };
+      function foundWorkbook(exchange) {
+        const { records } = JSON.parse(exchange.outputJson);
+        assert.ok(records.some(({ id, title }) =>
+          id === otherEvent.id && title === otherEvent.title,
+        ));
+        const workbook = records.find(({ id, title }) =>
+          id === matchingEvent.id && title === matchingEvent.title,
+        );
+        assert.ok(workbook);
+        assert.notEqual(workbook.proposalTarget, false);
+        return workbook.reference;
+      }
+      const proposeMove = (target) => ({
+        id: "call_move",
+        name: "propose_calendar_event",
+        arguments: { action: "event-update", target, timingKind: "ALL_DAY", start: later },
+      });
+      async function runChat(message, generate) {
+        const key = randomUUID();
+        keys.push(key);
+        let providerError;
+        const reply = await sendLiveMessage(owner, { key, message }, new AbortController().signal, {
+          sources: allSources,
+          provider: {
+            async generate(request) {
+              try {
+                return await generate(request);
+              } catch (error) {
+                providerError = error;
+                throw error;
+              }
+            },
+          },
+        });
+        if (providerError) throw providerError;
+        return reply;
+      }
+      let reference;
+      const firstMove = await runChat(
+        `Move the workbook assignment on ${start} to ${later}.`,
+        async ({ exchanges }) => {
+          if (!exchanges.length)
+            return { ...completion, text: "", toolCalls: [calendarLookup] };
+          if (exchanges.length === 1) {
+            reference = foundWorkbook(exchanges[0]);
+            return { ...completion, text: "", toolCalls: [proposeMove(reference)] };
+          }
+          assert.equal(JSON.parse(exchanges[1].outputJson).status, "drafted");
+          return { ...completion, text: `Review the proposed move [${reference}].` };
+        },
+      );
+      assert.equal(firstMove.status, "SUCCEEDED");
+      const [fuzzyDraft] = (await listAssistantProposals(owner)).proposals;
+      assert.equal(fuzzyDraft.target.href, eventHref);
+      assert.equal(fuzzyDraft.status, "PENDING");
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: matchingEvent.id } })).allDayStart, start);
+      await liveHistory(owner, true);
+
+      const clarification = await runChat(
+        `Find the workbook on ${start} that I want to move to ${later}.`,
+        async ({ exchanges }) => {
+          if (!exchanges.length)
+            return { ...completion, text: "", toolCalls: [calendarLookup] };
+          reference = foundWorkbook(exchanges[0]);
+          return { ...completion, text: `Do you mean Workbook 4 [${reference}]?` };
+        },
+      );
+      assert.equal(clarification.status, "SUCCEEDED");
+      assert.equal(clarification.sources[0].href, eventHref);
+      const confirmation = await runChat("Yes, that is the one I want to move.", async ({
+        exchanges, prompt, history,
+      }) => {
+        assert.ok(prompt.includes(`"reference":"${reference}"`));
+        assert.ok(history.some(({ content }) => content.includes(later)));
+        if (!exchanges.length)
+          return { ...completion, text: "", toolCalls: [proposeMove(reference)] };
+        assert.equal(JSON.parse(exchanges[0].outputJson).status, "drafted");
+        return { ...completion, text: `Review the proposed move [${reference}].` };
+      });
+      assert.equal(confirmation.status, "SUCCEEDED");
+      const [confirmedDraft] = (await listAssistantProposals(owner)).proposals;
+      assert.equal(confirmedDraft.target.href, eventHref);
+      assert.equal(confirmedDraft.status, "PENDING");
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: matchingEvent.id } })).allDayStart, start);
+      assert.equal((await changeAssistantProposal(owner, confirmedDraft.id, {
+        action: "approve", version: confirmedDraft.version,
+      })).status, "APPLIED");
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: matchingEvent.id } })).allDayStart, later);
+
+      const unrelated = await runChat("Thanks!", async () => ({ ...completion, text: "You're welcome." }));
+      assert.equal(unrelated.status, "SUCCEEDED");
+
       const scheduledBeforeRevoke = await draft("task-session", task.id, {
         timingKind: "TIMED",
         start: `${later}T09:00`,
@@ -525,10 +669,13 @@ test(
       await db.assistantRequest.deleteMany({
         where: { userId: owner.id, requestKey: { in: keys } },
       });
-      await db.workEventActivity.deleteMany({ where: scope });
+      await db.workEventActivity.deleteMany({
+        where: { OR: [scope, { eventId: { in: ownerEventIds } }] },
+      });
       await db.$transaction(async (tx) => {
         await tx.eventTaskLink.deleteMany({ where: { event: scope } });
         await tx.event.deleteMany({ where: scope });
+        await tx.event.deleteMany({ where: { id: { in: ownerEventIds } } });
       });
       await db.workFollowUp.deleteMany({ where: { todo: scope } });
       await db.workActivity.deleteMany({ where: scope });

@@ -20,6 +20,16 @@ export function localParts(value: Date | string, timeZone: string): string {
 export function localToday(now: Date, timeZone: string): string {
   return localParts(now, timeZone).slice(0, 10);
 }
+export function localDaysAgo(
+  timestamp: string | null | undefined,
+  now: Date,
+  timeZone: string,
+): number | null {
+  if (!timestamp || !Number.isFinite(Date.parse(timestamp))) return null;
+  const today = Date.parse(localToday(now, timeZone));
+  const previous = Date.parse(localToday(new Date(timestamp), timeZone));
+  return Math.max(0, (today - previous) / 86400000);
+}
 export function describeWorkDate(
   value: StoredWorkDate,
   timeZone = value.timeZone || "UTC",

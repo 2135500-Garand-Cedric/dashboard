@@ -59,10 +59,12 @@ const labels: Record<string, string> = {
   followUpMode: "Follow-up action",
   reason: "Reason",
   activityLabel: "Activity label",
+  completion: "Completion",
   linkedTaskId: "Linked task",
 };
 
 const calendarChoices: Record<string, Record<string, string>> = {
+  completion: { COMPLETED: "Completed", INCOMPLETE: "Incomplete" },
   timingKind: { TIMED: "Timed", ALL_DAY: "All day" },
   scope: { CURRENT: "This occurrence", SERIES: "Entire series" },
   frequency: {
@@ -241,7 +243,10 @@ function ProposalCard({
                 <select
                   className={fieldClass}
                   value={value ?? ""}
-                  disabled={row.kind === "task-session" && key === "timingKind"}
+                  disabled={
+                    (row.kind === "task-session" && key === "timingKind") ||
+                    (key === "scope" && draft.completion != null)
+                  }
                   onChange={(event) => {
                     const next = event.target.value || null;
                     if (key === "timingKind" && next !== draft.timingKind) {

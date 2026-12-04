@@ -165,6 +165,23 @@ test(
             const link = await tx.activityVocab.findFirst({
               where: { vocabId: word.id, activityId: 3 },
             });
+            await tx.activityVocab.update({
+              where: { id: link.id },
+              data: { status: "WEAK" },
+            });
+            const weakOptions = {
+              activity: 3,
+              categories: [category.id],
+              nbWords: 100,
+              starredOnly: true,
+              weakOnly: true,
+            };
+            const weakResponse = await vocabulary.POST(request(weakOptions));
+            assert.equal(weakResponse.status, 200);
+            const weakWords = (await weakResponse.json()).words;
+            assert.ok(weakWords.some(({ id }) => id === link.id));
+            assert.ok(weakWords.length < weakOptions.nbWords);
+            assert.ok(weakWords.every(({ status }) => status === "WEAK"));
             const saved = await service.savePracticeSession({
               sessionKey: randomUUID(),
               activity: 3,
@@ -175,6 +192,9 @@ test(
               updates: [{ activityVocabId: link.id, status: "PERFECT" }],
             });
             assert.deepEqual(saved.words[0].readings, expected);
+            const afterPractice = await vocabulary.POST(request(weakOptions));
+            assert.equal(afterPractice.status, 200);
+            assert.ok(!(await afterPractice.json()).words.some(({ id }) => id === link.id));
             await edit.PATCH(request({ readings: ["にち"] }, "PATCH"), context);
             assert.deepEqual(
               (await tx.practice.findUnique({ where: { id: saved.id } })).words[0].readings,

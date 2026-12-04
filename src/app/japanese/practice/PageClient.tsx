@@ -7,6 +7,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { isKanji } from "@/lib/japanese/kanji-writing";
 import { useSnackbar } from "@/context/SnackbarContext";
+import { useSettings } from "@/context/SettingsContext";
+import { localDaysAgo } from "@/lib/work-management/date-format";
 import PracticeOverview from "@/components/PracticeOverview";
 import type {
   PracticeSessionInput,
@@ -33,6 +35,7 @@ interface Word {
   read_hiragana: boolean;
   status: string;
   category_name: string | null;
+  lastPracticed: string | null;
 }
 
 function KanjiStroke({ character }: { character: string }) {
@@ -63,6 +66,7 @@ export default function PracticePage() {
   const [selectedActivity, setSelectedActivity] = useState<number>(1);
   const [nbWords, setNbWords] = useState<number>(10);
   const [starredOnly, setStarredOnly] = useState(false);
+  const [weakOnly, setWeakOnly] = useState(false);
 
   const [words, setWords] = useState<Word[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -87,6 +91,7 @@ export default function PracticePage() {
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewError, setReviewError] = useState("");
   const { showMessage } = useSnackbar();
+  const { timeZone } = useSettings();
 
   useEffect(() => {
     async function fetchData() {
@@ -141,13 +146,15 @@ export default function PracticePage() {
       const res = await fetch("/api/japanese-practice/vocabulary", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(options),
+        body: JSON.stringify({ ...options, weakOnly }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.success)
         throw new Error(data?.error || "Unable to start practice. Please try again.");
       if (!data.words?.length) {
-        showMessage("No vocabulary matches these practice options.");
+        showMessage(weakOnly
+          ? "No weak vocabulary matches these practice options."
+          : "No vocabulary matches these practice options.");
         return;
       }
       startedAtRef.current = startedAt;
@@ -291,6 +298,7 @@ export default function PracticePage() {
   };
 
   const currentWord = words[currentIndex];
+  const daysAgo = localDaysAgo(currentWord?.lastPracticed, new Date(), timeZone);
 
   const getTitle = () => {
     if (!words.length) return "Select Practice Options";
@@ -460,6 +468,15 @@ export default function PracticePage() {
                   />
                   <span>Starred only</span>
                 </label>
+                <label className="flex items-center space-x-2 p-2 border rounded cursor-pointer hover:bg-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={weakOnly}
+                    onChange={(event) => setWeakOnly(event.target.checked)}
+                    className="accent-red-400"
+                  />
+                  <span>Weak only</span>
+                </label>
               </div>
             </div>
 
@@ -530,6 +547,11 @@ export default function PracticePage() {
             {selectedActivity === 4 && currentWord.category_name && (
               <p className="mt-1 text-sm text-gray-400">{currentWord.category_name}</p>
             )}
+            <p className="text-sm text-gray-400">
+              {daysAgo === null
+                ? "Never practiced"
+                : `Last practiced ${daysAgo === 0 ? "today" : `${daysAgo} day${daysAgo === 1 ? "" : "s"} ago`}`}
+            </p>
 
             {/* Input box for English → Japanese writing */}
             {selectedActivity === 3 && (

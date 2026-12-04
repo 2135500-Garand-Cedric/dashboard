@@ -20,15 +20,17 @@ export default function MobileMonth({
   saving: boolean;
   onToggleCompleted: (item: CalendarItem) => Promise<void>;
 }) {
-  const [selection, setSelection] = useState(today);
+  const [selection, setSelection] = useState<{ month: string; day: string }>();
   const prefix = month.slice(0, 7);
-  const selectedDay = selection.startsWith(prefix)
-    ? selection
+  const selectedDay = selection?.month === prefix
+    ? selection.day
     : today.startsWith(prefix)
       ? today
       : `${prefix}-01`;
   const first = new Date(`${prefix}-01T12:00:00Z`);
-  const days = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const year = first.getUTCFullYear();
+  const monthIndex = first.getUTCMonth();
+  const days = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
   const offset = first.getUTCDay();
   const cellCount = Math.ceil((offset + days) / 7) * 7;
   return (
@@ -43,9 +45,9 @@ export default function MobileMonth({
         </div>
         <div className="grid grid-cols-7">
           {Array.from({ length: cellCount }, (_, index) => {
-            const number = index - offset + 1;
-            if (number < 1 || number > days) return <div key={index} aria-hidden="true" />;
-            const day = `${prefix}-${String(number).padStart(2, "0")}`;
+            const date = new Date(Date.UTC(year, monthIndex, index - offset + 1, 12));
+            const day = date.toISOString().slice(0, 10);
+            const outsideMonth = date.getUTCMonth() !== monthIndex;
             const entries = calendarItemsOnDay(items, day, timeZone);
             const selected = day === selectedDay;
             const label = new Intl.DateTimeFormat("en", {
@@ -53,7 +55,7 @@ export default function MobileMonth({
               day: "numeric",
               year: "numeric",
               timeZone: "UTC",
-            }).format(new Date(`${day}T12:00:00Z`));
+            }).format(date);
             return (
               <button
                 key={day}
@@ -61,13 +63,13 @@ export default function MobileMonth({
                 aria-label={`${label}, ${entries.length} ${entries.length === 1 ? "event" : "events"}`}
                 aria-pressed={selected}
                 aria-current={day === today ? "date" : undefined}
-                onClick={() => setSelection(day)}
+                onClick={() => setSelection({ month: prefix, day })}
                 className="flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-xl focus-visible:outline-2 focus-visible:outline-blue-500"
               >
                 <span
-                  className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-medium ${selected ? "bg-blue-600 text-white" : day === today ? "text-blue-600 dark:text-blue-400" : ""}`}
+                  className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-medium ${selected ? "bg-blue-600 text-white" : day === today ? "text-blue-600 dark:text-blue-400" : outsideMonth ? "text-foreground/50" : ""}`}
                 >
-                  {number}
+                  {date.getUTCDate()}
                 </span>
                 <span className="flex h-2 items-center justify-center gap-0.5" aria-hidden="true">
                   {entries.slice(0, 4).map((item) => (

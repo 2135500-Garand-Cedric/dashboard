@@ -31,6 +31,7 @@ const eventFields = {
   title: optionalText,
   description: optionalText,
   activityLabel: optionalText,
+  completion: choice("COMPLETED", "INCOMPLETE"),
   timingKind: choice("TIMED", "ALL_DAY"),
   ...startFields,
   end: optionalText,
@@ -120,7 +121,7 @@ const definitions = {
     kinds: ["event-create", "event-update", "task-session"],
     source: "calendar",
     description:
-      "Draft a Calendar event or work session. Use an event reference to edit, a task reference for a session, or null to create an event. Use an inclusive all-day end. Confirm repeat scope.",
+      "Draft a Calendar event or work session. Use an event reference to edit, a task reference for a session, or null to create an event. Use an inclusive all-day end. Use completion only to mark a saved event or individual occurrence complete or incomplete. Confirm scope for other recurring edits.",
     properties: {
       action: target,
       target: optionalText,
