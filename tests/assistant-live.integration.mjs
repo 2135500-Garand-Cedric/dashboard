@@ -331,6 +331,50 @@ test(
         await db.calendarBirthday.delete({ where: { id: birthday.id } });
       }
 
+      const emptySearch = input("Find the task NeverCreatedFixture999.");
+      const badCitation = await sendLiveMessage(actor, emptySearch, signal, {
+        sources,
+        provider: {
+          async generate({ exchanges }) {
+            if (!exchanges.length)
+              return response("", {
+                toolCalls: [{
+                  id: "call_empty_search",
+                  name: "find_tasks",
+                  arguments: { id: null, query: "NeverCreatedFixture999", detail: "summary" },
+                }],
+              });
+            const lookup = JSON.parse(exchanges[0].outputJson);
+            assert.equal(lookup.status, "ok");
+            assert.deepEqual(lookup.records, []);
+            return response("I couldn’t find a task named “NeverCreatedFixture999.” [S1]");
+          },
+        },
+      });
+      assert.equal(badCitation.status, "SUCCEEDED");
+      assert.equal(badCitation.message, "I couldn’t find a matching task.");
+      assert.equal(badCitation.sources, undefined);
+      assert.deepEqual(await liveRequest(actor, emptySearch.key), badCitation);
+
+      const invalidSearch = await sendLiveMessage(actor, input("Find a task."), signal, {
+        sources,
+        provider: {
+          async generate({ exchanges }) {
+            if (!exchanges.length)
+              return response("", {
+                toolCalls: [{
+                  id: "call_invalid_search",
+                  name: "find_tasks",
+                  arguments: { id: null, query: null },
+                }],
+              });
+            assert.equal(JSON.parse(exchanges[0].outputJson).status, "invalid");
+            return response("I couldn’t find a matching task. [S1]");
+          },
+        },
+      });
+      assert.equal(invalidSearch.status, "FAILED");
+
       const before = { ...process.env };
       try {
         Object.assign(process.env, {
