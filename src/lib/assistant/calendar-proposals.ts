@@ -431,19 +431,20 @@ function eventTiming(
     );
   if (fields.durationMinutes != null) {
     if (
-      end ||
       typeof fields.durationMinutes !== "number" ||
       !Number.isInteger(fields.durationMinutes) ||
       fields.durationMinutes < 1 ||
       fields.durationMinutes > 10080
     )
       throw new AccessError(
-        "Choose an end time or a duration between 1 and 10,080 minutes.",
+        "Choose a duration between 1 and 10,080 minutes.",
         400,
       );
     const instant = new Date(
       new Date(parsed.at!).getTime() + fields.durationMinutes * 60000,
     );
+    if (end && new Date(parseWorkDate(end, zone).at!).getTime() !== instant.getTime())
+      throw new AccessError("The end time does not match the duration. Ask which to use.", 400);
     end = instantInput(instant, zone);
     values.durationMinutes = fields.durationMinutes;
   } else if (!end && event?.date && event.endDate && fields.end !== "") {

@@ -154,7 +154,7 @@ const definitions = {
       linkedTask: optionalText,
       durationMinutes: {
         type: ["integer", "null"],
-        description: "Optional duration for task-session only. Use null for events.",
+        description: "Optional task-session duration. Use null for events. If end is also set, it must match.",
         minimum: 1,
         maximum: 10080,
       },

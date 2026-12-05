@@ -147,7 +147,7 @@ test(
       const event = await db.event.create({
         data: {
           userId: alice.id,
-          title: "Late on the DST transition day",
+          title: "Observatory calibration",
           date: new Date("2026-11-02T04:30:00Z"),
         },
       });
@@ -230,6 +230,23 @@ test(
           ({ id, href }) => id === event.id && href === `/events/${event.id}`,
         ).startLocal,
         "2026-11-01T23:30:00",
+      );
+      const datedTitle = {
+        id: null,
+        query: "Observatory calibration",
+        activityType: null,
+        from: "2026-11-01",
+        through: "2026-11-01",
+        layer: null,
+        page: null,
+      };
+      assert.deepEqual(
+        (await calendar(datedTitle)).records.map(({ href }) => href),
+        [`/events/${event.id}`],
+      );
+      assert.deepEqual(
+        (await calendar({ ...datedTitle, from: "2026-11-02", through: "2026-11-02" })).records,
+        [],
       );
       assert.deepEqual(
         (

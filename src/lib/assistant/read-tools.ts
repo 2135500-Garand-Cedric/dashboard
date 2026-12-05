@@ -93,7 +93,7 @@ const registry = {
     capability: "calendar.read",
     definition: tool(
       "find_calendar_events",
-      "Find saved events or sessions by title keywords and/or activityType when no date is given. For a range of up to 14 days, use both dates and no search terms. A null layer includes every kind. Use id alone for a saved event. Set unused fields to null.",
+      "Find Calendar items using title keywords, activityType, or both dates for a range of up to 14 days. Search terms can narrow a date range. A null layer includes every kind in date searches. Use id alone for a saved event. Set unused fields to null.",
       {
         id: idField,
         query: searchLabel,
@@ -269,28 +269,30 @@ function calendarLookup(value: unknown, timeZone: string) {
   const id = recordId(input.id);
   const query = searchLabelValue(input.query);
   const activityType = searchLabelValue(input.activityType);
-  if (query || activityType) {
-    const terms = query?.match(/[\p{L}\p{N}]+/gu);
-    const activityTerms = activityType?.match(/[\p{L}\p{N}]+/gu) ?? [];
-    if (
-      (query && !terms?.some((term) => term.length >= 2)) ||
-      (activityType && !activityTerms.some((term) => term.length >= 2)) ||
-      id !== null || input.from != null || input.through != null ||
-      input.layer != null || (input.page != null && input.page !== 1)
-    )
-      throw new AccessError("Search by title or activity type without a date range, layer, or ID.", 400);
-    return { terms: [...new Set(terms)], activityType, activityTerms };
-  }
+  const terms = [...new Set(query?.match(/[\p{L}\p{N}]+/gu) ?? [])];
+  const activityTerms = activityType?.match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (
+    (query && !terms.some((term) => term.length >= 2)) ||
+    (activityType && !activityTerms.some((term) => term.length >= 2))
+  )
+    throw new AccessError("Enter searchable title keywords or an activity type.", 400);
+  const search = { terms, activityType, activityTerms, id: id ?? undefined };
   if (
     id !== null &&
+    !query && !activityType &&
     input.from === null &&
     input.through === null &&
     input.layer == null &&
     input.page == null
   )
-    return { id };
+    return { ...search, params: undefined, page: 1 };
   if (id !== null)
-    throw new AccessError("Provide either an event ID or a date range.", 400);
+    throw new AccessError("Use an event ID without search filters.", 400);
+  if ((query || activityType) && input.from == null && input.through == null) {
+    if (input.layer != null || (input.page != null && input.page !== 1))
+      throw new AccessError("A Calendar layer or page requires a date range.", 400);
+    return { ...search, params: undefined, page: 1 };
+  }
   let from: string, endDate: string;
   try {
     from = calendarDate(input.from);
@@ -324,7 +326,7 @@ function calendarLookup(value: unknown, timeZone: string) {
     history: "true",
   });
   if (layer) params.set("layers", layer);
-  return { params, page };
+  return { params, page, ...search };
 }
 
 async function recordsFor(
@@ -506,6 +508,15 @@ async function calendarRecords(
       runInTimeZone(timeZone, () => calendarFeed(params, db)),
     );
     const ordered = items
+      .filter(({ title, extendedProps }) => {
+        const label = (extendedProps.plainTitle ?? title).toLowerCase();
+        return (
+          lookup.terms.every((term) => label.includes(term.toLowerCase())) &&
+          (!lookup.activityType ||
+            extendedProps.activityType?.toLowerCase() === lookup.activityType.toLowerCase() ||
+            lookup.activityTerms.every((term) => label.includes(term.toLowerCase())))
+        );
+      })
       .map((item) => ({
         item,
         start: item.allDay

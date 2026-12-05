@@ -304,6 +304,28 @@ test(
         where: { id: scheduled.id },
       });
       assert.equal(rescheduled.endDate - rescheduled.date, 3600000);
+      const timedSession = {
+        timingKind: "TIMED",
+        start: "2026-12-16T09:00:00",
+        timeZone: "America/Toronto",
+        end: "2026-12-16T09:45:00",
+        durationMinutes: 45,
+      };
+      await assert.rejects(
+        prepared("task-session", task.id, { ...timedSession, end: "2026-12-16T09:30:00" }),
+        /end time does not match the duration/,
+      );
+      const agreeingSession = await draft("task-session", task.id, timedSession);
+      assert.equal(agreeingSession.arguments.values.durationMinutes, 45);
+      assert.equal(agreeingSession.arguments.values.end, undefined);
+      const agreeingResult = await approve(agreeingSession);
+      assert.equal(agreeingResult.status, "APPLIED");
+      const agreeingEvent = await db.event.findUniqueOrThrow({
+        where: { id: Number(agreeingResult.resultHref.split("/").at(-1)) },
+      });
+      assert.equal(agreeingEvent.date.toISOString(), "2026-12-16T14:00:00.000Z");
+      assert.equal(agreeingEvent.endDate.toISOString(), "2026-12-16T14:45:00.000Z");
+
       const completionProposal = await draft("event-update", scheduled.id, {
         completion: "COMPLETED",
       });
