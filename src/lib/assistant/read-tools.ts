@@ -22,7 +22,7 @@ import {
   dayStart,
   nextCalendarDate,
 } from "@/lib/work-management/dates";
-import { localParts } from "@/lib/work-management/date-format";
+import { localParts, localToday } from "@/lib/work-management/date-format";
 import { assertPilot, readPolicy } from "./ledger";
 
 export type AssistantReadSource = "tasks" | "projects" | "calendar" | "notepad" | "knowledge";
@@ -37,9 +37,11 @@ const dateField = {
   type: ["string", "null"],
   description: "Calendar date in YYYY-MM-DD format.",
 };
+const searchLabel = { type: ["string", "null"], maxLength: searchLimit };
 const lookupFields = {
   id: idField,
-  query: { type: ["string", "null"], maxLength: searchLimit },
+  query: searchLabel,
+  activityType: searchLabel,
 };
 const descriptionPageSize = 1600;
 
@@ -66,7 +68,7 @@ const registry = {
     capability: "work.read",
     definition: tool(
       "find_tasks",
-      "Look up a non-archived task by ID or title. Ask if ambiguous. For a unique task, select description, people, checklist, or summary (dates and status). Use no offset unless continuing a partial description.",
+      "Find tasks by ID, title, or activity type name. Use activityType to narrow a title search. Ask if ambiguous. For a unique task, select description, people, checklist, or summary (dates and status). Use no offset unless continuing a partial description.",
       {
         ...lookupFields,
         detail: {
@@ -82,7 +84,7 @@ const registry = {
     capability: "projects.read",
     definition: tool(
       "find_projects",
-      "Look up a non-archived project by ID or name. A unique match includes its objective, summary, dates, activity type, and active stages. Set the unused field to null and ask when results are ambiguous.",
+      "Find projects by ID, name, or activity type. Use activityType to narrow a name search. Set unused fields to null. Ask if ambiguous.",
       lookupFields,
     ),
   },
@@ -91,9 +93,11 @@ const registry = {
     capability: "calendar.read",
     definition: tool(
       "find_calendar_events",
-      "Read Calendar items by inclusive local date range (up to 14 days), or look up a saved Event or Work Session by ID. A null layer searches all kinds, including sessions, task deadlines, follow-ups, project milestones and targets, holidays, and birthdays. Pass both dates for a range. Set unused fields to null. Start at page 1.",
+      "Find saved events or sessions by title keywords and/or activityType when no date is given. For a range of up to 14 days, use both dates and no search terms. A null layer includes every kind. Use id alone for a saved event. Set unused fields to null.",
       {
         id: idField,
+        query: searchLabel,
+        activityType: searchLabel,
         from: dateField,
         through: dateField,
         layer: { type: ["string", "null"], enum: [...calendarLayers, null] },
@@ -210,32 +214,73 @@ function recordId(value: unknown) {
   return value;
 }
 
+function searchLabelValue(value: unknown): string | undefined {
+  if (value == null) return;
+  if (typeof value !== "string" || value.length > searchLimit || value.trim().length < 2)
+    throw new AccessError("Enter a search term or activity type name.", 400);
+  return value.trim();
+}
+
+function titleContains(value: string) {
+  return { contains: value.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const };
+}
+
+function activityName(value: string) {
+  return { equals: value, mode: "insensitive" as const };
+}
+
 function lookup(value: unknown) {
-  const input = allowedFields(value, ["id", "query"]);
+  const input = allowedFields(value, ["id", "query", "activityType"]);
   const id = recordId(input.id);
-  if (id !== null && input.query === null) return { id };
-  if (
-    id === null &&
-    typeof input.query === "string" &&
-    input.query.trim().length >= 2 &&
-    input.query.length <= searchLimit
-  )
-    return {
-      contains: input.query.trim().replace(/[\\%_]/g, "\\$&"),
-      mode: "insensitive" as const,
-    };
-  throw new AccessError("Provide either a record ID or a search term.", 400);
+  const query = searchLabelValue(input.query);
+  const activityType = searchLabelValue(input.activityType);
+  if (id !== null && query === undefined && activityType === undefined) return { id };
+  if (id === null && (query || activityType)) return { query, activityType };
+  throw new AccessError("Provide a record ID, search term, or activity type.", 400);
+}
+
+function upcomingWindow(timeZone: string) {
+  const from = localToday(new Date(), timeZone);
+  const through = new Date(Date.parse(from) + 30 * 86400000).toISOString().slice(0, 10);
+  return {
+    dates: { gte: from, lt: through },
+    times: { gte: dayStart(from, timeZone), lt: dayStart(through, timeZone) },
+  };
+}
+
+async function preferUpcoming<T>(search: (upcoming: boolean) => Promise<T[]>, byId: boolean) {
+  if (!byId) {
+    const upcoming = await search(true);
+    if (upcoming.length) return upcoming;
+  }
+  return search(false);
 }
 
 function calendarLookup(value: unknown, timeZone: string) {
   const input = allowedFields(value, [
     "id",
+    "query",
+    "activityType",
     "from",
     "through",
     "layer",
     "page",
   ]);
   const id = recordId(input.id);
+  const query = searchLabelValue(input.query);
+  const activityType = searchLabelValue(input.activityType);
+  if (query || activityType) {
+    const terms = query?.match(/[\p{L}\p{N}]+/gu);
+    const activityTerms = activityType?.match(/[\p{L}\p{N}]+/gu) ?? [];
+    if (
+      (query && !terms?.some((term) => term.length >= 2)) ||
+      (activityType && !activityTerms.some((term) => term.length >= 2)) ||
+      id !== null || input.from != null || input.through != null ||
+      input.layer != null || (input.page != null && input.page !== 1)
+    )
+      throw new AccessError("Search by title or activity type without a date range, layer, or ID.", 400);
+    return { terms: [...new Set(terms)], activityType, activityTerms };
+  }
   if (
     id !== null &&
     input.from === null &&
@@ -292,11 +337,12 @@ async function recordsFor(
   const userId = actor.id;
   const local = (instant: Date | null) =>
     instant ? localParts(instant, timeZone) : null;
+  const { dates, times } = upcomingWindow(timeZone);
   if (name === "find_tasks") {
-    const { id, query, detail, descriptionOffset } = allowedFields(args, [
-      "id", "query", "detail", "descriptionOffset",
+    const { id, query, activityType, detail, descriptionOffset } = allowedFields(args, [
+      "id", "query", "activityType", "detail", "descriptionOffset",
     ]);
-    const selector = lookup({ id, query });
+    const selector = lookup({ id, query, activityType });
     if (detail != null && (typeof detail !== "string" || !["summary", "description", "people", "checklist"].includes(detail)))
       throw new AccessError("Choose a supported task detail.", 400);
     const offset = descriptionOffset ?? 0;
@@ -305,11 +351,20 @@ async function recordsFor(
     const includeDescription = detail === "description";
     const canReadPeople = detail === "people" && actorCan("people.read", actor);
     const includeChecklist = detail === "checklist";
-    const rows = await db.todo.findMany({
+    const rows = await preferUpcoming((upcoming) => db.todo.findMany({
       where: {
         userId,
         archivedAt: null,
-        ...("id" in selector ? { id: selector.id } : { title: selector }),
+        id: selector.id,
+        ...(selector.query && { title: titleContains(selector.query) }),
+        ...(selector.activityType && { activityType: { name: activityName(selector.activityType) } }),
+        ...(upcoming && {
+          OR: [
+            { deadlineDate: dates },
+            { deadlineAt: times },
+            { followUps: { some: { status: "ACTIVE", OR: [{ date: dates }, { at: times }] } } },
+          ],
+        }),
       },
       select: {
         id: true,
@@ -341,7 +396,7 @@ async function recordsFor(
       },
       orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
       take: resultLimit + 1,
-    });
+    }), selector.id !== undefined);
     return rows.map((row) => ({
       id: row.id,
       title: row.title.slice(0, titleLimit),
@@ -386,11 +441,14 @@ async function recordsFor(
     }));
   }
   const selector = lookup(args);
-  const rows = await db.workProject.findMany({
+  const rows = await preferUpcoming((upcoming) => db.workProject.findMany({
     where: {
       userId,
       archivedAt: null,
-      ...("id" in selector ? { id: selector.id } : { name: selector }),
+      id: selector.id,
+      ...(selector.query && { name: titleContains(selector.query) }),
+      ...(selector.activityType && { activityType: { name: activityName(selector.activityType) } }),
+      ...(upcoming && { OR: [{ targetDate: dates }, { startDate: dates }] }),
     },
     select: {
       id: true,
@@ -410,7 +468,7 @@ async function recordsFor(
     },
     orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
     take: resultLimit + 1,
-  });
+  }), selector.id !== undefined);
   return rows.map((row) => ({
     id: row.id,
     title: row.name.slice(0, titleLimit),
@@ -488,14 +546,27 @@ async function calendarRecords(
       ...(hasMore ? { nextPage: lookup.page + 1 } : {}),
     };
   }
-  const row = await db.event.findFirst({
+  const { dates, times } = upcomingWindow(timeZone);
+  const canReadTasks = actorCan("work.read", actor);
+  const rows = await preferUpcoming((upcoming) => db.event.findMany({
     where: {
       id: lookup.id,
       userId: actor.id,
-      ...(!actorCan("work.read", actor)
-        ? { kind: { not: "WORK_SESSION" } }
-        : {}),
+      ...(canReadTasks ? {} : { kind: { not: "WORK_SESSION" } }),
       conversions: { none: { active: true, mode: "PLACEHOLDER" } },
+      AND: [
+        ...(lookup.terms ?? []).map((term) => ({ title: titleContains(term) })),
+        ...(lookup.activityType ? [{
+          OR: [
+            { type: activityName(lookup.activityType) },
+            { AND: (lookup.activityTerms ?? []).map((term) => ({ title: titleContains(term) })) },
+            ...(canReadTasks ? [{
+              taskLinks: { some: { todo: { userId: actor.id, activityType: { name: activityName(lookup.activityType) } } } },
+            }] : []),
+          ],
+        }] : []),
+        ...(upcoming ? [{ OR: [{ allDayStart: dates }, { date: times }] }] : []),
+      ],
     },
     select: {
       id: true,
@@ -508,27 +579,25 @@ async function calendarRecords(
       completed: true,
       recurrenceId: true,
     },
-  });
+    orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+    take: resultLimit + 1,
+  }), lookup.id !== undefined);
   return {
     status: "ok",
     timeZone,
-    hasMore: false,
-    records: row
-      ? [
-          {
-            id: row.id,
-            title: row.title.slice(0, titleLimit),
-            href: `/events/${row.id}`,
-            status: row.completed ? "completed" : "scheduled",
-            kind: row.kind,
-            allDayStart: row.allDayStart,
-            allDayEndExclusive: row.allDayEnd,
-            startLocal: row.date ? localParts(row.date, timeZone) : null,
-            endLocal: row.endDate ? localParts(row.endDate, timeZone) : null,
-            recurring: row.recurrenceId !== null,
-          },
-        ]
-      : [],
+    hasMore: rows.length > resultLimit,
+    records: rows.slice(0, resultLimit).map((row) => ({
+      id: row.id,
+      title: row.title.slice(0, titleLimit),
+      href: `/events/${row.id}`,
+      status: row.completed ? "completed" : "scheduled",
+      kind: row.kind,
+      allDayStart: row.allDayStart,
+      allDayEndExclusive: row.allDayEnd,
+      startLocal: row.date ? localParts(row.date, timeZone) : null,
+      endLocal: row.endDate ? localParts(row.endDate, timeZone) : null,
+      recurring: row.recurrenceId !== null,
+    })),
   };
 }
 

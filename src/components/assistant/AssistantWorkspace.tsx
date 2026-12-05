@@ -11,6 +11,8 @@ import AssistantUsageSummary from "./AssistantUsageSummary";
 import AssistantLiveChat from "./AssistantLiveChat";
 import { assistantFetch } from "./client";
 
+const debugPreference = "dashboard.assistant.captureRequests";
+
 export default function AssistantWorkspace({
   canReadUsage,
   owner,
@@ -28,8 +30,31 @@ export default function AssistantWorkspace({
     "assistant-tab",
     "chat",
   );
-  const [debugEnabled, setDebugEnabled] = useState(false);
+  const [debugEnabled, setDebugEnabled] = useViewState("assistant-debug-enabled", false);
   const [debugRevision, setDebugRevision] = useState(0);
+  useEffect(() => {
+    if (!owner) return;
+    try {
+      const saved = localStorage.getItem(debugPreference);
+      if (saved !== null) setDebugEnabled(saved === "1");
+    } catch {
+      // View state still preserves the preference within the dashboard.
+    }
+    function syncCapture(event: StorageEvent) {
+      if (event.key === debugPreference) setDebugEnabled(event.newValue === "1");
+    }
+    window.addEventListener("storage", syncCapture);
+    return () => window.removeEventListener("storage", syncCapture);
+  }, [owner, setDebugEnabled]);
+
+  function changeCapture(enabled: boolean) {
+    setDebugEnabled(enabled);
+    try {
+      localStorage.setItem(debugPreference, enabled ? "1" : "0");
+    } catch {
+      // View state is the fallback when browser storage is unavailable.
+    }
+  }
   const activeTab =
     (tab === "usage" && canReadUsage) || (tab === "debug" && owner)
       ? tab
@@ -74,7 +99,7 @@ export default function AssistantWorkspace({
       {activeTab === "debug" && (
         <DebugPanel
           enabled={debugEnabled}
-          setEnabled={setDebugEnabled}
+          setEnabled={changeCapture}
           revision={debugRevision}
         />
       )}
@@ -89,11 +114,12 @@ function DebugPanel({ enabled, setEnabled, revision }: {
 }) {
   const [captures, setCaptures] = useState<AssistantDebugCapture[]>();
   const [selected, setSelected] = useState("");
-  const [rounds, setRounds] = useState<AssistantDebugRound[]>();
+  const [detail, setDetail] = useState<{ key: string; rounds: AssistantDebugRound[] }>();
   const [listError, setListError] = useState("");
   const [detailError, setDetailError] = useState("");
   const current = captures?.find(({ key }) => key === selected) ?? captures?.[0];
   const key = current?.key;
+  const rounds = detail?.key === key ? detail?.rounds : undefined;
   useEffect(() => {
     let active = true;
     setListError("");
@@ -104,17 +130,31 @@ function DebugPanel({ enabled, setEnabled, revision }: {
     return () => { active = false; };
   }, [revision]);
   useEffect(() => {
-    setRounds(undefined);
+    setDetail(undefined);
     setDetailError("");
     if (!key) return;
     let active = true;
     void assistantFetch<{ rounds: AssistantDebugRound[] }>(`/live?debug=1&key=${encodeURIComponent(key)}`).then(
-      ({ rounds }) => { if (active) setRounds(rounds); },
+      ({ rounds }) => { if (active) setDetail({ key, rounds }); },
       (error: Error) => { if (active) setDetailError(error.message); },
     );
     return () => { active = false; };
   }, [key]);
   const format = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "medium" });
+  function downloadCapture() {
+    if (!current || !rounds) return;
+    const file = new Blob([JSON.stringify({ ...current, rounds }, null, 2) + "\n"], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `assistant-debug-${current.key}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   return (
     <section aria-label="Assistant debug" className="card min-w-0 space-y-4">
       <label className="flex items-center gap-2">
@@ -128,16 +168,30 @@ function DebugPanel({ enabled, setEnabled, revision }: {
       {!captures && !listError && <p role="status" className="text-sm">Loading captures…</p>}
       {captures?.length === 0 && <p className="text-sm">Enable capture and send a message in Chat to get started.</p>}
       {current && (
-        <label className="block space-y-1 text-sm">
-          <span>Captured request</span>
-          <select className={fieldClass} value={key} onChange={(event) => setSelected(event.target.value)}>
-            {captures?.map((capture) => (
-              <option key={capture.key} value={capture.key}>
-                {format.format(new Date(capture.createdAt))} · {capture.status}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="block min-w-0 flex-1 space-y-1 text-sm">
+            <span>Captured request</span>
+            <select
+              className={fieldClass}
+              value={key}
+              onChange={(event) => setSelected(event.target.value)}
+            >
+              {captures?.map((capture) => (
+                <option key={capture.key} value={capture.key}>
+                  {format.format(new Date(capture.createdAt))} · {capture.status}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className={secondaryButton}
+            disabled={!rounds}
+            onClick={downloadCapture}
+          >
+            Download JSON
+          </button>
+        </div>
       )}
       {detailError && <p role="alert" className="text-sm">{detailError}</p>}
       {current && !rounds && !detailError && <p role="status" className="text-sm">Loading request…</p>}

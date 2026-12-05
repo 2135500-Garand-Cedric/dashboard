@@ -268,6 +268,51 @@ test(
         [],
       );
       assert.deepEqual(
+        (await calendar({ id: null, query: "private CALENDAR" })).records,
+        [],
+      );
+      assert.deepEqual(
+        (await calendar({ id: null, query: "scheduled session" })).records.map(({ id }) => id),
+        [session.id],
+      );
+      const course = await db.activityType.create({
+        data: { userId: alice.id, name: "CSI 2372", color: "#123456" },
+      });
+      const inWeek = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+      const lastYear = "2000-01-01";
+      const assignment = await db.todo.create({
+        data: { userId: alice.id, title: "Assignment", activityTypeId: course.id, deadlineDate: inWeek },
+      });
+      const courseProject = await db.workProject.create({
+        data: { userId: alice.id, name: "Final project", activityTypeId: course.id, targetDate: inWeek },
+      });
+      const upcomingEvent = await db.event.create({
+        data: {
+          userId: alice.id, title: "Assignment presentation", type: course.name,
+          date: new Date(`${inWeek}T17:00:00Z`),
+        },
+      });
+      const oldEvent = await db.event.create({
+        data: {
+          userId: alice.id, title: "Assignment presentation", type: course.name,
+          date: new Date(`${lastYear}T17:00:00Z`),
+        },
+      });
+      await db.event.create({
+        data: { userId: alice.id, title: "Assignment presentation", date: upcomingEvent.date },
+      });
+      for (const [name, id] of [["find_tasks", assignment.id], ["find_projects", courseProject.id]]) {
+        const found = await execute(authority, {
+          name, arguments: { id: null, query: null, activityType: "csi 2372" },
+        });
+        assert.deepEqual(found.records.map(({ id }) => id), [id]);
+      }
+      assert.deepEqual(
+        (await calendar({ id: null, query: "assignment", activityType: "CSI 2372" })).records.map(({ id }) => id),
+        [upcomingEvent.id],
+      );
+      assert.deepEqual((await calendar({ id: oldEvent.id, from: null, through: null })).records.map(({ id }) => id), [oldEvent.id]);
+      assert.deepEqual(
         await calendar({ id: null, from: "2026-11-01", through: "2026-12-01" }),
         { status: "invalid" },
       );
@@ -343,6 +388,13 @@ test(
         ).records,
         [],
       );
+      assert.deepEqual(
+        (await execute(restricted.authority, {
+          name: "find_calendar_events",
+          arguments: { id: null, query: "scheduled session" },
+        })).records,
+        [],
+      );
 
       await db.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(94740, 1)`;
@@ -377,6 +429,7 @@ test(
       await db.calendarHoliday.deleteMany({ where: scope });
       await db.todo.deleteMany({ where: scope });
       await db.workProject.deleteMany({ where: scope });
+      await db.activityType.deleteMany({ where: scope });
       await fixture.cleanup();
     }
   },

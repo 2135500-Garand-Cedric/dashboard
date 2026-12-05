@@ -590,7 +590,7 @@ test(
       const otherEvent = await db.event.create({
         data: {
           userId: owner.id,
-          title: `${title} Supplier meeting`,
+          title: `${title} CSI 2372 - Assignment 3 & 4 & Project`,
           date: new Date(`${start}T13:00:00Z`),
         },
       });
@@ -702,14 +702,24 @@ test(
 
       const debug = [];
       const completionReply = await runChat(
-        `Mark the calendar event "${otherEvent.title}" on ${start} as completed. Show me the draft to approve.`,
+        "Can you mark the CSI 2372 assignment to completed in the calendar?",
         async ({ exchanges, onDebug, allowReplyOnly }) => {
           assert.equal(allowReplyOnly, exchanges.length === 2);
           if (!exchanges.length)
-            return { ...completion, text: "", toolCalls: [calendarLookup] };
+            return {
+              ...completion,
+              text: "",
+              toolCalls: [{
+                ...calendarLookup,
+                arguments: { id: null, query: "assignment", activityType: "CSI 2372", from: null, through: null, layer: null, page: null },
+              }],
+            };
           if (exchanges.length === 1) {
-            const { records } = JSON.parse(exchanges[0].outputJson);
-            const target = records.find(({ id }) => id === otherEvent.id).reference;
+            const { records, hasMore } = JSON.parse(exchanges[0].outputJson);
+            assert.deepEqual(records.map(({ id }) => id), [otherEvent.id]);
+            assert.equal(hasMore, false);
+            const [match] = records;
+            const target = match.reference;
             return {
               ...completion,
               text: "",
@@ -729,6 +739,7 @@ test(
       assert.equal(completionReply.status, "SUCCEEDED");
       assert.equal(debug.length, 3);
       assert.equal(debug[2].response, "The draft is ready for approval.");
+      assert.equal(JSON.parse(debug[2].previousToolResult.outputJson).status, "drafted");
       assert.match(debug[2].detail, /fallback reply/);
       assert.equal(completionReply.sources[0].href, `/events/${otherEvent.id}`);
       const [completedDraft] = (await listAssistantProposals(owner)).proposals;

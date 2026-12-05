@@ -23,6 +23,12 @@ export type AssistantDebugRound = {
   providerRequestId?: string;
   detail?: string;
   result?: string;
+  previousToolResult?: {
+    id: string;
+    name: string;
+    argumentsJson: string;
+    outputJson: string;
+  };
 };
 
 export type AssistantDebugCapture = {
