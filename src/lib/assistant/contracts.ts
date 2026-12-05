@@ -16,6 +16,21 @@ export type KnowledgeSourceView = {
   revision: number;
 };
 
+export type AssistantDebugRound = {
+  request?: string;
+  response?: string;
+  responseTruncated?: boolean;
+  providerRequestId?: string;
+  detail?: string;
+  result?: string;
+};
+
+export type AssistantDebugCapture = {
+  key: string;
+  createdAt: string;
+  status: AssistantRequestView["status"];
+};
+
 export type AssistantRequestView = {
   status:
     | "PENDING"

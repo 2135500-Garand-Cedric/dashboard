@@ -145,7 +145,7 @@ const definitions = {
     kinds: ["event-create", "event-update", "task-session"],
     source: "calendar",
     description:
-      "Draft a Calendar event or work session. Use an event reference to edit, a task reference for a session, or null to create an event. For ALL_DAY send calendar dates only, with an inclusive end and null time fields. Use completion only for saved events or individual occurrences. Confirm scope for other recurring edits.",
+      "Draft a Calendar event or work session. Use an event reference to edit, a task reference for a session, or null to create an event. To mark a saved event complete, use event-update with completion COMPLETED. For completion alone, leave timing and scope null. For ALL_DAY timing changes, send calendar dates with an inclusive end and null time fields. Confirm scope for other recurring edits.",
     properties: {
       action: target,
       target: optionalText,

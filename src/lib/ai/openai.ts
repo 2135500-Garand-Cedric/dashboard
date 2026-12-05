@@ -21,6 +21,7 @@ export const routineOpenAIProfile = {
 } as const;
 
 const knownRejections = new Set([400, 401, 403, 404, 422, 429]);
+const debugResponseLimit = 32_000;
 
 function boundedRequest(
   input: Generation,
@@ -176,14 +177,32 @@ export function createOpenAIProvider(
     async generate(input) {
       if (input.signal.aborted) return { status: "canceled" };
       const body = boundedRequest(input);
-      if (!body) return { status: "failed", reason: "failure" };
+      if (!body) {
+        input.onDebug?.({ detail: "The request exceeded the input limit before dispatch." });
+        return { status: "failed", reason: "failure" };
+      }
+      input.onDebug?.({ request: JSON.stringify(body, null, 2) });
       try {
         const response = await client.responses.create(body, {
           signal: input.signal,
         });
+        if (input.onDebug) {
+          const output = JSON.stringify(response.output ?? [], null, 2);
+          input.onDebug({
+            response: output.slice(0, debugResponseLimit),
+            responseTruncated: output.length > debugResponseLimit,
+            providerRequestId: response._request_id ?? undefined,
+            detail: `OpenAI response status: ${response.status ?? "missing"}.`,
+          });
+        }
         const usage = usageFrom(response, response._request_id);
         return usage ? readOutput(response, usage) : { status: "unknown" };
       } catch (error) {
+        input.onDebug?.({
+          detail: error instanceof OpenAI.APIError && error.status
+            ? `OpenAI returned HTTP ${error.status}.`
+            : "No response was received from OpenAI.",
+        });
         if (
           error instanceof OpenAI.APIError &&
           error.status &&

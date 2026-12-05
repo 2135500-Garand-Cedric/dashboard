@@ -6,7 +6,7 @@ import {
   secondaryButton,
 } from "@/components/finance/shared";
 import { useViewState } from "@/context/ViewStateContext";
-import type { AssistantUsage } from "@/lib/assistant/contracts";
+import type { AssistantDebugCapture, AssistantDebugRound, AssistantUsage } from "@/lib/assistant/contracts";
 import AssistantUsageSummary from "./AssistantUsageSummary";
 import AssistantLiveChat from "./AssistantLiveChat";
 import { assistantFetch } from "./client";
@@ -24,39 +24,156 @@ export default function AssistantWorkspace({
   knowledge: boolean;
   canAttachTaskFiles: boolean;
 }) {
-  const [tab, setTab] = useViewState<"chat" | "usage">("assistant-tab", "chat");
-  const viewingUsage = canReadUsage && tab === "usage";
+  const [tab, setTab] = useViewState<"chat" | "usage" | "debug">(
+    "assistant-tab",
+    "chat",
+  );
+  const [debugEnabled, setDebugEnabled] = useState(false);
+  const [debugRevision, setDebugRevision] = useState(0);
+  const activeTab =
+    (tab === "usage" && canReadUsage) || (tab === "debug" && owner)
+      ? tab
+      : "chat";
+  const tabs = [
+    { key: "chat", label: "Chat" },
+    ...(canReadUsage ? [{ key: "usage", label: "Usage" } as const] : []),
+    ...(owner ? [{ key: "debug", label: "Debug" } as const] : []),
+  ] as const;
+
   return (
     <div className="mx-auto w-full max-w-4xl space-y-5 pb-12 pt-8 md:pt-2">
       <h1 className="text-2xl font-bold">Assistant</h1>
-      {canReadUsage && (
-        <nav aria-label="Assistant views" className="flex gap-2">
-          <button
-            type="button"
-            aria-pressed={!viewingUsage}
-            onClick={() => setTab("chat")}
-            className={viewingUsage ? secondaryButton : primaryButton}
-          >
-            Chat
-          </button>
-          <button
-            type="button"
-            aria-pressed={viewingUsage}
-            onClick={() => setTab("usage")}
-            className={viewingUsage ? primaryButton : secondaryButton}
-          >
-            Usage
-          </button>
+      {tabs.length > 1 && (
+        <nav aria-label="Assistant views" className="flex flex-wrap gap-2">
+          {tabs.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={activeTab === key}
+              onClick={() => setTab(key)}
+              className={activeTab === key ? primaryButton : secondaryButton}
+            >
+              {label}
+            </button>
+          ))}
         </nav>
       )}
-      {viewingUsage ? (
-        <UsagePanel />
-      ) : owner ? (
-        <AssistantLiveChat unavailable={unavailable} knowledge={knowledge} canAttachTaskFiles={canAttachTaskFiles} />
-      ) : (
-        <p role="status">{unavailable}</p>
+      {owner && (
+        <div hidden={activeTab !== "chat"}>
+          <AssistantLiveChat
+            unavailable={unavailable}
+            knowledge={knowledge}
+            canAttachTaskFiles={canAttachTaskFiles}
+            debugEnabled={debugEnabled}
+            onDebug={() => setDebugRevision((value) => value + 1)}
+          />
+        </div>
+      )}
+      {!owner && activeTab === "chat" && <p role="status">{unavailable}</p>}
+      {activeTab === "usage" && <UsagePanel />}
+      {activeTab === "debug" && (
+        <DebugPanel
+          enabled={debugEnabled}
+          setEnabled={setDebugEnabled}
+          revision={debugRevision}
+        />
       )}
     </div>
+  );
+}
+
+function DebugPanel({ enabled, setEnabled, revision }: {
+  enabled: boolean;
+  setEnabled: (enabled: boolean) => void;
+  revision: number;
+}) {
+  const [captures, setCaptures] = useState<AssistantDebugCapture[]>();
+  const [selected, setSelected] = useState("");
+  const [rounds, setRounds] = useState<AssistantDebugRound[]>();
+  const [listError, setListError] = useState("");
+  const [detailError, setDetailError] = useState("");
+  const current = captures?.find(({ key }) => key === selected) ?? captures?.[0];
+  const key = current?.key;
+  useEffect(() => {
+    let active = true;
+    setListError("");
+    void assistantFetch<{ captures: AssistantDebugCapture[] }>("/live?debug=1").then(
+      ({ captures }) => { if (active) setCaptures(captures); },
+      (error: Error) => { if (active) setListError(error.message); },
+    );
+    return () => { active = false; };
+  }, [revision]);
+  useEffect(() => {
+    setRounds(undefined);
+    setDetailError("");
+    if (!key) return;
+    let active = true;
+    void assistantFetch<{ rounds: AssistantDebugRound[] }>(`/live?debug=1&key=${encodeURIComponent(key)}`).then(
+      ({ rounds }) => { if (active) setRounds(rounds); },
+      (error: Error) => { if (active) setDetailError(error.message); },
+    );
+    return () => { active = false; };
+  }, [key]);
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "medium" });
+  return (
+    <section aria-label="Assistant debug" className="card min-w-0 space-y-4">
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+        Capture Chat requests
+      </label>
+      <p className="text-sm text-foreground/65">
+        Captures can contain conversation history and workspace data. Clear chat history to delete them.
+      </p>
+      {listError && <p role="alert" className="text-sm">{listError}</p>}
+      {!captures && !listError && <p role="status" className="text-sm">Loading captures…</p>}
+      {captures?.length === 0 && <p className="text-sm">Enable capture and send a message in Chat to get started.</p>}
+      {current && (
+        <label className="block space-y-1 text-sm">
+          <span>Captured request</span>
+          <select className={fieldClass} value={key} onChange={(event) => setSelected(event.target.value)}>
+            {captures?.map((capture) => (
+              <option key={capture.key} value={capture.key}>
+                {format.format(new Date(capture.createdAt))} · {capture.status}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {detailError && <p role="alert" className="text-sm">{detailError}</p>}
+      {current && !rounds && !detailError && <p role="status" className="text-sm">Loading request…</p>}
+      {rounds?.map((round, index) => (
+        <details key={index} open className="min-w-0 rounded-md border border-card-border p-3">
+          <summary className="cursor-pointer font-medium">
+            Round {index + 1}{round.result && ` · ${round.result}`}
+          </summary>
+          {round.detail && <p className="mt-2 text-sm">{round.detail}</p>}
+          {round.providerRequestId && (
+            <p className="mt-2 break-all text-sm">
+              Provider request · {round.providerRequestId}
+            </p>
+          )}
+          {round.request && (
+            <div className="mt-3">
+              <h3 className="text-sm font-semibold">Sent to OpenAI</h3>
+              <pre className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded bg-foreground/5 p-2 text-xs">
+                {round.request}
+              </pre>
+            </div>
+          )}
+          {round.response && (
+            <div className="mt-3">
+              <h3 className="text-sm font-semibold">Received from OpenAI</h3>
+              {round.responseTruncated && (
+                <p className="text-xs">The response was trimmed for display.</p>
+              )}
+              <pre className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded bg-foreground/5 p-2 text-xs">
+                {round.response}
+              </pre>
+            </div>
+          )}
+        </details>
+      ))}
+    </section>
   );
 }
 

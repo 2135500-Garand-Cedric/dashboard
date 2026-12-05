@@ -24,6 +24,8 @@ import type {
 } from "@/lib/ai/provider";
 import {
   MAX_MESSAGE_LENGTH,
+  type AssistantDebugRound,
+  type AssistantDebugCapture,
   type AssistantLiveTurnView,
   type AssistantRequestView,
   type AssistantSourceLink,
@@ -85,7 +87,7 @@ import {
 const feature = "live-chat";
 const knowledgeFeature = "knowledge-draft";
 const liveFeatures = [feature, knowledgeFeature];
-const promptVersion = "calendar-dates-v3";
+const promptVersion = "calendar-dates-v4";
 const leaseMs = 60_000;
 const retentionMs = 30 * 86400_000;
 const historyLimit = 30;
@@ -95,6 +97,7 @@ const zero = new Prisma.Decimal(0);
 type LiveOptions = {
   provider: AssistantProvider;
   sources: readonly AssistantReadSource[];
+  debug?: AssistantDebugRound[];
 };
 type Scope = AssistantReadAuthority & { scopeStamp: string };
 type Reservation = {
@@ -103,6 +106,7 @@ type Reservation = {
   history: Generation["history"];
   previousEvents: AssistantSourceLink[];
   roundIds: string[];
+  debug?: AssistantDebugRound[];
   knowledge: SelectedKnowledge | null;
 };
 
@@ -516,6 +520,22 @@ function prepareReply(
   };
 }
 
+function calendarCompletionReply(
+  proposals: PreparedProposal[],
+  sources: AssistantSourceLink[],
+): FinalReply | undefined {
+  const draft = proposals.find(
+    ({ kind, preview }) => kind === "event-update" && preview.after.completion != null,
+  );
+  if (!draft) return;
+  const source = sources.find(({ href }) => href === draft.preview.target?.href);
+  if (!source) return;
+  return {
+    text: `Review the event completion draft [${source.reference}] and approve it to apply the change.`,
+    sources: [source],
+  };
+}
+
 async function finishParent(
   db: Prisma.TransactionClient,
   reservation: Reservation,
@@ -529,7 +549,12 @@ async function finishParent(
   });
   await db.assistantRequest.update({
     where: { userId_id: { userId, id } },
-    data: { liveStatus: status },
+    data: {
+      liveStatus: status,
+      ...(status !== "DISCARDED" && reservation.debug?.length
+        ? { debugRounds: JSON.parse(JSON.stringify(reservation.debug)) as Prisma.InputJsonValue }
+        : {}),
+    },
   });
   if (status !== "SUCCEEDED" || !reply) return view(status);
   const now = new Date();
@@ -678,6 +703,7 @@ function instructions(actor: Actor, now: Date) {
     "For Calendar questions about dates, use the Calendar tool. Search all layers unless the user asks for a specific kind. If results are partial, check the next page or explain the limit.",
     "For an event move, choose the best matching saved event even if the user paraphrases its title. Name the event in the reply and ask the user to verify the draft if the match is uncertain. If matches are equally likely, ask the user to pick and include their dates.",
     "For follow-ups about a previous event, reuse its supplied reference. Look up the event again if you need its timing. For a date-only move keep the event's current timing type, local time, and duration.",
+    "When asked to complete an assignment shown on the Calendar, check the relevant date if a task lookup fails. For a matching saved event, use propose_calendar_event with action event-update, its source reference, and completion COMPLETED. Leave timing fields null and ask the user to approve the draft. A matching task or a recurring series scope is unnecessary for completing one event.",
     "Ask for missing calendar details, for an earlier/later choice when clocks repeat, and for recurring edit scope unless supplied. Use local ISO date-times and default to the account time zone for timed events. For all-day events, send YYYY-MM-DD dates with the last included day as end and leave time fields null. Account for a year boundary.",
     "If a Calendar tool rejects a format and the intended title and dates are already in Chat, retry the tool with corrected fields. Ask the user again only if a detail is genuinely missing or unclear.",
     "Action tools only prepare editable proposals. Tell the user to review and approve each draft separately. Never claim a write occurred.",
@@ -700,8 +726,9 @@ export async function sendLiveMessage(
   const drafting = input.feature === knowledgeFeature;
   if (drafting && !options.sources.includes("knowledge"))
     throw new AccessError("Knowledge is disabled for the Assistant.", 403);
-  const reservation = await reserve(actor, input, disconnect, options);
-  if (reservation.existing) return reservation.existing;
+  const reserved = await reserve(actor, input, disconnect, options);
+  if (reserved.existing) return reserved.existing;
+  const reservation: Reservation = { ...reserved, debug: options.debug };
   const signal = AbortSignal.any([disconnect, AbortSignal.timeout(42_000)]);
   const tools = drafting
     ? [
@@ -754,6 +781,8 @@ export async function sendLiveMessage(
 
   for (const [index, attemptId] of reservation.roundIds.entries()) {
     if (!(await dispatch(reservation, attemptId, signal))) break;
+    const debugRound: AssistantDebugRound | undefined = options.debug ? {} : undefined;
+    if (debugRound) options.debug?.push(debugRound);
     const result = await generateRound(options, reservation, {
       model: routineOpenAIProfile.model,
       prompt: providerPrompt,
@@ -762,17 +791,29 @@ export async function sendLiveMessage(
       instructions: promptInstructions,
       tools: index < liveRounds - 1 ? tools : [],
       exchanges,
+      ...(debugRound && {
+        onDebug: (details: AssistantDebugRound) => Object.assign(debugRound, details),
+      }),
     });
+    if (debugRound) debugRound.result = result.status;
     const call =
       result.status === "completed" ? result.toolCalls?.[0] : undefined;
     const canContinue =
       !!call?.id &&
       index < liveRounds - 1 &&
       tools.some((tool) => tool.name === call.name);
-    const reply =
+    const modelReply =
       result.status === "completed" && !call
-        ? (prepareReply(result.text, sources, previousEvents.length) ?? undefined)
+        ? prepareReply(result.text, sources, previousEvents.length)
         : undefined;
+    const reply = modelReply ??
+      (result.status === "completed" && !call
+        ? calendarCompletionReply(proposals, sources)
+        : undefined);
+    if (debugRound && result.status === "completed" && !call && !modelReply)
+      debugRound.detail = reply
+        ? "Chat used a fallback reply after the model reply failed validation."
+        : "The model reply was empty or its source citations failed validation.";
     if (reply) reply.proposals = proposals;
     const final = await finishRound(
       reservation,
@@ -1005,6 +1046,10 @@ export function liveHistory(actor: Actor, remove = false) {
           409,
         );
       await db.assistantLiveTurn.deleteMany({ where: { userId: actor.id } });
+      await db.assistantRequest.updateMany({
+        where: { userId: actor.id, debugRounds: { not: Prisma.DbNull } },
+        data: { debugRounds: Prisma.DbNull },
+      });
       await db.assistantProposal.deleteMany({ where: { userId: actor.id } });
       return { turns: [] as AssistantLiveTurnView[] };
     }
@@ -1028,6 +1073,39 @@ export function liveHistory(actor: Actor, remove = false) {
           key: turn.request.requestKey,
         }),
       ),
+    };
+  });
+}
+
+export function liveDebugHistory(actor: Actor, keyValue: string | null) {
+  owner(actor);
+  const key = keyValue === null ? null : assistantKey(keyValue);
+  return prisma.$transaction(async (db) => {
+    await assertWriteAccess(db, "assistant.use", actor);
+    const where = {
+      userId: actor.id,
+      feature: { in: liveFeatures },
+      debugRounds: { not: Prisma.DbNull },
+    };
+    if (key !== null) {
+      const request = await db.assistantRequest.findFirst({
+        where: { ...where, requestKey: key },
+        select: { debugRounds: true },
+      });
+      if (!request) throw new AccessError("Debug capture is no longer available.", 404);
+      return { rounds: request.debugRounds };
+    }
+    const requests = await db.assistantRequest.findMany({
+      where,
+      select: { requestKey: true, createdAt: true, liveStatus: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+    return {
+      captures: requests.map(({ requestKey, createdAt, liveStatus }): AssistantDebugCapture => ({
+        key: requestKey,
+        createdAt: createdAt.toISOString(),
+        status: liveStatus ?? "UNKNOWN",
+      })),
     };
   });
 }

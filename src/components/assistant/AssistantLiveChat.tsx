@@ -34,10 +34,14 @@ export default function AssistantLiveChat({
   unavailable,
   knowledge,
   canAttachTaskFiles,
+  debugEnabled,
+  onDebug,
 }: {
   unavailable: string | null;
   knowledge: boolean;
   canAttachTaskFiles: boolean;
+  debugEnabled: boolean;
+  onDebug: () => void;
 }) {
   const [turns, setTurns] = useState<AssistantLiveTurnView[]>([]);
   const [pending, setPending] = useState<Pending>();
@@ -152,7 +156,8 @@ export default function AssistantLiveChat({
     setError(undefined);
     setPending(turn);
     try {
-      const result = await assistantFetch<AssistantRequestView>("/live", {
+      const endpoint = debugEnabled ? "/live?debug=1" : "/live";
+      const result = await assistantFetch<AssistantRequestView>(endpoint, {
         method: "POST",
         body: JSON.stringify({
           key: turn.key,
@@ -162,6 +167,7 @@ export default function AssistantLiveChat({
           ...(turn.file ? { attachFile: true } : {}),
         }),
       });
+      if (debugEnabled) onDebug();
       remember(turn, result);
     } catch (failure) {
       setError(

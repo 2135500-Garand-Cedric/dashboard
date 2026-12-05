@@ -1750,6 +1750,7 @@ model AssistantRequest {
   attempts      AssistantAttempt[]
   liveStatus    AssistantAttemptStatus?
   liveCancelAt  DateTime? @db.Timestamptz(3)
+  debugRounds   Json?
   liveTurn      AssistantLiveTurn?
   proposals     AssistantProposal[]
 

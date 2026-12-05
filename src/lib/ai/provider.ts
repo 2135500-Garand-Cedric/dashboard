@@ -1,4 +1,5 @@
 import "server-only";
+import type { AssistantDebugRound } from "@/lib/assistant/contracts";
 
 export type ProviderTool = {
   name: string;
@@ -36,6 +37,7 @@ export type Generation = {
   history?: readonly { role: "user" | "assistant"; content: string }[];
   tools?: readonly ProviderTool[];
   exchanges?: readonly ProviderToolExchange[];
+  onDebug?: (details: AssistantDebugRound) => void;
 };
 
 export type ProviderResult =

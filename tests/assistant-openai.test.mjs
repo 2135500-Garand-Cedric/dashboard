@@ -43,12 +43,15 @@ test("the Responses adapter uses bounded, stateless calls with strict custom too
     required: ["id"],
     properties: { id: { type: "integer" } },
   };
+  const debug = {};
+  let sent;
   const provider = createOpenAIProvider(
     "mock-credential",
     async (url, options) => {
       assert.equal(String(url), "https://api.openai.com/v1/responses");
       assert.equal(options.method, "POST");
       const body = JSON.parse(options.body);
+      sent = body;
       assert.equal(body.store, false);
       assert.equal(body.stream, false);
       assert.equal(body.parallel_tool_calls, false);
@@ -97,6 +100,7 @@ test("the Responses adapter uses bounded, stateless calls with strict custom too
   );
   const result = await provider.generate({
     ...input,
+    onDebug: (details) => Object.assign(debug, details),
     instructions: "Use dashboard tools only for read requests.",
     tools: [{ name, description: "Read tasks", parameters }],
     exchanges: [
@@ -119,6 +123,12 @@ test("the Responses adapter uses bounded, stateless calls with strict custom too
     cacheWriteInputTokens: 20,
     requestId: "req_test",
   });
+  assert.deepEqual(JSON.parse(debug.request), sent);
+  assert.ok(!debug.request.includes("mock-credential"));
+  assert.deepEqual(JSON.parse(debug.response), [
+    { type: "function_call", name, call_id: "call_test", arguments: '{"id":7}' },
+  ]);
+  assert.equal(debug.providerRequestId, "req_test");
 });
 
 test("the adapter rejects oversized requests and unknown models prior to transport", async () => {

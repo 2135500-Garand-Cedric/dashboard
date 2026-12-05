@@ -46,7 +46,7 @@ test(
     const { parseActionTool, assistantActionTools } = modules.load(
       "src/lib/assistant/action-tools.ts",
     );
-    const { sendLiveMessage, liveHistory } = modules.load(
+    const { sendLiveMessage, liveHistory, liveDebugHistory } = modules.load(
       "src/lib/assistant/live.ts",
     );
     const { createOpenAIProvider } = modules.load("src/lib/ai/openai.ts");
@@ -616,12 +616,13 @@ test(
         name: "propose_calendar_event",
         arguments: { action: "event-update", target, timingKind: "ALL_DAY", start: later },
       });
-      async function runChat(message, generate) {
+      async function runChat(message, generate, debug) {
         const key = randomUUID();
         keys.push(key);
         let providerError;
         const reply = await sendLiveMessage(owner, { key, message }, new AbortController().signal, {
           sources: allSources,
+          debug,
           provider: {
             async generate(request) {
               try {
@@ -690,6 +691,55 @@ test(
 
       const unrelated = await runChat("Thanks!", async () => ({ ...completion, text: "You're welcome." }));
       assert.equal(unrelated.status, "SUCCEEDED");
+
+      const debug = [];
+      const completionReply = await runChat(
+        `Mark the calendar event "${otherEvent.title}" on ${start} as completed. Show me the draft to approve.`,
+        async ({ exchanges, onDebug }) => {
+          if (!exchanges.length)
+            return { ...completion, text: "", toolCalls: [calendarLookup] };
+          if (exchanges.length === 1) {
+            const { records } = JSON.parse(exchanges[0].outputJson);
+            const target = records.find(({ id }) => id === otherEvent.id).reference;
+            return {
+              ...completion,
+              text: "",
+              toolCalls: [{
+                id: "call_complete",
+                name: "propose_calendar_event",
+                arguments: { action: "event-update", target, completion: "COMPLETED" },
+              }],
+            };
+          }
+          assert.equal(JSON.parse(exchanges[1].outputJson).status, "drafted");
+          onDebug?.({ response: "The draft is ready for approval." });
+          return { ...completion, text: "The draft is ready for approval." };
+        },
+        debug,
+      );
+      assert.equal(completionReply.status, "SUCCEEDED");
+      assert.equal(debug.length, 3);
+      assert.equal(debug[2].response, "The draft is ready for approval.");
+      assert.match(debug[2].detail, /fallback reply/);
+      assert.equal(completionReply.sources[0].href, `/events/${otherEvent.id}`);
+      const [completedDraft] = (await listAssistantProposals(owner)).proposals;
+      assert.deepEqual(completedDraft.after, { completion: "Completed" });
+      assert.equal((await db.event.findUniqueOrThrow({ where: { id: otherEvent.id } })).completed, false);
+      assert.equal((await changeAssistantProposal(owner, completedDraft.id, {
+        action: "approve", version: completedDraft.version,
+      })).status, "APPLIED");
+      const completedEvent = await db.event.findUniqueOrThrow({ where: { id: otherEvent.id } });
+      assert.equal(completedEvent.completed, true);
+      assert.deepEqual(completedEvent.date, otherEvent.date);
+      const { captures } = await liveDebugHistory(owner, null);
+      assert.equal(captures.length, 1);
+      assert.equal(captures[0].status, "SUCCEEDED");
+      const captureKey = captures[0].key;
+      assert.deepEqual((await liveDebugHistory(owner, captureKey)).rounds, debug);
+      await assert.rejects(async () => liveDebugHistory(member, null), { status: 403 });
+      await liveHistory(owner, true);
+      assert.deepEqual((await liveDebugHistory(owner, null)).captures, []);
+      await assert.rejects(liveDebugHistory(owner, captureKey), { status: 404 });
 
       const scheduledBeforeRevoke = await draft("task-session", task.id, {
         timingKind: "TIMED",
