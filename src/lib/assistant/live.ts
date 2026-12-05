@@ -791,6 +791,7 @@ export async function sendLiveMessage(
       instructions: promptInstructions,
       tools: index < liveRounds - 1 ? tools : [],
       exchanges,
+      allowReplyOnly: proposals.length > 0,
       ...(debugRound && {
         onDebug: (details: AssistantDebugRound) => Object.assign(debugRound, details),
       }),

@@ -162,6 +162,61 @@ test("the adapter rejects oversized requests and unknown models prior to transpo
   assert.equal(calls, 0);
 });
 
+test("oversized draft confirmations omit tools before making a single provider call", async () => {
+  const requests = [];
+  const provider = createOpenAIProvider("mock-credential", async (_url, options) => {
+    requests.push(JSON.parse(options.body));
+    return mockResponse({
+      output: [{
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Review the calendar draft [S1]." }],
+      }],
+    });
+  });
+  const tools = [{
+    name: "propose_calendar_event",
+    description: "Draft a calendar action.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+  }];
+  const exchanges = [
+    {
+      id: "call_lookup",
+      name: "find_calendar_events",
+      argumentsJson: "{}",
+      outputJson: '{"status":"ok","records":[{"reference":"S1"}]}',
+    },
+    {
+      id: "call_draft",
+      name: "propose_calendar_event",
+      argumentsJson: '{"target":"S1","action":"event-update"}',
+      outputJson: '{"status":"drafted"}',
+    },
+  ];
+  const oversized = {
+    ...input,
+    exchanges,
+    tools: [{ ...tools[0], description: "Tool definition ".repeat(1000) }],
+  };
+  assert.equal((await provider.generate(oversized)).status, "failed");
+  assert.equal(requests.length, 0);
+  const debug = {};
+  const confirmed = await provider.generate({
+    ...oversized,
+    allowReplyOnly: true,
+    onDebug: (details) => Object.assign(debug, details),
+  });
+  assert.equal(confirmed.text, "Review the calendar draft [S1].");
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].tools, []);
+  assert.equal(requests[0].input.at(-1).output, '{"status":"drafted"}');
+  assert.match(requests[0].instructions, /review the prepared draft/);
+  assert.match(debug.detail, /Omitted tool definitions/);
+
+  await provider.generate({ ...input, tools, exchanges, allowReplyOnly: true });
+  assert.equal(requests[1].tools[0].name, "propose_calendar_event");
+});
+
 test("incomplete output retains reported usage and ambiguous transport errors are never retried", async () => {
   const incomplete = createOpenAIProvider("mock-credential", async () =>
     mockResponse({ status: "incomplete" }),

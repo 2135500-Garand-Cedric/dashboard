@@ -176,7 +176,18 @@ export function createOpenAIProvider(
   return {
     async generate(input) {
       if (input.signal.aborted) return { status: "canceled" };
-      const body = boundedRequest(input);
+      let body = boundedRequest(input);
+      const replyOnly = !body && input.allowReplyOnly && !!input.tools?.length;
+      if (replyOnly) {
+        body = boundedRequest({
+          ...input,
+          tools: [],
+          instructions: [
+            input.instructions,
+            "Reply using the tool results, cite relevant sources, and ask the user to review the prepared draft.",
+          ].filter(Boolean).join("\n"),
+        });
+      }
       if (!body) {
         input.onDebug?.({ detail: "The request exceeded the input limit before dispatch." });
         return { status: "failed", reason: "failure" };
@@ -192,7 +203,7 @@ export function createOpenAIProvider(
             response: output.slice(0, debugResponseLimit),
             responseTruncated: output.length > debugResponseLimit,
             providerRequestId: response._request_id ?? undefined,
-            detail: `OpenAI response status: ${response.status ?? "missing"}.`,
+            detail: `${replyOnly ? "Omitted tool definitions to fit the confirmation within the input limit. " : ""}OpenAI response status: ${response.status ?? "missing"}.`,
           });
         }
         const usage = usageFrom(response, response._request_id);

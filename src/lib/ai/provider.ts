@@ -37,6 +37,7 @@ export type Generation = {
   history?: readonly { role: "user" | "assistant"; content: string }[];
   tools?: readonly ProviderTool[];
   exchanges?: readonly ProviderToolExchange[];
+  allowReplyOnly?: boolean;
   onDebug?: (details: AssistantDebugRound) => void;
 };
 

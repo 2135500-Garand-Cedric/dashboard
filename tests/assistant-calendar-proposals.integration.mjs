@@ -695,7 +695,8 @@ test(
       const debug = [];
       const completionReply = await runChat(
         `Mark the calendar event "${otherEvent.title}" on ${start} as completed. Show me the draft to approve.`,
-        async ({ exchanges, onDebug }) => {
+        async ({ exchanges, onDebug, allowReplyOnly }) => {
+          assert.equal(allowReplyOnly, exchanges.length === 2);
           if (!exchanges.length)
             return { ...completion, text: "", toolCalls: [calendarLookup] };
           if (exchanges.length === 1) {
