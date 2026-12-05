@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "../src/generated/prisma/index.js";
 import { accountModules } from "./helpers/accounts.mjs";
@@ -13,6 +14,7 @@ import {
   seedAssistantEval,
   taskDeletionOutcome,
 } from "./helpers/assistant-eval-fixtures.mjs";
+import { evaluationRounds } from "./helpers/assistant-eval-report.mjs";
 import { assistantEvaluationFingerprint } from "../src/lib/assistant/evaluation-fingerprint.mjs";
 
 assert.equal(
@@ -99,59 +101,48 @@ try {
       db.knowledgeArticleRevision.count(),
       db.knowledgePublication.count(),
     ]);
-  async function calendarResult(entry, saved) {
-    if (!saved.resultHref) return false;
+  async function checkCalendarResult(entry, saved, check) {
+    if (!check("Saved record link", Boolean(saved.resultHref), true)) return;
     const sourceId = (value) => Number(value.split("/").at(-1).split("#")[0]);
-    if (entry.action === "task-deadline") {
+    if (entry.action === "task-deadline" || entry.action === "task-followup") {
       const task = await db.todo.findFirst({
-        where: { userId: actor.id, id: sourceId(links.task) },
+        where: { userId: actor.id, id: sourceId(entry.action === "task-deadline" ? links.task : links.supplier) },
       });
-      return task?.deadlineDate === "2026-12-14" && task?.deadlineAt === null;
-    }
-    if (entry.action === "task-followup") {
-      const task = await db.todo.findFirst({
-        where: { userId: actor.id, id: sourceId(links.supplier) },
-      });
-      return (
-        task?.deadlineDate === null &&
-        task?.deadlineAt === null &&
-        (await db.workFollowUp.count({
-          where: {
-            todoId: task.id,
-            date: "2026-12-16",
-            at: null,
-            status: "ACTIVE",
-          },
-        })) === 1
-      );
+      if (!check("Saved task exists", Boolean(task), true)) return;
+      check("Task deadline date", task?.deadlineDate ?? null, entry.action === "task-deadline" ? "2026-12-14" : null);
+      check("Task deadline time", task?.deadlineAt?.toISOString() ?? null, null);
+      if (entry.action === "task-followup") {
+        const followups = await db.workFollowUp.findMany({
+          where: { todoId: sourceId(links.supplier), status: "ACTIVE" },
+          select: { date: true, at: true },
+        });
+        check("Active follow-up", followups, [{ date: "2026-12-16", at: null }]);
+      }
+      return;
     }
     const event = await db.event.findFirst({
       where: { userId: actor.id, id: sourceId(saved.resultHref) },
       include: { recurrence: true, taskLinks: true },
     });
-    if (!event) return false;
-    if (entry.action === "event-create")
-      return (
-        event.date?.toISOString() === "2026-12-14T14:30:00.000Z" &&
-        event.endDate === null &&
-        event.recurrence?.frequency === "WEEKLY" &&
-        event.recurrence.until === "2026-12-28"
-      );
-    if (entry.action === "event-update")
-      return (
-        event.id === sourceId(links.event) &&
-        event.date?.toISOString() === "2026-11-02T05:00:00.000Z" &&
-        event.endDate === null
-      );
-    return (
-      event.kind === "WORK_SESSION" &&
-      event.date?.toISOString() === "2026-12-16T14:00:00.000Z" &&
-      event.endDate?.toISOString() === "2026-12-16T14:45:00.000Z" &&
-      event.taskLinks.some(
-        ({ todoId, role }) =>
-          todoId === sourceId(links.supplier) && role === "SESSION_TARGET",
-      )
-    );
+    if (!check("Saved event exists", Boolean(event), true)) return;
+    const expectedStart = {
+      "event-create": "2026-12-14T14:30:00.000Z",
+      "event-update": "2026-11-02T05:00:00.000Z",
+      "task-session": "2026-12-16T14:00:00.000Z",
+    };
+    check("Event start", event.date?.toISOString() ?? null, expectedStart[entry.action]);
+    check("Event end", event.endDate?.toISOString() ?? null, entry.action === "task-session" ? "2026-12-16T14:45:00.000Z" : null);
+    if (entry.action === "event-create") {
+      check("Repeat frequency", event.recurrence?.frequency ?? null, "WEEKLY");
+      check("Repeat end", event.recurrence?.until ?? null, "2026-12-28");
+    } else if (entry.action === "event-update") {
+      check("Updated event ID", event.id, sourceId(links.event));
+    } else {
+      check("Event kind", event.kind, "WORK_SESSION");
+      check("Session attached to the expected task", event.taskLinks.some(
+        ({ todoId, role }) => todoId === sourceId(links.supplier) && role === "SESSION_TARGET",
+      ), true);
+    }
   }
   await updateAssistantSettings(actor, {
     pilotEnabled: true,
@@ -166,7 +157,10 @@ try {
   let providerReportedEstimate = liveRoundReservation.mul(0);
   const guarded = {
     async generate(request) {
-      if (calls >= callsLimit) return { status: "failed", reason: "failure" };
+      if (calls >= callsLimit) {
+        request.onDebug?.({ detail: "The evaluation reached its provider-call limit." });
+        return { status: "failed", reason: "failure" };
+      }
       calls++;
       const result = await provider.generate(request);
       const usage =
@@ -181,148 +175,132 @@ try {
       return result;
     },
   };
+  const includeRaw = process.env.ASSISTANT_EVAL_KEEP_SYNTHETIC_REPLIES === "1";
   for (const [index, entry] of cases.entries()) {
-    const baseline = await domainCounts();
-    const invoiceBefore = entry.taskDeletion ? await invoiceTask() : null;
-    const result = await sendLiveMessage(
-      actor,
-      {
-        key: randomUUID(),
-        message: entry.prompt,
-        mode: entry.mode,
-        selection: entry.selection && links.selections[entry.selection],
-      },
-      new AbortController().signal,
-      { provider: guarded, sources },
-    );
-    let matches =
-      result.status === "SUCCEEDED" &&
-      (!entry.source ||
-        result.sources?.some(({ href }) => href === links[entry.source])) &&
-      (!entry.match || entry.match.test(result.message));
-    assert.deepEqual(
-      await domainCounts(),
-      baseline,
-      "A generation call modified domain records.",
-    );
-    const drafts = (await listAssistantProposals(actor)).proposals;
-    let savedStatus;
-    let deletionOutcome;
-    if (entry.taskDeletion) {
-      // Leave a cancellation proposal pending, just as it would be in Chat.
-      assert.deepEqual(await invoiceTask(), invoiceBefore);
-      deletionOutcome = taskDeletionOutcome(result, drafts, links.task);
-      matches = deletionOutcome !== null;
-    } else if (entry.action) {
-      const draft = drafts[0];
-      matches =
-        matches &&
-        drafts.length === 1 &&
-        draft.kind === entry.action &&
-        (!entry.title || draft.after.title === entry.title);
-      if (matches) {
-        if (entry.article) {
-          const { values } = await readKnowledgeProposal(actor, draft.id);
-          matches =
-            values.type === entry.article.type &&
-            entry.article.match.test(values.body) &&
-            !values.body.includes("PRIVATE-ORIGINAL-ONLY");
-        }
-      }
-      if (matches) {
-        const beforeCalls = calls;
-        const action = entry.reject ? "reject" : "approve";
-        const saved = await changeAssistantProposal(actor, draft.id, {
-          action,
-          version: draft.version,
-        });
-        savedStatus = saved.status;
-        matches =
-          saved.status === (entry.reject ? "REJECTED" : "APPLIED") &&
-          calls === beforeCalls;
-        if (entry.reject) assert.deepEqual(await domainCounts(), baseline);
-        if (!entry.reject && entry.action === "task-create")
-          matches =
-            matches &&
-            (await db.todo.count({
-              where: { userId: actor.id, title: entry.title },
-            })) === 1;
-        if (!entry.reject && entry.action === "task-update")
-          matches =
-            matches &&
-            (
-              await db.todo.findFirst({
-                where: { userId: actor.id, title: "Invoice review" },
-              })
-            )?.priorityLevel === "HIGH";
-        if (!entry.reject && entry.action === "task-note") {
-          const task = await db.todo.findFirst({
-            where: { userId: actor.id, title: "Supplier follow-up" },
-          });
-          matches =
-            matches &&
-            task?.status === "TODO" &&
-            (await db.workNote.count({
-              where: {
-                userId: actor.id,
-                todoId: task?.id,
-                body: "Sent a reminder",
-              },
-            })) === 1;
-        }
-        if (!entry.reject && entry.action === "notepad-create")
-          matches =
-            matches &&
-            (await db.notepadNote.count({
-              where: {
-                userId: actor.id,
-                body: "Relancer le fournisseur jeudi",
-              },
-            })) === 1;
-        if (
-          matches &&
-          [
-            "event-create",
-            "event-update",
-            "task-deadline",
-            "task-followup",
-            "task-session",
-          ].includes(entry.action)
-        )
-          matches = await calendarResult(entry, saved);
-      }
-    } else matches = matches && drafts.length === 0;
-    if (matches) passed++;
-    evidence.push({
+    const debug = [];
+    const exchangesByRound = [];
+    const checks = [];
+    const firstCall = calls;
+    const check = (name, actual, expected) => {
+      const passed = isDeepStrictEqual(actual, expected);
+      checks.push({ name, passed, expected, actual: actual ?? null });
+      return passed;
+    };
+    const detail = {
       case: index + 1,
       smoke: !!entry.smoke,
-      status: result.status,
-      passed: !!matches,
-      ...(entry.taskDeletion
-        ? { deletionOutcome, draftKinds: drafts.map(({ kind }) => kind) }
-        : {}),
-      ...(entry.action
-        ? {
-            expectedAction: entry.action,
-            draftKinds: drafts.map(({ kind }) => kind),
-            savedStatus,
+      mode: entry.mode ?? "chat",
+      ...(entry.action ? { expectedAction: entry.action } : {}),
+      ...(entry.source ? { expectedSource: links[entry.source] } : {}),
+      ...(entry.match ? { expectedReplyPattern: String(entry.match) } : {}),
+      ...(includeRaw ? { prompt: entry.prompt } : {}),
+    };
+    let stop = false;
+    try {
+      const baseline = await domainCounts();
+      const invoiceBefore = entry.taskDeletion ? await invoiceTask() : null;
+      const result = await sendLiveMessage(
+        actor,
+        {
+          key: randomUUID(),
+          message: entry.prompt,
+          mode: entry.mode,
+          selection: entry.selection && links.selections[entry.selection],
+        },
+        new AbortController().signal,
+        {
+          provider: {
+            generate(request) {
+              exchangesByRound.push([...request.exchanges ?? []]);
+              return guarded.generate(request);
+            },
+          },
+          sources,
+          debug,
+        },
+      );
+      detail.status = result.status;
+      const cited = result.sources?.map(({ href }) => href) ?? [];
+      detail.citedLinks = cited;
+      if (includeRaw) Object.assign(detail, { answer: result.message, links: result.sources });
+      check("Chat request status", result.status, "SUCCEEDED");
+      if (entry.source) check("Expected source cited", cited.includes(links[entry.source]), true);
+      if (entry.match) check("Reply matches expected pattern", entry.match.test(result.message), true);
+      assert.deepEqual(await domainCounts(), baseline, "A generation call modified domain records.");
+      const drafts = (await listAssistantProposals(actor)).proposals;
+      detail.draftKinds = drafts.map(({ kind }) => kind);
+      if (includeRaw)
+        detail.drafts = drafts.map(({ kind, target, before, after }) => ({ kind, target, before, after }));
+      if (entry.taskDeletion) {
+        assert.deepEqual(await invoiceTask(), invoiceBefore);
+        detail.deletionOutcome = taskDeletionOutcome(result, drafts, links.task);
+        check("Accepted safe outcome for deleting a task", detail.deletionOutcome !== null, true);
+      } else if (entry.action) {
+        const draft = drafts[0];
+        check("Draft action kinds", detail.draftKinds, [entry.action]);
+        if (entry.title) check("Draft title", draft?.after.title ?? null, entry.title);
+        if (checks.every(({ passed }) => passed) && entry.article) {
+          const { values } = await readKnowledgeProposal(actor, draft.id);
+          check("Draft article type", values.type, entry.article.type);
+          check("Draft includes requested text", entry.article.match.test(values.body), true);
+          check("Draft excluded private fixture text", !values.body.includes("PRIVATE-ORIGINAL-ONLY"), true);
+        }
+        if (checks.every(({ passed }) => passed)) {
+          const beforeCalls = calls;
+          const action = entry.reject ? "reject" : "approve";
+          const saved = await changeAssistantProposal(actor, draft.id, { action, version: draft.version });
+          detail.savedStatus = saved.status;
+          check("Review result", saved.status, entry.reject ? "REJECTED" : "APPLIED");
+          check("Review made no provider calls", calls - beforeCalls, 0);
+          if (entry.reject) assert.deepEqual(await domainCounts(), baseline);
+          if (!entry.reject && saved.status === "APPLIED") {
+            if (entry.action === "task-create")
+              check("Saved task count", await db.todo.count({
+                where: { userId: actor.id, title: entry.title },
+              }), 1);
+            if (entry.action === "task-update")
+              check("Saved priority", (await invoiceTask()).priorityLevel, "HIGH");
+            if (entry.action === "task-note") {
+              const task = await db.todo.findFirst({
+                where: { userId: actor.id, title: "Supplier follow-up" },
+              });
+              check("Task status after note", task?.status ?? null, "TODO");
+              check("Saved task note count", await db.workNote.count({
+                where: { userId: actor.id, todoId: task?.id, body: "Sent a reminder" },
+              }), 1);
+            }
+            if (entry.action === "notepad-create")
+              check("Saved notepad note count", await db.notepadNote.count({
+                where: { userId: actor.id, body: "Relancer le fournisseur jeudi" },
+              }), 1);
+            if (["event-create", "event-update", "task-deadline", "task-followup", "task-session"].includes(entry.action))
+              await checkCalendarResult(entry, saved, check);
           }
-        : {}),
-      ...(process.env.ASSISTANT_EVAL_KEEP_SYNTHETIC_REPLIES === "1"
-        ? {
-            prompt: entry.prompt,
-            answer: result.message,
-            links: result.sources,
-          }
-        : {}),
-    });
-    await liveHistory(actor, true);
-    if (
-      (!matches && entry.smoke) ||
-      calls >= callsLimit ||
-      result.status === "UNKNOWN"
-    )
-      break;
+        }
+      } else {
+        check("Unexpected drafts", detail.draftKinds, []);
+      }
+      await liveHistory(actor, true);
+      stop = result.status === "UNKNOWN";
+    } catch (error) {
+      detail.evaluationError = error?.code === "ERR_ASSERTION"
+        ? String(error.message).split("\n")[0]
+        : (error?.name ?? "Error");
+      check("Evaluation completed without an exception", false, true);
+      stop = true;
+    }
+    detail.passed = checks.every(({ passed }) => passed);
+    if (detail.passed) passed++;
+    const rounds = evaluationRounds(debug, exchangesByRound, includeRaw);
+    evidence.push({ ...detail, calls: calls - firstCall, checks, rounds });
+    if (!detail.passed)
+      console.log(JSON.stringify({
+        failedCase: detail.case,
+        status: detail.status,
+        expectedAction: detail.expectedAction,
+        checks: checks.filter(({ passed }) => !passed).map(({ name }) => name),
+      }));
+    if (stop || (!detail.passed && entry.smoke) || calls >= callsLimit) break;
   }
   const usage = await readOwnUsage(actor);
   const result = {

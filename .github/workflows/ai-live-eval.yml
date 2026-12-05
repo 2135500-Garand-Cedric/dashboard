@@ -9,7 +9,7 @@ on:
         type: boolean
         default: false
       include_synthetic_replies:
-        description: Include synthetic replies in the downloadable review artifact
+        description: Include synthetic prompts, replies, and raw tool exchanges in the artifact
         type: boolean
         default: false
 

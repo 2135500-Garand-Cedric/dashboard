@@ -25,27 +25,27 @@ NAS PRODUCTION: deploy code and apply a new migration
 	git checkout main
 	git pull --ff-only origin main
 
+	git checkout main && git pull --ff-only origin main
+
 3. Confirm the production `.env` remains on the NAS and contains the NAS values,
-	especially `NEXTAUTH_URL` and `DATABASE_URL`. Do not commit `.env` to GitHub.
+	
+	vi .env
+	to insert -> i
+	to exit -> escape
+	to save -> :wq
+
 4. Confirm the production network exists:
 
 	sudo docker network inspect web-network
 
 5. See docs/implemented/deployment.md for GHCR login and DASHBOARD_IMAGE setup.
-   Pull the published image, back up the database and review migration status:
 
 	sudo docker compose -f docker-compose.prod.yml config --quiet
 	sudo docker compose -f docker-compose.prod.yml pull dashboard notification-worker
 	sudo sh scripts/backup-database.sh /volume1/backups/dashboard
 	sudo docker compose -f docker-compose.prod.yml run --rm --no-deps dashboard npx prisma migrate status
 
-   Stop if there is a failed or diverged migration. After review, recreate without building:
-
 	sudo docker compose -f docker-compose.prod.yml up -d --no-build dashboard notification-worker
-
-6. The dashboard container automatically runs this before starting Next.js:
-
-	npx prisma migrate deploy
 
 7. Verify the migration and application logs:
 
