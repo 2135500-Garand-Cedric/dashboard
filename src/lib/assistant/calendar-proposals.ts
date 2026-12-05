@@ -559,7 +559,12 @@ async function inspectEvent(
   const before: AssistantProposalValues = {};
   const after: AssistantProposalValues = {};
   const body: Record<string, Prisma.InputJsonValue | null> = {};
-  const scope = scopeFor(fields.scope ?? (completion != null ? "CURRENT" : null), Boolean(event?.recurrence));
+  const scope = scopeFor(
+    draft.kind === "event-create"
+      ? null
+      : fields.scope ?? (completion != null ? "CURRENT" : null),
+    Boolean(event?.recurrence),
+  );
   if (event?.recurrence) {
     values.scope = scope;
     after.scope = previewScope(scope);

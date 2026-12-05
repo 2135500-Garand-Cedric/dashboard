@@ -315,17 +315,25 @@ test(
 
       const repeating = await draft("event-create", null, {
         title: title + " series",
-        timingKind: "ALL_DAY",
-        start,
+        timingKind: "TIMED",
+        start: `${start}T09:30`,
+        timeZone: "America/Toronto",
         frequency: "WEEKLY",
+        repeatUntil: nextWeek,
+        scope: "SERIES",
       });
+      assert.equal(repeating.arguments.values.scope, undefined);
       const repeatResult = await approve(repeating);
       assert.equal(repeatResult.status, "APPLIED");
       const eventId = Number(repeatResult.resultHref.split("/").at(-1));
       const seriesEvent = await db.event.findUniqueOrThrow({
         where: { id: eventId },
+        include: { recurrence: true },
       });
       assert.ok(seriesEvent.recurrenceId);
+      assert.equal(seriesEvent.endDate, null);
+      assert.equal(seriesEvent.recurrence.frequency, "WEEKLY");
+      assert.equal(seriesEvent.recurrence.until, nextWeek);
       await assert.rejects(
         prepared("event-update", eventId, { completion: "COMPLETED", scope: "SERIES" }),
         /individually/,

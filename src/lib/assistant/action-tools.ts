@@ -150,7 +150,7 @@ const definitions = {
       action: target,
       target: optionalText,
       ...eventFields,
-      scope,
+      scope: { ...scope, description: "For recurring edits only. Use null when creating an event, including a repeating event." },
       linkedTask: optionalText,
       durationMinutes: {
         type: ["integer", "null"],

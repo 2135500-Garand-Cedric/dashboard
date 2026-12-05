@@ -87,7 +87,7 @@ import {
 const feature = "live-chat";
 const knowledgeFeature = "knowledge-draft";
 const liveFeatures = [feature, knowledgeFeature];
-const promptVersion = "calendar-dates-v4";
+const promptVersion = "calendar-dates-v5";
 const leaseMs = 60_000;
 const retentionMs = 30 * 86400_000;
 const historyLimit = 30;
@@ -520,19 +520,21 @@ function prepareReply(
   };
 }
 
-function calendarCompletionReply(
+function preparedDraftReply(
   proposals: PreparedProposal[],
   sources: AssistantSourceLink[],
 ): FinalReply | undefined {
-  const draft = proposals.find(
-    ({ kind, preview }) => kind === "event-update" && preview.after.completion != null,
-  );
-  if (!draft) return;
-  const source = sources.find(({ href }) => href === draft.preview.target?.href);
-  if (!source) return;
+  if (!proposals.length) return;
+  const references = new Set<string>();
+  for (const { preview } of proposals) {
+    const source = sources.find(({ href }) => href === preview.target?.href);
+    if (source) references.add(source.reference);
+  }
+  const citations = [...references].map((reference) => `[${reference}]`).join(" ");
+  const drafts = proposals.length === 1 ? "draft" : "drafts";
   return {
-    text: `Review the event completion draft [${source.reference}] and approve it to apply the change.`,
-    sources: [source],
+    text: `Review the prepared ${drafts}${citations ? ` ${citations}` : ""}. Approve each draft to apply its changes.`,
+    sources: sources.filter(({ reference, taskFiles }) => taskFiles || references.has(reference)),
   };
 }
 
@@ -704,9 +706,9 @@ function instructions(actor: Actor, now: Date) {
     "For an event move, choose the best matching saved event even if the user paraphrases its title. Name the event in the reply and ask the user to verify the draft if the match is uncertain. If matches are equally likely, ask the user to pick and include their dates.",
     "For follow-ups about a previous event, reuse its supplied reference. Look up the event again if you need its timing. For a date-only move keep the event's current timing type, local time, and duration.",
     "When asked to complete an assignment shown on the Calendar, check the relevant date if a task lookup fails. For a matching saved event, use propose_calendar_event with action event-update, its source reference, and completion COMPLETED. Leave timing fields null and ask the user to approve the draft. A matching task or a recurring series scope is unnecessary for completing one event.",
-    "Ask for missing calendar details, for an earlier/later choice when clocks repeat, and for recurring edit scope unless supplied. Use local ISO date-times and default to the account time zone for timed events. For all-day events, send YYYY-MM-DD dates with the last included day as end and leave time fields null. Account for a year boundary.",
+    "Ask for missing calendar details and for an earlier/later choice when clocks repeat. Confirm unspecified scope for other recurring edits. Use local ISO date-times and the account time zone for timed events. For all-day events, send YYYY-MM-DD dates with the last included day as end and leave time fields null. Account for a year boundary.",
     "If a Calendar tool rejects a format and the intended title and dates are already in Chat, retry the tool with corrected fields. Ask the user again only if a detail is genuinely missing or unclear.",
-    "Action tools only prepare editable proposals. Tell the user to review and approve each draft separately. Never claim a write occurred.",
+    "Action tools prepare editable proposals. Cite the verified source when confirming a draft for an existing record. Ask the user to approve each draft separately. Never claim a write occurred.",
     "Resolve existing tasks and projects with exact source references. Ask when lookup results could identify multiple targets. Do not guess a target or stage.",
     "Request only the relevant task detail. If description has nextDescriptionOffset, use it to read more or explain the limit. Never replace unseen description text when asked to edit existing wording.",
     "Use project lookup to view project details or resolve an edit target. If projectTextTruncated is true, mention that the text is partial and avoid rewriting unseen text.",
@@ -809,7 +811,7 @@ export async function sendLiveMessage(
         : undefined;
     const reply = modelReply ??
       (result.status === "completed" && !call
-        ? calendarCompletionReply(proposals, sources)
+        ? preparedDraftReply(proposals, sources)
         : undefined);
     if (debugRound && result.status === "completed" && !call && !modelReply)
       debugRound.detail = reply

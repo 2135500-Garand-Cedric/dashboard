@@ -214,6 +214,62 @@ test(
       });
       assert.equal(calls, 2);
 
+      const noteTarget = saved[0];
+      const noteKey = randomUUID();
+      keys.push(noteKey);
+      const noteReply = await sendLiveMessage(
+        owner,
+        { key: noteKey, message: `Add the note 'Sent a reminder' to ${revised} and change its status to TODO.` },
+        signal,
+        {
+          sources: ["tasks"],
+          provider: {
+            async generate({ exchanges }) {
+              if (exchanges.length === 0)
+                return {
+                  ...response,
+                  text: "",
+                  toolCalls: [{
+                    id: "call_lookup_note_target",
+                    name: "find_tasks",
+                    arguments: { id: null, query: revised, detail: "summary", descriptionOffset: null },
+                  }],
+                };
+              if (exchanges.length === 1) {
+                const [record] = JSON.parse(exchanges[0].outputJson).records;
+                return {
+                  ...response,
+                  text: "",
+                  toolCalls: [{
+                    id: "call_prepare_note",
+                    name: "propose_task_note",
+                    arguments: { target: record.reference, body: "Sent a reminder", status: "TODO" },
+                  }],
+                };
+              }
+              return { ...response, text: "The note and status change are ready for approval." };
+            },
+          },
+        },
+      );
+      assert.equal(noteReply.status, "SUCCEEDED");
+      assert.match(noteReply.message, /\[S1\]/);
+      assert.equal(noteReply.sources[0].href, `/todos/${noteTarget.id}`);
+      const noteProposal = (await list(owner)).proposals.find(
+        ({ kind, status }) => kind === "task-note" && status === "PENDING",
+      );
+      assert.ok(noteProposal);
+      assert.equal(await db.workNote.count({ where: { todoId: noteTarget.id } }), 0);
+      assert.equal((await db.todo.findUniqueOrThrow({ where: { id: noteTarget.id } })).status, noteTarget.status);
+      assert.equal((await change(owner, noteProposal.id, {
+        action: "approve",
+        version: noteProposal.version,
+      })).status, "APPLIED");
+      assert.equal((await db.todo.findUniqueOrThrow({ where: { id: noteTarget.id } })).status, "TODO");
+      assert.equal(await db.workNote.count({
+        where: { todoId: noteTarget.id, body: "Sent a reminder" },
+      }), 1);
+
       const task = await db.todo.create({
         data: { userId: member.id, title: "Member task" },
       });
@@ -525,10 +581,11 @@ test(
           OR: [{ userId: { in: userIds } }, { todoId: { in: ownerTasks } }],
         },
       });
-      await db.workNoteRevision.deleteMany({
-        where: { note: { userId: { in: userIds } } },
-      });
-      await db.workNote.deleteMany({ where: { userId: { in: userIds } } });
+      const testNotes = {
+        OR: [{ userId: { in: userIds } }, { todoId: { in: ownerTasks } }],
+      };
+      await db.workNoteRevision.deleteMany({ where: { note: testNotes } });
+      await db.workNote.deleteMany({ where: testNotes });
       await db.workAttachment.deleteMany({ where: { todoId: { in: ownerTasks } } });
       await db.subtask.deleteMany({ where: { todo: { userId: { in: userIds } } } });
       await db.todoAffectedContact.deleteMany({ where: { todo: { userId: { in: userIds } } } });
