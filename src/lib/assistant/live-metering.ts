@@ -1,21 +1,21 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma";
-import { routineOpenAIProfile } from "@/lib/ai/openai";
+import { routineOpenAIProfile, type LiveProfile } from "./live-profile";
 import type { ProviderUsage } from "@/lib/ai/provider";
 
 export const liveRateVersion = "luna-standard-20261202";
-export const liveRounds = 4;
-
 const inputRate = new Prisma.Decimal("0.000000100");
 const cacheHitRate = new Prisma.Decimal("0.000000010");
 const cacheWriteRate = new Prisma.Decimal("0.000000125");
 const outputRate = new Prisma.Decimal("0.000000500");
 
-export const liveRoundReservation = cacheWriteRate
-  .mul(routineOpenAIProfile.maxInput)
-  .plus(outputRate.mul(routineOpenAIProfile.maxOutput));
+export function liveReservationFor(profile: LiveProfile) {
+  return cacheWriteRate.mul(profile.maxBilledInput).plus(outputRate.mul(profile.maxOutput));
+}
 
-export function liveUsageCost(usage: ProviderUsage) {
+export const liveRoundReservation = liveReservationFor(routineOpenAIProfile);
+
+export function liveUsageCost(usage: ProviderUsage, profile = routineOpenAIProfile) {
   const {
     inputTokens,
     outputTokens,
@@ -27,8 +27,8 @@ export function liveUsageCost(usage: ProviderUsage) {
     ![uncached, cachedInputTokens, cacheWriteInputTokens, outputTokens].every(
       (count) => Number.isSafeInteger(count) && count >= 0,
     ) ||
-    inputTokens > routineOpenAIProfile.maxInput ||
-    outputTokens > routineOpenAIProfile.maxOutput
+    inputTokens > profile.maxBilledInput ||
+    outputTokens > profile.maxOutput
   )
     return null;
   return inputRate

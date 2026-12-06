@@ -116,6 +116,10 @@ const registry = {
 
 type ToolName = keyof typeof registry;
 
+export function isAssistantReadTool(name: string): name is ToolName {
+  return Object.hasOwn(registry, name);
+}
+
 export type AssistantReadAuthority = {
   actor: Actor;
   accessStamp: string;
@@ -616,8 +620,8 @@ export async function executeAssistantReadTool(
   authority: AssistantReadAuthority,
   call: ProviderToolCall,
 ): Promise<AssistantReadResult> {
-  if (!Object.hasOwn(registry, call.name)) return { status: "unavailable" };
-  const name = call.name as ToolName;
+  if (!isAssistantReadTool(call.name)) return { status: "unavailable" };
+  const name = call.name;
   const { source, capability } = registry[name];
   const { actor, accessStamp, enabledSources, gateVersion } = authority;
   if (!enabledSources.includes(source) || !actorCan(capability, actor))

@@ -101,3 +101,64 @@ test(
     }
   },
 );
+
+test(
+  "authorized chat emits streamed text and commits one result that can be checked by request key",
+  { skip: process.env.RUN_ASSISTANT_STREAM_HTTP_TEST !== "1", timeout: 180_000 },
+  async (t) => {
+    assertAssistantTestDatabase();
+    const { PrismaClient } = await import("../src/generated/prisma/index.js");
+    const db = new PrismaClient();
+    t.after(() => db.$disconnect());
+    const fixture = await assistantFixture(db);
+    const key = randomUUID();
+    const base = process.env.AUTH_TEST_URL || "http://localhost:3000";
+    try {
+      const owner = await fixture.createActor({ owner: true });
+      const member = await fixture.createActor();
+      await db.assistantPolicy.update({
+        where: { id: 1 },
+        data: { pilotEnabled: true, paused: false, monthlyGlobalUsd: 5, monthlyUserUsd: 1, maxRequestUsd: "0.10" },
+      });
+      function post(actor) {
+        return fetch(`${base}/api/assistant/live`, {
+          method: "POST",
+          headers: {
+            origin: base,
+            accept: "application/x-ndjson",
+            "content-type": "application/json",
+            cookie: `next-auth.session-token=${actor.token}`,
+          },
+          body: JSON.stringify({ key, message: "Please stream this test reply." }),
+        });
+      }
+      assert.equal((await post(member)).status, 403);
+      const response = await post(owner);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("content-type"), /application\/x-ndjson/);
+      assert.match(response.headers.get("cache-control"), /no-store/);
+      const events = (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
+      assert.deepEqual(events, [
+        { type: "progress", stage: "generating" },
+        { type: "delta", text: "Streamed" },
+        { type: "result", result: { status: "SUCCEEDED", message: "Streamed dashboard fixture reply.", retryable: false } },
+      ]);
+      const status = await fetch(`${base}/api/assistant/live/${key}`, {
+        headers: { cookie: `next-auth.session-token=${owner.token}` },
+      });
+      assert.equal(status.status, 200);
+      assert.deepEqual(await status.json(), events.at(-1).result);
+      const replay = (await (await post(owner)).text()).trim().split("\n").map((line) => JSON.parse(line));
+      assert.deepEqual(replay, [events.at(-1)]);
+      const request = await db.assistantRequest.findUniqueOrThrow({
+        where: { userId_requestKey: { userId: owner.id, requestKey: key } },
+        include: { attempts: true },
+      });
+      assert.equal(request.attempts.length, 1);
+      assert.equal(request.attempts[0].providerRequestId, "req_http_fixture");
+    } finally {
+      await db.assistantRequest.deleteMany({ where: { userId: 1, requestKey: key } });
+      await fixture.cleanup();
+    }
+  },
+);

@@ -554,7 +554,7 @@ test(
                   : {
                       toolCalls: [
                         {
-                          id: "call_event",
+                          id: `call_event_${calls}`,
                           name: "propose_calendar_event",
                           arguments: {
                             action: "event-create",

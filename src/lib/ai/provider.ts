@@ -1,6 +1,10 @@
 import "server-only";
 import type { AssistantDebugRound } from "@/lib/assistant/contracts";
 
+export const maxParallelToolCalls = 3;
+export const maxToolArgumentLength = 1024;
+export const toolCallIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
+
 export type ProviderTool = {
   name: string;
   description: string;
@@ -14,6 +18,7 @@ export type ProviderToolCall = {
 };
 
 export type ProviderToolExchange = {
+  round?: number;
   id: string;
   name: string;
   argumentsJson: string;
@@ -30,12 +35,20 @@ export type ProviderUsage = {
 
 export type Generation = {
   model: string;
+  limits?: {
+    maxInput: number;
+    maxBilledInput: number;
+    maxOutput: number;
+    rounds: number;
+    timeoutMs: number;
+  };
   prompt: string;
   signal: AbortSignal;
   onTextDelta?: (text: string) => void;
   instructions?: string;
   history?: readonly { role: "user" | "assistant"; content: string }[];
   tools?: readonly ProviderTool[];
+  parallelToolCalls?: boolean;
   exchanges?: readonly ProviderToolExchange[];
   allowReplyOnly?: boolean;
   onDebug?: (details: AssistantDebugRound) => void;
@@ -50,11 +63,11 @@ export type ProviderResult =
     })
   | {
       status: "failed";
-      reason: "failure" | "rate-limit" | "incomplete" | "output-limit";
+      reason: "failure" | "rate-limit" | "incomplete" | "output-limit" | "context-limit" | "invalid-tools";
       usage?: ProviderUsage;
     }
   | { status: "canceled" }
-  | { status: "unknown" };
+  | { status: "unknown"; reason?: "timeout" | "interrupted" };
 
 export interface AssistantProvider {
   generate(input: Generation): Promise<ProviderResult>;

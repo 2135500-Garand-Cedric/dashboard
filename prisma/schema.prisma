@@ -1749,6 +1749,7 @@ model AssistantRequest {
   createdAt     DateTime @default(now()) @db.Timestamptz(3)
   attempts      AssistantAttempt[]
   liveStatus    AssistantAttemptStatus?
+  liveOutcomeCode String? @db.VarChar(32)
   liveCancelAt  DateTime? @db.Timestamptz(3)
   debugRounds   Json?
   liveTurn      AssistantLiveTurn?

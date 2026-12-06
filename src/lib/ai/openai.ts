@@ -1,5 +1,6 @@
 import "server-only";
 import OpenAI from "openai";
+import { routineOpenAIProfile } from "@/lib/assistant/live-profile";
 import type {
   ResponseCreateParamsNonStreaming,
   ResponseInput,
@@ -11,44 +12,41 @@ import type {
   ProviderToolCall,
   ProviderUsage,
 } from "./provider";
+import { maxParallelToolCalls, maxToolArgumentLength, toolCallIdPattern } from "./provider";
+import { contextFramingTokens, estimateTextTokens, fitModelInput } from "./context-budget";
 
-export const routineOpenAIProfile = {
-  provider: "openai",
-  model: "gpt-6-luna",
-  maxInput: 17_500,
-  maxOutput: 512,
-  timeoutMs: 8_000,
-} as const;
+export { routineOpenAIProfile } from "@/lib/assistant/live-profile";
 
 const knownRejections = new Set([400, 401, 403, 404, 422, 429]);
 const debugResponseLimit = 32_000;
+const replyLengthLimit = 12_000;
 
 function boundedRequest(
   input: Generation,
+  limits: NonNullable<Generation["limits"]>,
 ): ResponseCreateParamsNonStreaming | null {
-  if (
-    input.model !== routineOpenAIProfile.model ||
-    (input.exchanges?.length ?? 0) > 3
-  )
-    return null;
   const messages: ResponseInput = [
     ...(input.history ?? []),
     { role: "user", content: input.prompt },
   ];
-  for (const exchange of input.exchanges ?? []) {
-    messages.push(
-      {
-        type: "function_call",
-        call_id: exchange.id,
-        name: exchange.name,
-        arguments: exchange.argumentsJson,
-      },
-      {
-        type: "function_call_output",
-        call_id: exchange.id,
-        output: exchange.outputJson,
-      },
-    );
+  const exchanges = input.exchanges ?? [];
+  const toolOutputs: ResponseInput = [];
+  for (const [index, exchange] of exchanges.entries()) {
+    messages.push({
+      type: "function_call",
+      call_id: exchange.id,
+      name: exchange.name,
+      arguments: exchange.argumentsJson,
+    });
+    toolOutputs.push({
+      type: "function_call_output",
+      call_id: exchange.id,
+      output: exchange.outputJson,
+    });
+    if (exchange.round === undefined || exchange.round !== exchanges[index + 1]?.round) {
+      messages.push(...toolOutputs);
+      toolOutputs.length = 0;
+    }
   }
   const body: ResponseCreateParamsNonStreaming = {
     model: routineOpenAIProfile.model,
@@ -59,21 +57,17 @@ function boundedRequest(
       ...tool,
       strict: true,
     })),
-    parallel_tool_calls: false,
-    max_output_tokens: routineOpenAIProfile.maxOutput,
+    parallel_tool_calls: !!input.parallelToolCalls && !!input.tools?.length,
+    max_output_tokens: limits.maxOutput,
     reasoning: { effort: "none" },
     service_tier: "default",
     truncation: "disabled",
     store: false,
     stream: false,
   };
-  // UTF-8 bytes bound the text tokens, with room for model protocol framing.
   const historyLength = input.history?.length ?? 0;
   let removed = 0;
-  while (
-    Buffer.byteLength(JSON.stringify(body), "utf8") + 2048 >
-    routineOpenAIProfile.maxInput
-  ) {
+  while (!fitModelInput(body, limits.maxInput, limits.maxBilledInput)) {
     if (removed === historyLength) return null;
     removed = Math.min(removed + 2, historyLength);
     body.input = messages.slice(removed);
@@ -84,6 +78,7 @@ function boundedRequest(
 function usageFrom(
   response: OpenAI.Responses.Response,
   requestId: string | null | undefined,
+  limits: NonNullable<Generation["limits"]>,
 ): ProviderUsage | null {
   const usage = response.usage;
   if (!usage || response.model !== routineOpenAIProfile.model) return null;
@@ -99,8 +94,8 @@ function usageFrom(
       cachedInputTokens,
       cacheWriteInputTokens,
     ].every((value) => Number.isSafeInteger(value) && value >= 0) ||
-    inputTokens > routineOpenAIProfile.maxInput ||
-    outputTokens > routineOpenAIProfile.maxOutput ||
+    inputTokens > limits.maxBilledInput ||
+    outputTokens > limits.maxOutput ||
     cachedInputTokens + cacheWriteInputTokens > inputTokens
   )
     return null;
@@ -119,6 +114,7 @@ function usageFrom(
 function readOutput(
   response: OpenAI.Responses.Response,
   usage: ProviderUsage,
+  parallel: boolean,
 ): ProviderResult {
   const failed = { status: "failed", reason: "failure", usage } as const;
   if (response.status === "incomplete") {
@@ -135,18 +131,21 @@ function readOutput(
   const calls = response.output.filter(
     (item) => item?.type === "function_call",
   );
-  if (calls.length > 1) return failed;
+  const invalidTools = { status: "failed", reason: "invalid-tools", usage } as const;
+  if (calls.length > (parallel ? maxParallelToolCalls : 1)) return invalidTools;
   const toolCalls: ProviderToolCall[] = [];
-  if (calls.length) {
-    const call = calls[0];
+  const callIds = new Set<string>();
+  for (const call of calls) {
     if (
       typeof call.name !== "string" ||
       typeof call.call_id !== "string" ||
-      !/^[A-Za-z0-9_-]{1,128}$/.test(call.call_id) ||
+      !toolCallIdPattern.test(call.call_id) ||
+      callIds.has(call.call_id) ||
       typeof call.arguments !== "string" ||
-      call.arguments.length > 1024
+      call.arguments.length > maxToolArgumentLength
     )
-      return failed;
+      return invalidTools;
+    callIds.add(call.call_id);
     try {
       toolCalls.push({
         id: call.call_id,
@@ -154,12 +153,15 @@ function readOutput(
         arguments: JSON.parse(call.arguments),
       });
     } catch {
-      return failed;
+      return invalidTools;
     }
   }
-  const text =
-    typeof response.output_text === "string" ? response.output_text.trim() : "";
-  if ((!text && !toolCalls.length) || text.length > 6000) return failed;
+  const text = response.output.flatMap((item) =>
+    item.type === "message" && item.role === "assistant"
+      ? item.content.flatMap((part) => part.type === "output_text" ? [part.text] : [])
+      : [],
+  ).join("").trim();
+  if ((!text && !toolCalls.length) || text.length > replyLengthLimit) return failed;
   return {
     status: "completed",
     model: response.model,
@@ -167,6 +169,31 @@ function readOutput(
     toolCalls,
     ...usage,
   };
+}
+
+async function streamedResponse(
+  client: OpenAI,
+  body: ResponseCreateParamsNonStreaming,
+  signal: AbortSignal,
+  timeout: number,
+  onTextDelta: (text: string) => void,
+) {
+  const response = await client.responses.create({ ...body, stream: true }, {
+    signal, timeout,
+  }).withResponse();
+  let length = 0;
+  for await (const event of response.data) {
+    if (event.type === "response.output_text.delta") {
+      length += event.delta.length;
+      if (!signal.aborted && length <= replyLengthLimit) onTextDelta(event.delta);
+    }
+    if (
+      event.type === "response.completed" ||
+      event.type === "response.incomplete" ||
+      event.type === "response.failed"
+    ) return { data: event.response, requestId: response.request_id };
+  }
+  return null;
 }
 
 export function createOpenAIProvider(
@@ -185,7 +212,11 @@ export function createOpenAIProvider(
   return {
     async generate(input) {
       if (input.signal.aborted) return { status: "canceled" };
-      let body = boundedRequest(input);
+      const limits = input.limits ?? routineOpenAIProfile;
+      if (input.model !== routineOpenAIProfile.model ||
+          (input.exchanges?.length ?? 0) > (limits.rounds - 1) * maxParallelToolCalls)
+        return { status: "failed", reason: "failure" };
+      let body = boundedRequest(input, limits);
       const replyOnly = !body && input.allowReplyOnly && !!input.tools?.length;
       if (replyOnly) {
         body = boundedRequest({
@@ -195,28 +226,41 @@ export function createOpenAIProvider(
             input.instructions,
             "Reply using the tool results, cite relevant sources, and ask the user to review the prepared draft.",
           ].filter(Boolean).join("\n"),
-        });
+        }, limits);
       }
       if (!body) {
         input.onDebug?.({ detail: "The request exceeded the input limit before dispatch." });
-        return { status: "failed", reason: "failure" };
+        return { status: "failed", reason: "context-limit" };
       }
-      input.onDebug?.({ request: JSON.stringify(body, null, 2) });
-      try {
-        const response = await client.responses.create(body, {
-          signal: input.signal,
+      if (input.onDebug) {
+        const wire = { ...body, stream: !!input.onTextDelta };
+        input.onDebug({
+          request: JSON.stringify(wire, null, 2),
+          estimatedInputTokens: estimateTextTokens(JSON.stringify(wire)) + contextFramingTokens,
         });
+      }
+      try {
+        const options = { signal: input.signal, timeout: limits.timeoutMs };
+        const completed = input.onTextDelta
+          ? await streamedResponse(client, body, input.signal, limits.timeoutMs, input.onTextDelta)
+          : await client.responses.create(body, options).withResponse()
+              .then(({ data, request_id }) => ({ data, requestId: request_id }));
+        if (!completed) return { status: "unknown", reason: "interrupted" };
+        const { data: response, requestId } = completed;
         if (input.onDebug) {
           const output = JSON.stringify(response.output ?? [], null, 2);
           input.onDebug({
             response: output.slice(0, debugResponseLimit),
             responseTruncated: output.length > debugResponseLimit,
-            providerRequestId: response._request_id ?? undefined,
+            providerRequestId: requestId ?? undefined,
+            observedInputTokens: response.usage?.input_tokens,
             detail: `${replyOnly ? "Omitted tool definitions to fit the confirmation within the input limit. " : ""}OpenAI response status: ${response.status ?? "missing"}.`,
           });
         }
-        const usage = usageFrom(response, response._request_id);
-        return usage ? readOutput(response, usage) : { status: "unknown" };
+        const usage = usageFrom(response, requestId, limits);
+        return usage
+          ? readOutput(response, usage, body.parallel_tool_calls === true)
+          : { status: "unknown" };
       } catch (error) {
         input.onDebug?.({
           detail: error instanceof OpenAI.APIError && error.status
@@ -233,7 +277,9 @@ export function createOpenAIProvider(
             reason: error.status === 429 ? "rate-limit" : "failure",
           };
         // A dispatched call may have incurred usage even when no response was received.
-        return { status: "unknown" };
+        return error instanceof OpenAI.APIConnectionTimeoutError
+          ? { status: "unknown", reason: "timeout" }
+          : { status: "unknown" };
       }
     },
   };

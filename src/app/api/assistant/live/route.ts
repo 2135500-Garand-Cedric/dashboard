@@ -1,8 +1,8 @@
 import { requireOwner } from "@/lib/require-owner";
-import { assistantJson, assistantResponse } from "@/lib/assistant/http";
+import { assistantJson, assistantLiveStream, assistantResponse } from "@/lib/assistant/http";
 import { configuredLiveChat } from "@/lib/assistant/live-config";
 import { liveDebugHistory, liveHistory, sendLiveMessage } from "@/lib/assistant/live";
-import type { AssistantDebugRound } from "@/lib/assistant/contracts";
+import { assistantStreamType, type AssistantDebugRound } from "@/lib/assistant/contracts";
 
 export async function GET(request: Request) {
   const denied = await requireOwner(request);
@@ -23,12 +23,14 @@ export async function POST(request: Request) {
     const payload = await assistantJson(request);
     const debug: AssistantDebugRound[] | undefined =
       new URL(request.url).searchParams.get("debug") === "1" ? [] : undefined;
-    return sendLiveMessage(
-      actor,
-      payload,
-      request.signal,
-      { ...configuredLiveChat(), debug },
-    );
+    const options = { ...configuredLiveChat(), debug };
+    const acceptsStream = request.headers.get("accept")?.split(",")
+      .some((type) => type.trim() === assistantStreamType);
+    if (acceptsStream)
+      return assistantLiveStream(request, (signal, onUpdate) =>
+        sendLiveMessage(actor, payload, signal, { ...options, onUpdate }),
+      );
+    return sendLiveMessage(actor, payload, request.signal, options);
   });
 }
 

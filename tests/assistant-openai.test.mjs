@@ -58,7 +58,7 @@ test("the Responses adapter uses bounded, stateless calls with strict custom too
       assert.equal(body.truncation, "disabled");
       assert.equal(body.service_tier, "default");
       assert.deepEqual(body.reasoning, { effort: "none" });
-      assert.equal(body.max_output_tokens, 512);
+      assert.equal(body.max_output_tokens, 1024);
       assert.equal(
         body.instructions,
         "Use dashboard tools only for read requests.",
@@ -129,6 +129,8 @@ test("the Responses adapter uses bounded, stateless calls with strict custom too
     { type: "function_call", name, call_id: "call_test", arguments: '{"id":7}' },
   ]);
   assert.equal(debug.providerRequestId, "req_test");
+  assert.equal(debug.observedInputTokens, 240);
+  assert.ok(debug.estimatedInputTokens > 0);
 });
 
 test("the adapter rejects oversized requests and unknown models prior to transport", async () => {
@@ -142,7 +144,7 @@ test("the adapter rejects oversized requests and unknown models prior to transpo
     { ...input, prompt: "é".repeat(12000) },
     {
       ...input,
-      exchanges: Array.from({ length: 4 }, () => ({
+      exchanges: Array.from({ length: 10 }, () => ({
         id: "1",
         name: "find_tasks",
         argumentsJson: "{}",
@@ -150,16 +152,82 @@ test("the adapter rejects oversized requests and unknown models prior to transpo
       })),
     },
   ];
-  for (const request of invalid)
+  for (const [index, request] of invalid.entries())
     assert.deepEqual(await provider.generate(request), {
       status: "failed",
-      reason: "failure",
+      reason: index === 1 ? "context-limit" : "failure",
     });
   assert.deepEqual(
     await provider.generate({ ...input, signal: AbortSignal.abort() }),
     { status: "canceled" },
   );
   assert.equal(calls, 0);
+});
+
+test("parallel function calls are opt-in and their complete round is replayed in order", async () => {
+  const tools = ["find_tasks", "find_projects"].map((name) => ({
+    name,
+    description: "Find records",
+    parameters: {},
+  }));
+  const calls = tools.map(({ name }, index) => ({
+    type: "function_call",
+    call_id: `lookup_${index}`,
+    name,
+    arguments: "{}",
+  }));
+  const requests = [];
+  const provider = createOpenAIProvider("mock-credential", async (_url, options) => {
+    requests.push(JSON.parse(options.body));
+    return mockResponse({ output: calls });
+  });
+  assert.equal((await provider.generate({ ...input, tools })).status, "failed");
+  const result = await provider.generate({ ...input, tools, parallelToolCalls: true });
+  assert.equal(requests[1].parallel_tool_calls, true);
+  assert.deepEqual(result.toolCalls, calls.map(({ call_id, name }) => ({
+    id: call_id,
+    name,
+    arguments: {},
+  })));
+  await provider.generate({
+    ...input,
+    tools: [],
+    parallelToolCalls: true,
+    exchanges: calls.map(({ call_id, name }) => ({
+      round: 0,
+      id: call_id,
+      name,
+      argumentsJson: "{}",
+      outputJson: '{"status":"ok"}',
+    })),
+  });
+  assert.equal(requests[2].parallel_tool_calls, false);
+  assert.deepEqual(requests[2].input.slice(1), [
+    ...calls,
+    ...calls.map(({ call_id }) => ({
+      type: "function_call_output",
+      call_id,
+      output: '{"status":"ok"}',
+    })),
+  ]);
+});
+
+test("over-limit and duplicate-ID provider batches retain usage and return no calls", async () => {
+  function call(index) {
+    return { type: "function_call", call_id: `call_${index}`, name: "find_tasks", arguments: "{}" };
+  }
+  for (const output of [[call(0), call(0)], Array.from({ length: 4 }, (_, index) => call(index))]) {
+    const provider = createOpenAIProvider("mock-credential", async () => mockResponse({ output }));
+    const result = await provider.generate({
+      ...input,
+      parallelToolCalls: true,
+      tools: [{ name: "find_tasks", description: "Find tasks", parameters: {} }],
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(result.reason, "invalid-tools");
+    assert.equal(result.usage.outputTokens, 80);
+    assert.equal(result.toolCalls, undefined);
+  }
 });
 
 test("oversized draft confirmations omit tools before making a single provider call", async () => {
@@ -196,7 +264,7 @@ test("oversized draft confirmations omit tools before making a single provider c
   const oversized = {
     ...input,
     exchanges,
-    tools: [{ ...tools[0], description: "Tool definition ".repeat(1000) }],
+    tools: [{ ...tools[0], description: "Tool definition ".repeat(2000) }],
   };
   assert.equal((await provider.generate(oversized)).status, "failed");
   assert.equal(requests.length, 0);
@@ -215,6 +283,48 @@ test("oversized draft confirmations omit tools before making a single provider c
 
   await provider.generate({ ...input, tools, exchanges, allowReplyOnly: true });
   assert.equal(requests[1].tools[0].name, "propose_calendar_event");
+});
+
+function mockStream(events) {
+  return new Response(events.map((event) =>
+    `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+  ).join(""), {
+    headers: { "Content-Type": "text/event-stream", "x-request-id": "req_stream" },
+  });
+}
+
+test("streams only visible text and validates the complete response and its usage", async () => {
+  const provider = createOpenAIProvider("mock-credential", async (_url, options) => {
+    const body = JSON.parse(options.body);
+    assert.equal(body.stream, true);
+    assert.equal(body.store, false);
+    return mockStream([
+      { type: "response.output_text.delta", delta: "Bonjour" },
+      { type: "response.function_call_arguments.delta", delta: '{"private":' },
+      { type: "response.completed", response: {
+        model: routineOpenAIProfile.model,
+        status: "completed",
+        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Bonjour!" }] }],
+        usage,
+      } },
+    ]);
+  });
+  const deltas = [];
+  const result = await provider.generate({ ...input, onTextDelta: (delta) => deltas.push(delta) });
+  assert.deepEqual(deltas, ["Bonjour"]);
+  assert.equal(result.status, "completed");
+  assert.equal(result.text, "Bonjour!");
+  assert.equal(result.requestId, "req_stream");
+  assert.equal(result.outputTokens, 80);
+});
+
+test("a truncated stream preserves billing uncertainty and never confirms a provisional reply", async () => {
+  const provider = createOpenAIProvider("mock-credential", async () =>
+    mockStream([{ type: "response.output_text.delta", delta: "Only a preview" }]),
+  );
+  assert.deepEqual(await provider.generate({ ...input, onTextDelta() {} }), {
+    status: "unknown", reason: "interrupted",
+  });
 });
 
 test("incomplete output retains reported usage and ambiguous transport errors are never retried", async () => {

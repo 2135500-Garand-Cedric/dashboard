@@ -375,6 +375,83 @@ test(
       });
       assert.equal(invalidSearch.status, "FAILED");
 
+      const batchRequest = input("Find my task, check its checklist, and draft a note for it.");
+      const note = {
+        id: "draft_note",
+        name: "propose_task_note",
+        arguments: { target: "S1", body: "Batch fixture note", status: null },
+      };
+      const debug = [];
+      let batchRounds = 0;
+      let batchProviderError;
+      const batched = await sendLiveMessage(actor, batchRequest, signal, {
+        sources,
+        debug,
+        provider: {
+          async generate({ exchanges, parallelToolCalls }) {
+            try {
+              batchRounds++;
+              assert.equal(parallelToolCalls, true);
+              if (batchRounds === 1) return response("", {
+                toolCalls: [
+                  { id: "summary", name: "find_tasks", arguments: { id: null, query: title, detail: "summary" } },
+                  note,
+                  { id: "checklist", name: "find_tasks", arguments: { id: null, query: title, detail: "checklist" } },
+                ],
+              });
+              const outputs = exchanges.map(({ outputJson }) => JSON.parse(outputJson));
+              assert.deepEqual(exchanges.slice(0, 3).map(({ id }) => id), ["summary", "draft_note", "checklist"]);
+              assert.equal(outputs[0].records[0].reference, "S1");
+              assert.equal(outputs[1].status, "deferred");
+              assert.equal(outputs[2].records[0].reference, "S2");
+              if (batchRounds === 2) return response("", {
+                toolCalls: [{ ...note, id: "draft_note_after_lookup" }],
+              });
+              assert.equal(outputs[3].status, "drafted");
+              return response("Review the note draft for [S1].");
+            } catch (error) {
+              batchProviderError = error;
+              throw error;
+            }
+          },
+        },
+      });
+      if (batchProviderError) throw batchProviderError;
+      assert.equal(batched.status, "SUCCEEDED");
+      assert.equal(batched.message, "Review the note draft for [S1].");
+      assert.equal(batchRounds, 3);
+      assert.equal(debug[1].previousToolResults.length, 3);
+      const batchStored = await db.assistantRequest.findUniqueOrThrow({
+        where: { userId_requestKey: { userId: actor.id, requestKey: batchRequest.key } },
+        include: { attempts: true, proposals: true },
+      });
+      assert.equal(batchStored.attempts.length, 3);
+      assert.deepEqual(batchStored.proposals.map(({ kind, status }) => ({ kind, status })), [
+        { kind: "task-note", status: "PENDING" },
+      ]);
+
+      let repeatRounds = 0;
+      const repeatedLookup = await sendLiveMessage(actor, input("Check this task's due date."), signal, {
+        sources,
+        provider: {
+          async generate({ exchanges, tools }) {
+            repeatRounds++;
+            if (repeatRounds < 3) return response("", {
+              toolCalls: [{
+                id: `repeated_${repeatRounds}`,
+                name: "find_tasks",
+                arguments: { id: null, query: title, detail: "summary" },
+              }],
+            });
+            assert.deepEqual(tools, []);
+            assert.equal(JSON.parse(exchanges[1].outputJson).status, "repeated");
+            return response("It is due December 15. [S1]");
+          },
+        },
+      });
+      assert.equal(repeatedLookup.status, "SUCCEEDED");
+      assert.equal(repeatRounds, 3);
+
       const overLimit = input("Summarize my tasks in detail.");
       let incompleteCalls = 0;
       const incompleteProvider = {
@@ -408,6 +485,91 @@ test(
       assert.equal(storedFailure.attempts.length, 1);
       assert.equal(storedFailure.attempts[0].outcomeCode, "output-limit");
       assert.equal(storedFailure.attempts[0].outputTokens, tokenUsage.outputTokens);
+
+      const extendedMessage = "Review this detailed dashboard planning request for me. ".repeat(22);
+      const profiles = [];
+      const profileProvider = {
+        async generate({ limits }) {
+          profiles.push(limits);
+          return response("A budgeted response.");
+        },
+      };
+      assert.equal((await sendLiveMessage(actor, input(extendedMessage), signal, {
+        sources, provider: profileProvider,
+      })).status, "SUCCEEDED");
+      await updateAssistantSettings(actor, { ...policy, maxRequestUsd: "0.03" });
+      assert.equal((await sendLiveMessage(actor, input(extendedMessage), signal, {
+        sources, provider: profileProvider,
+      })).status, "SUCCEEDED");
+      assert.deepEqual(profiles.map(({ rounds, maxOutput }) => [rounds, maxOutput]), [[7, 2048], [4, 1024]]);
+      await updateAssistantSettings(actor, policy);
+
+      let retryCalls = 0;
+      const retryUpdates = [];
+      const rateLimited = await sendLiveMessage(actor, input("Retry on a rate limit"), signal, {
+        sources,
+        onUpdate: (event) => retryUpdates.push(event),
+        provider: {
+          async generate() {
+            retryCalls++;
+            return { status: "failed", reason: "rate-limit" };
+          },
+        },
+      });
+      assert.equal(rateLimited.status, "FAILED");
+      assert.match(rateLimited.message, /provider is busy/i);
+      assert.equal(retryCalls, 2);
+      assert.deepEqual(retryUpdates.map(({ stage }) => stage), ["generating", "retrying", "generating"]);
+
+      const partialInput = input("Find my task and summarize it in detail.");
+      const partial = await sendLiveMessage(actor, partialInput, signal, {
+        sources,
+        provider: {
+          async generate({ exchanges }) {
+            if (!exchanges.length) return response("", {
+              toolCalls: [{
+                id: "partial_read",
+                name: "find_tasks",
+                arguments: { id: null, query: title },
+              }],
+            });
+            return { status: "failed", reason: "output-limit", usage: tokenUsage };
+          },
+        },
+      });
+      assert.equal(partial.status, "SUCCEEDED");
+      assert.equal(partial.partial, true);
+      assert.match(partial.message, /part of the request/);
+      assert.equal(partial.sources.length, 1);
+      assert.deepEqual(await liveRequest(actor, partialInput.key), partial);
+      const savedPartial = await db.assistantRequest.findUniqueOrThrow({
+        where: { userId_requestKey: { userId: actor.id, requestKey: partialInput.key } },
+        include: { attempts: { orderBy: { number: "asc" } } },
+      });
+      assert.deepEqual(savedPartial.attempts.map(({ status }) => status), ["SUCCEEDED", "FAILED"]);
+
+      const disconnectedInput = input("Check what happens if the client disconnects.");
+      const disconnected = new AbortController();
+      const activeProvider = Promise.withResolvers();
+      let disconnectedCalls = 0;
+      const disconnectedReply = sendLiveMessage(actor, disconnectedInput, disconnected.signal, {
+        sources,
+        provider: {
+          generate() {
+            disconnectedCalls++;
+            activeProvider.resolve();
+            return new Promise(() => {});
+          },
+        },
+      });
+      await activeProvider.promise;
+      disconnected.abort();
+      const interrupted = await disconnectedReply;
+      assert.equal(interrupted.status, "UNKNOWN");
+      assert.equal(interrupted.retryable, false);
+      assert.match(interrupted.message, /may have billed/);
+      assert.equal(disconnectedCalls, 1);
+      assert.deepEqual(await liveRequest(actor, disconnectedInput.key), interrupted);
 
       const before = { ...process.env };
       try {

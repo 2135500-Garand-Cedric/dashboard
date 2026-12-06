@@ -18,7 +18,7 @@ import {
 import AssistantProposals, { useAssistantProposals } from "./AssistantProposals";
 import AssistantKnowledgeSource from "./AssistantKnowledgeSource";
 import AssistantTaskFiles, { TaskFilePicker } from "./AssistantTaskFiles";
-import { AssistantFetchError, assistantFetch } from "./client";
+import { AssistantFetchError, assistantFetch, assistantLiveFetch } from "./client";
 
 type Pending = {
   key: string;
@@ -52,6 +52,10 @@ export default function AssistantLiveChat({
   const [selection, setSelection] = useState<KnowledgeSelection>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState("");
+  const [progress, setProgress] = useState("Working…");
+  const stream = useRef<AbortController>(null);
+  const stopping = useRef(false);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [checking, setChecking] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -114,6 +118,7 @@ export default function AssistantLiveChat({
     );
     return () => {
       mounted = false;
+      stream.current?.abort();
     };
   }, []);
 
@@ -121,7 +126,7 @@ export default function AssistantLiveChat({
     const container = chatLog.current;
     if (container && followLatest.current)
       container.scrollTop = container.scrollHeight;
-  }, [turns, pending, latestProposalCount]);
+  }, [turns, pending, latestProposalCount, preview]);
 
   function remember(turn: Pending, result: AssistantRequestView) {
     if (result.status === "SUCCEEDED") {
@@ -152,24 +157,44 @@ export default function AssistantLiveChat({
   }
 
   async function send(turn: Pending) {
+    const controller = new AbortController();
+    stream.current = controller;
+    stopping.current = false;
     setBusy(true);
     setError(undefined);
     setPending(turn);
+    setPreview("");
+    setProgress("Working…");
     try {
       const endpoint = debugEnabled ? "/live?debug=1" : "/live";
-      const result = await assistantFetch<AssistantRequestView>(endpoint, {
-        method: "POST",
-        body: JSON.stringify({
+      const result = await assistantLiveFetch(
+        endpoint,
+        {
           key: turn.key,
           message: turn.prompt,
           mode: turn.mode,
           selection: turn.selection,
           ...(turn.file ? { attachFile: true } : {}),
-        }),
-      });
+        },
+        controller.signal,
+        (event) => {
+          if (stopping.current) return;
+          if (event.type === "delta") {
+            setPreview((current) => (current + event.text).slice(0, 12_000));
+          } else {
+            setPreview("");
+            setProgress({
+              generating: "Writing a reply…",
+              tools: "Checking dashboard information…",
+              retrying: "The provider is busy. Retrying…",
+            }[event.stage]);
+          }
+        },
+      );
       if (debugEnabled) onDebug();
       remember(turn, result);
     } catch (failure) {
+      if (controller.signal.aborted) return;
       setError(
         failure instanceof Error
           ? failure.message
@@ -185,6 +210,8 @@ export default function AssistantLiveChat({
         setSelection(turn.selection);
       }
     } finally {
+      stream.current = null;
+      setPreview("");
       setBusy(false);
     }
   }
@@ -216,6 +243,11 @@ export default function AssistantLiveChat({
     const turn = pending;
     setChecking(true);
     setError(undefined);
+    if (cancel) {
+      stopping.current = true;
+      setPreview("");
+      setProgress("Stopping…");
+    }
     try {
       const result = await assistantFetch<AssistantRequestView>(
         `/live/${turn.key}`,
@@ -223,6 +255,15 @@ export default function AssistantLiveChat({
       );
       if (result.status !== "PENDING") remember(turn, result);
     } catch (failure) {
+      if (cancel) {
+        stopping.current = false;
+        setProgress("Working…");
+        if (busy && failure instanceof AssistantFetchError && failure.status === 404) {
+          stream.current?.abort();
+          setError("Stopped the connection. Check the request status.");
+          return;
+        }
+      }
       if (
         !busy &&
         failure instanceof AssistantFetchError &&
@@ -349,8 +390,14 @@ export default function AssistantLiveChat({
             </p>
             <p role="status">
               {pending.result?.message ??
-                (busy ? "Working…" : "Check the request status.")}
+                (busy ? progress : "Check the request status.")}
             </p>
+            {busy && preview && (
+              <div className="space-y-1">
+                <p className="text-xs text-foreground/60">Draft reply</p>
+                <p className="whitespace-pre-wrap break-words">{preview}</p>
+              </div>
+            )}
           </article>
         )}
       </div>

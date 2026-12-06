@@ -1,4 +1,14 @@
 export const MAX_MESSAGE_LENGTH = 1600;
+export const assistantStreamType = "application/x-ndjson";
+
+export type AssistantLiveUpdate =
+  | { type: "progress"; stage: "generating" | "tools" | "retrying" }
+  | { type: "delta"; text: string };
+
+export type AssistantLiveEvent =
+  | AssistantLiveUpdate
+  | { type: "result"; result: AssistantRequestView }
+  | { type: "error"; status: number; message: string };
 export const MAX_KNOWLEDGE_EXCERPT_LENGTH = 1200;
 export type KnowledgeScope = "own" | "published";
 export type KnowledgeSelection = {
@@ -21,6 +31,8 @@ export type AssistantDebugRound = {
   response?: string;
   responseTruncated?: boolean;
   providerRequestId?: string;
+  estimatedInputTokens?: number;
+  observedInputTokens?: number;
   detail?: string;
   result?: string;
   previousToolResult?: {
@@ -29,6 +41,7 @@ export type AssistantDebugRound = {
     argumentsJson: string;
     outputJson: string;
   };
+  previousToolResults?: NonNullable<AssistantDebugRound["previousToolResult"]>[];
 };
 
 export type AssistantDebugCapture = {
@@ -48,6 +61,7 @@ export type AssistantRequestView = {
     | "RECONCILED";
   message: string;
   retryable: boolean;
+  partial?: boolean;
   sources?: AssistantSourceLink[];
 };
 

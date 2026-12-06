@@ -62,16 +62,18 @@ try {
   const { createOpenAIProvider, routineOpenAIProfile } = modules.load(
     "src/lib/ai/openai.ts",
   );
-  const { liveRoundReservation, liveUsageCost } = modules.load(
+  const { liveReservationFor, liveUsageCost } = modules.load(
     "src/lib/assistant/live-metering.ts",
   );
+  const { extendedOpenAIProfile } = modules.load("src/lib/assistant/live-profile.ts");
   const {
     listAssistantProposals,
     changeAssistantProposal,
     readKnowledgeProposal,
   } = modules.load("src/lib/assistant/proposals.ts");
   const { accountAccessStamp } = modules.load("src/lib/accounts/policy.ts");
-  assert.ok(liveRoundReservation.mul(callsLimit).lte("0.50"));
+  const maximumRoundCost = liveReservationFor(extendedOpenAIProfile);
+  assert.ok(maximumRoundCost.mul(callsLimit).lte("0.50"));
   const user = await db.user.update({
     where: { id: owner.id },
     data: { timeZone: "America/Toronto" },
@@ -154,7 +156,7 @@ try {
   const provider = createOpenAIProvider(
     process.env.ASSISTANT_EVAL_OPENAI_API_KEY,
   );
-  let providerReportedEstimate = liveRoundReservation.mul(0);
+  let providerReportedEstimate = maximumRoundCost.mul(0);
   const guarded = {
     async generate(request) {
       if (calls >= callsLimit) {
@@ -169,7 +171,7 @@ try {
           : result.status === "failed"
             ? result.usage
             : undefined;
-      const amount = usage && liveUsageCost(usage);
+      const amount = usage && liveUsageCost(usage, request.limits);
       if (amount)
         providerReportedEstimate = providerReportedEstimate.plus(amount);
       return result;
@@ -217,6 +219,7 @@ try {
           },
           sources,
           debug,
+          onUpdate() {},
         },
       );
       detail.status = result.status;
