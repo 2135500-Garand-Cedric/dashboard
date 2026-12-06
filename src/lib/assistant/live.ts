@@ -18,6 +18,7 @@ import { executionProfiles, liveLeaseMs, type LiveProfile } from "./live-profile
 import { requestDeadline, runProviderRound } from "./live-provider-round";
 import { livePrompt } from "./live-prompt";
 import { updateLookupCoverage } from "./live-result-coverage";
+import { executeStructuredReadTool, isStructuredTool, structuredReadTools } from "./retrieval/structured-tools";
 import type {
   AssistantProvider,
   Generation,
@@ -167,6 +168,7 @@ function storedSources(value: Prisma.JsonValue): AssistantSourceLink[] {
     typeof item.title === "string" &&
     typeof item.href === "string" &&
     (/^\/(todos|projects|events)\/[1-9]\d*$/.test(item.href) ||
+      ["/todos", "/projects", "/events", "/weekly-report"].includes(item.href) ||
       /^\/todos\/[1-9]\d*#task-dates$/.test(item.href) ||
       /^\/projects\/[1-9]\d*#project-milestones$/.test(item.href) ||
       /^\/knowledge\/(?:published\/)?[1-9]\d*$/.test(item.href) ||
@@ -177,6 +179,7 @@ function storedSources(value: Prisma.JsonValue): AssistantSourceLink[] {
           reference: item.reference,
           title: item.title,
           href: item.href,
+          ...(item.readOnly === true ? { readOnly: true as const } : {}),
           ...(/^\/todos\/[1-9]\d*$/.test(item.href) && item.taskFiles
             ? { taskFiles: storedTaskFiles(item.taskFiles) }
             : {}),
@@ -369,7 +372,7 @@ function reserve(
     const previousEvents =
       history.length && options.sources.includes("calendar")
         ? storedSources(priorTurns[0].sources)
-            .filter(({ href }) => /^\/events\/[1-9]\d*$/.test(href))
+            .filter(({ href, readOnly }) => !readOnly && /^\/events\/[1-9]\d*$/.test(href))
             .slice(0, 4)
         : [];
     if (signal.aborted) throw new AccessError("The request ended before dispatch.", 409);
@@ -727,10 +730,12 @@ function finishBetweenRounds(
 }
 
 function isIndependentRead(name: string) {
-  return isAssistantReadTool(name) || name === "find_knowledge";
+  return isAssistantReadTool(name) || isStructuredTool(name) || name === "find_knowledge";
 }
 
-async function readLiveTool(authority: Scope, call: ProviderToolCall) {
+async function readLiveTool(authority: Scope, call: ProviderToolCall, signal: AbortSignal) {
+  if (isStructuredTool(call.name))
+    return { kind: "structured", data: await executeStructuredReadTool(authority, call, signal) } as const;
   if (call.name === "find_knowledge") {
     try {
       const data = await prisma.$transaction((db) =>
@@ -785,6 +790,7 @@ export async function sendLiveMessage(
       ]
     : [
         ...assistantReadTools(actor, options.sources),
+        ...structuredReadTools(reservation.authority),
         ...assistantActionTools(actor, options.sources),
         ...assistantTaskFileTools(reservation.authority),
       ];
@@ -933,7 +939,7 @@ export async function sendLiveMessage(
       batch,
       seenCalls,
       isIndependentRead,
-      (call) => readLiveTool(reservation.authority, call),
+      (call) => readLiveTool(reservation.authority, call, signal),
     );
     if (signal.aborted) break;
     replyOnly = results.every(({ kind }) => kind === "repeated");
@@ -969,6 +975,32 @@ export async function sendLiveMessage(
       }
       if (entry.kind === "read") {
         const { result } = entry;
+        if (result.kind === "structured") {
+          if (result.data.status !== "ok") {
+            addExchange(call, result.data);
+            continue;
+          }
+          function citeReadOnly({ href, title }: { href: string; title: string }) {
+            const existing = sources.find((source) => source.href === href && source.title === title);
+            if (existing) return existing.reference;
+            const reference = `S${++sourceNumber}`;
+            sources.push({ href, title, reference, readOnly: true });
+            return reference;
+          }
+          const { provenance, records, groups, ...data } = result.data;
+          addExchange(call, {
+            ...data,
+            ...(provenance && { source: citeReadOnly(provenance) }),
+            ...(groups && { groups: groups.map(({ related, ...group }) => ({
+              ...group,
+              ...(related && { label: related.title, reference: citeReadOnly(related) }),
+            })) }),
+            ...(records && { records: records.map(({ href, ...row }) => ({
+              ...row, reference: citeReadOnly({ href, title: row.title }),
+            })) }),
+          });
+          continue;
+        }
         if (result.kind === "knowledge") {
           addExchange(call, {
             status: "ok",

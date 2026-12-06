@@ -69,6 +69,7 @@ export type AssistantSourceLink = {
   reference: string;
   title: string;
   href: string;
+  readOnly?: true;
   taskFiles?:
     | { mode: "attach" }
     | {

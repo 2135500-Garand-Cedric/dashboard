@@ -112,15 +112,19 @@ test(
     t.after(() => db.$disconnect());
     const fixture = await assistantFixture(db);
     const key = randomUUID();
+    const structuredKey = randomUUID();
+    const fixtureTitle = "Structured phase 2 HTTP fixture";
+    let memberId;
     const base = process.env.AUTH_TEST_URL || "http://localhost:3000";
     try {
       const owner = await fixture.createActor({ owner: true });
       const member = await fixture.createActor();
+      memberId = member.id;
       await db.assistantPolicy.update({
         where: { id: 1 },
         data: { pilotEnabled: true, paused: false, monthlyGlobalUsd: 5, monthlyUserUsd: 1, maxRequestUsd: "0.10" },
       });
-      function post(actor) {
+      function post(actor, body = { key, message: "Please stream this test reply." }) {
         return fetch(`${base}/api/assistant/live`, {
           method: "POST",
           headers: {
@@ -129,7 +133,7 @@ test(
             "content-type": "application/json",
             cookie: `next-auth.session-token=${actor.token}`,
           },
-          body: JSON.stringify({ key, message: "Please stream this test reply." }),
+          body: JSON.stringify(body),
         });
       }
       assert.equal((await post(member)).status, 403);
@@ -156,8 +160,23 @@ test(
       });
       assert.equal(request.attempts.length, 1);
       assert.equal(request.attempts[0].providerRequestId, "req_http_fixture");
+
+      await db.todo.create({ data: { userId: owner.id, title: fixtureTitle } });
+      await db.todo.create({ data: { userId: member.id, title: fixtureTitle } });
+      const aggregate = await post(owner, {
+        key: structuredKey, message: "Count the structured HTTP fixture tasks.",
+      });
+      assert.equal(aggregate.status, 200);
+      const aggregateEvents = (await aggregate.text()).trim().split("\n").map((line) => JSON.parse(line));
+      assert.deepEqual(aggregateEvents.filter(({ type }) => type === "progress").map(({ stage }) => stage),
+        ["generating", "tools", "generating"]);
+      const verified = aggregateEvents.at(-1).result;
+      assert.equal(verified.status, "SUCCEEDED");
+      assert.equal(verified.message, "You have 1 matching task [S1].");
+      assert.deepEqual(verified.sources, [{ reference: "S1", title: "tasks · 1 matching record", href: "/todos", readOnly: true }]);
     } finally {
-      await db.assistantRequest.deleteMany({ where: { userId: 1, requestKey: key } });
+      await db.assistantRequest.deleteMany({ where: { userId: 1, requestKey: { in: [key, structuredKey] } } });
+      await db.todo.deleteMany({ where: { title: fixtureTitle, userId: { in: memberId === undefined ? [1] : [1, memberId] } } });
       await fixture.cleanup();
     }
   },

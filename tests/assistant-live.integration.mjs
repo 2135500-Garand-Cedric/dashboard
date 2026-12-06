@@ -97,6 +97,9 @@ test(
             generation.tools.map(({ name }) => name),
             [
               "find_tasks",
+              "query_records",
+              "get_related_records",
+              "get_work_context",
               "propose_task_create",
               "propose_task_update",
               "propose_task_note",

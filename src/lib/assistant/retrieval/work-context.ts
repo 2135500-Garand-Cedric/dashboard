@@ -1,0 +1,177 @@
+import "server-only";
+import type { Prisma } from "@/generated/prisma";
+import { runAsActor } from "@/lib/accounts/context.mjs";
+import { AccessError, allowedFields } from "@/lib/accounts/policy";
+import { runInTimeZone } from "@/lib/time-zone-context";
+import { calendarDate, dateSortInstant, localToday } from "@/lib/work-management/dates";
+import { parseWorkQuery, workQueryWhere } from "@/lib/work-management/query";
+import { projectCounts } from "@/lib/work-management/project-server";
+import { weeklyPeriod, shiftDay } from "@/lib/weekly-report/period";
+import { workHistory } from "@/lib/weekly-report/work";
+import { calendarRecords, type AssistantReadAuthority } from "../read-tools";
+import { calendarAvailability } from "./calendar-availability";
+import { entities, type EntityName } from "./entity-registry";
+import { maxQueryPage, pageMetadata, parseStructuredQuery, queryNumber, queryRecords, recordView, type StructuredResult } from "./structured-query";
+
+export const contexts = {
+  agenda: "events",
+  available_slots: "events",
+  overdue_deadlines: "tasks",
+  upcoming_deadlines: "tasks",
+  project_summary: "projects",
+  weekly_work: "tasks",
+} as const satisfies Record<string, EntityName>;
+export type ContextName = keyof typeof contexts;
+
+type DB = Prisma.TransactionClient;
+export const contextKeys = ["kind", "from", "through", "projectId", "week", "page", "startTime", "endTime", "durationMinutes"] as const;
+
+export function contextArguments(value: unknown): Record<string, unknown> & { kind: ContextName } {
+  const input = allowedFields(value, contextKeys);
+  if (typeof input.kind !== "string" || !Object.hasOwn(contexts, input.kind))
+    throw new AccessError("Choose a supported work context.", 400);
+  const kind = input.kind as ContextName;
+  const contextFields: Record<ContextName, readonly string[]> = {
+    agenda: ["from", "through", "page"],
+    available_slots: ["from", "through", "page", "startTime", "endTime", "durationMinutes"],
+    overdue_deadlines: ["page"],
+    upcoming_deadlines: ["from", "through", "page"],
+    project_summary: ["projectId"],
+    weekly_work: ["week"],
+  };
+  if (contextKeys.some((key) => key !== "kind" && input[key] != null && !contextFields[kind].includes(key)))
+    throw new AccessError("Use only arguments supported by that work context.", 400);
+  return { ...input, kind };
+}
+
+async function deadlinePage(
+  db: DB,
+  where: Prisma.TodoWhereInput,
+  pageValue: unknown,
+  timeZone: string,
+  canReadProjects: boolean,
+) {
+  const page = queryNumber(pageValue, maxQueryPage, "page", 1);
+  const limit = 8;
+  const skip = (page - 1) * limit;
+  const select = {
+    id: true, title: true, status: true, priorityLevel: true, deadlineDate: true,
+    deadlineAt: true, ...(canReadProjects && { projectId: true }),
+  } as const;
+  const totalCount = await db.todo.count({ where });
+  const candidates = await Promise.all(
+    totalCount > skip ? [false, true].map((timed) => db.todo.findMany({
+      where: { AND: [where, { deadlineAt: timed ? { not: null } : null }] },
+      select,
+      // Each ordered partition only needs its prefix through this page.
+      orderBy: [timed ? { deadlineAt: "asc" } : { deadlineDate: "asc" }, { id: "asc" }],
+      take: skip + limit,
+    })) : [],
+  );
+  const byDate = new Map<string, number>();
+  const sorted = candidates.flat().map((row) => {
+    if (row.deadlineAt) return { row, time: row.deadlineAt.getTime() };
+    const day = row.deadlineDate!;
+    if (!byDate.has(day))
+      byDate.set(day, dateSortInstant({ date: day, at: null, timeZone: null }, "deadline", timeZone));
+    return { row, time: byDate.get(day)! };
+  }).sort((a, b) => a.time - b.time || a.row.id - b.row.id);
+  const fields = Object.keys(select).filter((key) => key !== "title" && key !== "id");
+  return {
+    status: "ok", entity: "tasks", totalCount,
+    ...pageMetadata(page, limit, totalCount > skip + limit),
+    records: sorted.slice(skip, skip + limit).map(({ row }) => recordView(entities.tasks, fields, row)),
+  } as const;
+}
+
+export async function workContext(
+  db: DB,
+  authority: AssistantReadAuthority,
+  input: ReturnType<typeof contextArguments>,
+  timeZone: string,
+  canReadTasks: boolean,
+  canReadProjects: boolean,
+): Promise<StructuredResult> {
+  const actor = authority.actor;
+  const now = new Date();
+  const today = localToday(now, timeZone);
+  if (input.kind === "available_slots")
+    return calendarAvailability(db, actor, input, timeZone, canReadTasks, today);
+  if (input.kind === "agenda") {
+    const from = calendarDate(input.from ?? today);
+    const through = calendarDate(input.through ?? from);
+    const result = await calendarRecords(db, actor, {
+      id: null, from, through, page: input.page,
+    }, timeZone, authority.enabledSources);
+    if (result.status !== "ok") return result;
+    return {
+      status: "ok",
+      entity: "agenda",
+      page: queryNumber(input.page, 313, "page", 1),
+      totalCount: result.totalCount,
+      hasMore: result.hasMore,
+      nextPage: result.nextPage,
+      summary: { from, through, timeZone, scope: "Calendar dashboard feed" },
+      records: result.records.map(({ id, title, href, kind, status, startLocal, endLocal, allDayStart, allDayEndExclusive }) => ({
+        id, title, href,
+        fields: {
+          kind: kind ?? null, status,
+          startLocal: startLocal ?? allDayStart ?? null,
+          endLocal: endLocal ?? allDayEndExclusive ?? null,
+          allDay: !!allDayStart,
+        },
+      })),
+      ...(result.records.length ? {} : { provenance: { title: "Calendar agenda", href: "/events" } }),
+    };
+  }
+  if (input.kind === "project_summary") {
+    const id = queryNumber(input.projectId, 2_147_483_647, "project ID");
+    const query = parseStructuredQuery({
+      entity: "projects", archive: "all", filters: [{ field: "id", op: "eq", value: id }],
+      select: ["status", "startDate", "targetDate", "objective", "summary"],
+    }, timeZone);
+    const result = await queryRecords(db, actor, query);
+    if (result.status !== "ok" || !result.records?.length) return { status: "unavailable" };
+    const counts = canReadTasks
+      ? await runAsActor(actor, () => runInTimeZone(timeZone, () => projectCounts(db, id)))
+      : null;
+    return { ...result, summary: counts ? { taskProgress: counts } : { taskProgress: null } };
+  }
+  if (input.kind === "weekly_work") {
+    const params = new URLSearchParams();
+    if (input.week != null) params.set("week", calendarDate(input.week));
+    const period = weeklyPeriod(params, timeZone, now);
+    const history = await runAsActor(actor, () => Promise.all(
+      (["completed", "reopened", "cancelled"] as const).map(async (section) => {
+        const result = await workHistory(db, period, section, 0, 0);
+        return [section, result.total] as const;
+      }),
+    ));
+    return {
+      status: "ok", entity: "weekly_work",
+      summary: { week: period.week, through: period.lastDay, timeZone, ...Object.fromEntries(history) },
+      provenance: { title: `Weekly work report · ${period.week}`, href: "/weekly-report" },
+    };
+  }
+
+  const params = new URLSearchParams();
+  if (input.kind === "overdue_deadlines") {
+    params.set("due", "overdue");
+  } else {
+    const from = calendarDate(input.from ?? today);
+    const through = calendarDate(input.through ?? shiftDay(from, 6));
+    const days = (Date.parse(through) - Date.parse(from)) / 86_400_000;
+    if (days < 0 || days > 30)
+      throw new AccessError("Choose an inclusive deadline range of at most 31 days.", 400);
+    params.set("due", "upcoming");
+    params.set("deadlineFrom", from);
+    params.set("deadlineTo", through);
+  }
+  const where = workQueryWhere(parseWorkQuery(params), actor.id, now, timeZone);
+  const result = await deadlinePage(db, where, input.page, timeZone, canReadProjects);
+  return {
+    ...result,
+    summary: { timeZone, kind: input.kind, from: params.get("deadlineFrom"), through: params.get("deadlineTo") },
+    provenance: { title: "Task deadlines", href: entities.tasks.href },
+  };
+}

@@ -5,7 +5,7 @@ const common = { provider: "openai", model: "gpt-6-luna" } as const;
 
 export const routineOpenAIProfile = {
   ...common,
-  maxInput: 12_000,
+  maxInput: 16_000,
   maxBilledInput: 32_000,
   maxOutput: 1024,
   historyTokens: 3500,

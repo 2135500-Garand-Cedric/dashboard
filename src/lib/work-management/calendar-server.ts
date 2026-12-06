@@ -431,6 +431,26 @@ export const calendarLayers = [
   "birthdays",
 ];
 
+export function calendarEventOverlap(
+  start: Date,
+  end: Date,
+  from: string,
+  through: string,
+): Prisma.EventWhereInput {
+  return {
+    OR: [
+      {
+        date: { lt: end },
+        OR: [
+          { endDate: { gt: start } },
+          { endDate: null, date: { gte: start } },
+        ],
+      },
+      { allDayStart: { lt: through }, allDayEnd: { gt: from } },
+    ],
+  };
+}
+
 export async function calendarFeed(params: URLSearchParams, snapshot?: DB) {
   const parseInstant = (key: string) => {
     const value = params.get(key) || "";
@@ -608,18 +628,7 @@ export async function calendarFeed(params: URLSearchParams, snapshot?: DB) {
                       ? "WORK_SESSION"
                       : { not: "WORK_SESSION" },
               },
-              {
-                OR: [
-                  {
-                    date: { lt: end },
-                    OR: [
-                      { endDate: { gt: start } },
-                      { endDate: null, date: { gte: start } },
-                    ],
-                  },
-                  { allDayStart: { lt: through }, allDayEnd: { gt: from } },
-                ],
-              },
+              calendarEventOverlap(start, end, from, through),
             ],
           },
           include: eventInclude,

@@ -165,6 +165,7 @@ export type AssistantReadResult =
       timeZone: string;
       records: SourceRecord[];
       hasMore: boolean;
+      totalCount?: number;
       nextPage?: number;
     }
   | { status: "invalid" | "unavailable" };
@@ -498,15 +499,27 @@ async function recordsFor(
   }));
 }
 
-async function calendarRecords(
+export async function calendarRecords(
   db: Prisma.TransactionClient,
   actor: Actor,
   args: unknown,
   timeZone: string,
+  enabledSources: readonly AssistantReadSource[],
 ): Promise<AssistantReadResult> {
   const lookup = calendarLookup(args, timeZone);
   const params = lookup.params;
+  const canReadTasks = enabledSources.includes("tasks") && actorCan("work.read", actor);
+  const canReadProjects = enabledSources.includes("projects") && actorCan("projects.read", actor);
   if (params) {
+    const layers = calendarLayers.filter((layer) =>
+      ["deadlines", "followups", "sessions"].includes(layer)
+        ? canReadTasks
+        : layer === "milestones" ? canReadProjects : true,
+    );
+    const requested = params.get("layers");
+    if (requested && !layers.includes(requested))
+      return { status: "ok", timeZone, records: [], totalCount: 0, hasMore: false };
+    if (!requested) params.set("layers", layers.join(","));
     const offset = (lookup.page - 1) * calendarPageSize;
     const { items } = await runAsActor(actor, () =>
       runInTimeZone(timeZone, () => calendarFeed(params, db)),
@@ -557,12 +570,12 @@ async function calendarRecords(
       status: "ok",
       timeZone,
       records,
+      totalCount: ordered.length,
       hasMore,
       ...(hasMore ? { nextPage: lookup.page + 1 } : {}),
     };
   }
   const { dates, times } = upcomingWindow(timeZone);
-  const canReadTasks = actorCan("work.read", actor);
   const rows = await preferUpcoming((upcoming) => db.event.findMany({
     where: {
       id: lookup.id,
@@ -616,6 +629,21 @@ async function calendarRecords(
   };
 }
 
+export async function readAuthorityIsCurrent(
+  db: Prisma.TransactionClient,
+  authority: AssistantReadAuthority,
+  capabilities: readonly Capability[],
+) {
+  const { actor, accessStamp, gateVersion } = authority;
+  const stamp = await assertWriteAccess(db, ["assistant.use", ...capabilities], actor);
+  if (stamp !== accessStamp) return false;
+  const policy = await db.assistantPolicy.findUnique({
+    where: { id: 1 },
+    select: { pilotEnabled: true, paused: true, gateVersion: true },
+  });
+  return !!policy?.pilotEnabled && !policy.paused && policy.gateVersion === gateVersion;
+}
+
 export async function executeAssistantReadTool(
   authority: AssistantReadAuthority,
   call: ProviderToolCall,
@@ -623,30 +651,16 @@ export async function executeAssistantReadTool(
   if (!isAssistantReadTool(call.name)) return { status: "unavailable" };
   const name = call.name;
   const { source, capability } = registry[name];
-  const { actor, accessStamp, enabledSources, gateVersion } = authority;
+  const { actor, enabledSources } = authority;
   if (!enabledSources.includes(source) || !actorCan(capability, actor))
     return { status: "unavailable" };
   try {
     return await prisma.$transaction(async (db) => {
-      const stamp = await assertWriteAccess(
-        db,
-        ["assistant.use", capability],
-        actor,
-      );
-      if (stamp !== accessStamp) return { status: "unavailable" };
-      const policy = await db.assistantPolicy.findUnique({
-        where: { id: 1 },
-        select: { pilotEnabled: true, paused: true, gateVersion: true },
-      });
-      if (
-        !policy?.pilotEnabled ||
-        policy.paused ||
-        policy.gateVersion !== gateVersion
-      )
+      if (!(await readAuthorityIsCurrent(db, authority, [capability])))
         return { status: "unavailable" };
       const timeZone = actor.timeZone || APP_TIME_ZONE;
       if (name === "find_calendar_events")
-        return calendarRecords(db, actor, call.arguments, timeZone);
+        return calendarRecords(db, actor, call.arguments, timeZone, enabledSources);
       const records = await recordsFor(
         db,
         name,
