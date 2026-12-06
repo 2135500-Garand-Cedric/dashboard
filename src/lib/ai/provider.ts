@@ -50,7 +50,7 @@ export type ProviderResult =
     })
   | {
       status: "failed";
-      reason: "failure" | "rate-limit";
+      reason: "failure" | "rate-limit" | "incomplete" | "output-limit";
       usage?: ProviderUsage;
     }
   | { status: "canceled" }

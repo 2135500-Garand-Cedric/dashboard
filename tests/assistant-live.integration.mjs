@@ -375,6 +375,40 @@ test(
       });
       assert.equal(invalidSearch.status, "FAILED");
 
+      const overLimit = input("Summarize my tasks in detail.");
+      let incompleteCalls = 0;
+      const incompleteProvider = {
+        async generate() {
+          incompleteCalls++;
+          return { status: "failed", reason: "output-limit", usage: tokenUsage };
+        },
+      };
+      const incomplete = await sendLiveMessage(actor, overLimit, signal, {
+        sources,
+        provider: incompleteProvider,
+      });
+      assert.equal(incomplete.status, "FAILED");
+      assert.equal(incomplete.retryable, true);
+      assert.match(incomplete.message, /output limit/);
+      assert.deepEqual(await liveRequest(actor, overLimit.key), incomplete);
+      assert.deepEqual(
+        await sendLiveMessage(actor, overLimit, signal, {
+          sources,
+          provider: incompleteProvider,
+        }),
+        incomplete,
+      );
+      assert.equal(incompleteCalls, 1);
+      const storedFailure = await db.assistantRequest.findUniqueOrThrow({
+        where: { userId_requestKey: { userId: actor.id, requestKey: overLimit.key } },
+        include: { attempts: true, proposals: true, liveTurn: true },
+      });
+      assert.equal(storedFailure.liveTurn, null);
+      assert.deepEqual(storedFailure.proposals, []);
+      assert.equal(storedFailure.attempts.length, 1);
+      assert.equal(storedFailure.attempts[0].outcomeCode, "output-limit");
+      assert.equal(storedFailure.attempts[0].outputTokens, tokenUsage.outputTokens);
+
       const before = { ...process.env };
       try {
         Object.assign(process.env, {

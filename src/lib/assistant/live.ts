@@ -121,6 +121,15 @@ const messages: Record<AssistantAttemptStatus, string> = {
   RECONCILED: "The reservation has been reconciled.",
 };
 
+function incompleteReplyMessage(outcome: string | null | undefined) {
+  switch (outcome) {
+    case "output-limit":
+      return "The reply reached its output limit. Try asking for a shorter answer or splitting the request.";
+    case "incomplete":
+      return "The model stopped before completing the reply. Try again or rephrase your request.";
+  }
+}
+
 function owner(actor: Actor) {
   if (!isAssistantOwner(actor))
     throw new AccessError("Live Chat is available to the owner only.");
@@ -189,6 +198,14 @@ async function existingView(
   request: AssistantRequest,
 ) {
   const status = requestStatus(request);
+  if (status === "FAILED") {
+    const attempt = await db.assistantAttempt.findFirst({
+      where: { userId: request.userId, requestId: request.id, status: "FAILED" },
+      orderBy: { number: "desc" },
+      select: { outcomeCode: true },
+    });
+    return view(status, incompleteReplyMessage(attempt?.outcomeCode));
+  }
   const turn =
     status === "SUCCEEDED"
       ? await db.assistantLiveTurn.findFirst({
@@ -544,6 +561,7 @@ async function finishParent(
   status: AssistantAttemptStatus,
   prompt: string,
   reply?: FinalReply,
+  failureMessage?: string,
 ) {
   const { id, userId } = reservation.request;
   await db.assistantAttempt.deleteMany({
@@ -558,7 +576,7 @@ async function finishParent(
         : {}),
     },
   });
-  if (status !== "SUCCEEDED" || !reply) return view(status);
+  if (status !== "SUCCEEDED" || !reply) return view(status, failureMessage);
   const now = new Date();
   await db.assistantLiveTurn.create({
     data: {
@@ -670,7 +688,10 @@ function finishRound(
     });
     if (status === "SUCCEEDED" && continueTools) return null;
     const finalStatus = uncertain && authorized ? "UNKNOWN" : status;
-    return finishParent(db, reservation, finalStatus, prompt, reply);
+    const failureMessage = finalStatus === "FAILED" && result.status === "failed"
+      ? incompleteReplyMessage(result.reason)
+      : undefined;
+    return finishParent(db, reservation, finalStatus, prompt, reply, failureMessage);
   });
 }
 

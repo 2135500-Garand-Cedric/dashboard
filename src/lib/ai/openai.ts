@@ -121,6 +121,15 @@ function readOutput(
   usage: ProviderUsage,
 ): ProviderResult {
   const failed = { status: "failed", reason: "failure", usage } as const;
+  if (response.status === "incomplete") {
+    return {
+      status: "failed",
+      reason: response.incomplete_details?.reason === "max_output_tokens"
+        ? "output-limit"
+        : "incomplete",
+      usage,
+    };
+  }
   if (response.status !== "completed" || !Array.isArray(response.output))
     return failed;
   const calls = response.output.filter(

@@ -223,6 +223,7 @@ test("incomplete output retains reported usage and ambiguous transport errors ar
   );
   const result = await incomplete.generate(input);
   assert.equal(result.status, "failed");
+  assert.equal(result.reason, "incomplete");
   assert.equal(result.usage.inputTokens, 240);
   assert.equal(result.usage.outputTokens, 80);
   const noUsage = createOpenAIProvider("mock-credential", async () =>
@@ -246,6 +247,26 @@ test("incomplete output retains reported usage and ambiguous transport errors ar
     status: "failed",
     reason: "rate-limit",
   });
+});
+
+test("the output limit is reported with its usage and without partial tool calls", async () => {
+  const provider = createOpenAIProvider("mock-credential", async () =>
+    mockResponse({
+      status: "incomplete",
+      incomplete_details: { reason: "max_output_tokens" },
+      output: [{
+        type: "function_call",
+        name: "find_tasks",
+        call_id: "call_partial",
+        arguments: '{"id":',
+      }],
+    }),
+  );
+  const result = await provider.generate(input);
+  assert.equal(result.status, "failed");
+  assert.equal(result.reason, "output-limit");
+  assert.equal(result.usage.outputTokens, 80);
+  assert.equal(result.toolCalls, undefined);
 });
 
 test("a standard SDK response exposes final text for server-verified citations", async () => {
