@@ -25,6 +25,7 @@ test(
       "work.read",
       "work.create",
       "work.update",
+      "work.delete",
       "people.read",
       "projects.read",
       "projects.create",
@@ -506,6 +507,62 @@ test(
         "FAILED",
       );
 
+      const blockedTask = await db.todo.create({
+        data: { userId: member.id, title: "Newsletter cancellation fixture" },
+      });
+      await db.todoDependency.create({
+        data: { dependentId: blockedTask.id, prerequisiteId: task.id },
+      });
+      const downstream = await db.todo.create({
+        data: { userId: member.id, title: "Downstream task", dependsOnId: blockedTask.id },
+      });
+      await db.todoDependency.create({
+        data: { dependentId: downstream.id, prerequisiteId: blockedTask.id },
+      });
+      const cancellation = await draft(member, "task-update", blockedTask.id, {
+        status: "CANCELLED",
+      });
+      const approveCancellation = (transition) => change(member, cancellation.id, {
+        action: "approve",
+        version: cancellation.version,
+        transition,
+      });
+      await assert.rejects(approveCancellation(), /This task is blocked/);
+      assert.equal(
+        (await list(member)).proposals.find(({ id }) => id === cancellation.id).status,
+        "PENDING",
+      );
+
+      const { transitionSnapshot } = modules.load("src/lib/work-management/graph.ts");
+      const reviewCancellation = () => modules.context.runAsActor(member, () =>
+        transitionSnapshot(db, blockedTask.id, "CANCELLED"),
+      );
+      const initialReview = await reviewCancellation();
+      assert.deepEqual(initialReview.dependents.map(({ id }) => id), [downstream.id]);
+      const decision = {
+        transitionToken: initialReview.token,
+        allowBlocked: true,
+        overrideReason: "The newsletter is no longer needed.",
+        unlinkDependents: true,
+      };
+      await db.todo.update({
+        where: { id: task.id },
+        data: { revision: { increment: 1 } },
+      });
+      await assert.rejects(approveCancellation(decision), /Review the current task and its relationships/);
+      const confirmed = { ...decision, transitionToken: (await reviewCancellation()).token };
+      await assert.rejects(approveCancellation({ ...confirmed, status: "DONE" }), { status: 400 });
+      assert.equal((await approveCancellation(confirmed)).status, "APPLIED");
+      assert.equal((await approveCancellation(confirmed)).status, "APPLIED");
+      const cancelled = await db.todo.findUniqueOrThrow({ where: { id: blockedTask.id } });
+      assert.equal(cancelled.status, "CANCELLED");
+      assert.equal(cancelled.revision, blockedTask.revision + 1);
+      assert.equal(await db.todoDependency.count({ where: { dependentId: blockedTask.id } }), 1);
+      assert.equal(await db.todoDependency.count({ where: { prerequisiteId: blockedTask.id } }), 0);
+      const unlinked = await db.todo.findUniqueOrThrow({ where: { id: downstream.id } });
+      assert.equal(unlinked.status, downstream.status);
+      assert.equal(unlinked.dependsOnId, null);
+
       const revoked = await draft(member, "task-update", task.id, {
         title: "Revoked change",
       });
@@ -589,6 +646,7 @@ test(
       await db.workAttachment.deleteMany({ where: { todoId: { in: ownerTasks } } });
       await db.subtask.deleteMany({ where: { todo: { userId: { in: userIds } } } });
       await db.todoAffectedContact.deleteMany({ where: { todo: { userId: { in: userIds } } } });
+      await db.todoDependency.deleteMany({ where: { dependent: { userId: { in: userIds } } } });
       await db.todo.deleteMany({
         where: {
           OR: [{ userId: { in: userIds } }, { id: { in: ownerTasks } }],

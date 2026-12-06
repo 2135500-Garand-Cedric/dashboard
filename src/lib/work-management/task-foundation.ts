@@ -2,6 +2,14 @@ import type { Todo } from "@/generated/prisma";
 import { WorkValidationError, workId, workText } from "./validation";
 import { WORK_STATUSES, WORK_PRIORITIES, WORK_KINDS, isClosed, legacyPriorityLevel } from "./types";
 
+export const TASK_TRANSITION_FIELDS = [
+  "transitionToken",
+  "allowBlocked",
+  "overrideReason",
+  "allowUnfinishedChildren",
+  "unlinkDependents",
+];
+
 export const TASK_FIELDS = [
   "knowledgeArticleId",
   "occasion",
@@ -31,10 +39,7 @@ export const TASK_FIELDS = [
   "affectedContactIds",
   "parentId",
   "parentRevision",
-  "transitionToken",
-  "allowBlocked",
-  "overrideReason",
-  "allowUnfinishedChildren",
+  ...TASK_TRANSITION_FIELDS,
 ];
 const optionalText = {
   system: 120,
@@ -119,7 +124,7 @@ export function parseTaskFields(body: Record<string, unknown>): TaskData {
   ] as const)
     if (body[key] !== undefined) data[key] = body[key] === null ? null : workId(body[key]);
   if (body.parentRevision !== undefined) workId(body.parentRevision);
-  for (const key of ["allowBlocked", "allowUnfinishedChildren"])
+  for (const key of ["allowBlocked", "allowUnfinishedChildren", "unlinkDependents"])
     if (body[key] !== undefined && typeof body[key] !== "boolean")
       throw new WorkValidationError("Confirm the reviewed transition explicitly.");
   if (body.overrideReason !== undefined)

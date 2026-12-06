@@ -31,9 +31,10 @@ import {
   type WorkQuery,
 } from "./query";
 import { blockingDependencyWhere } from "./planning-rules";
-import { taskReference, isClosed } from "./types";
+import { taskReference, isClosed, needsTaskTransitionReview } from "./types";
 import {
   TASK_FIELDS,
+  TASK_TRANSITION_FIELDS,
   parseTaskFields,
   lifecycleData,
   taskChanges,
@@ -47,6 +48,7 @@ import {
   graphStub,
   graphStats,
   addDependency,
+  removeDependency,
   legacyDependencyWrite,
   setParent,
   validateTransition,
@@ -599,12 +601,7 @@ export async function createTodo(value: unknown, command: WorkCommand) {
     throw new WorkValidationError(
       "Create the task first, then close or archive it explicitly.",
     );
-  if (
-    body.transitionToken !== undefined ||
-    body.allowBlocked !== undefined ||
-    body.overrideReason !== undefined ||
-    body.allowUnfinishedChildren !== undefined
-  )
+  if (TASK_TRANSITION_FIELDS.some((key) => body[key] !== undefined))
     throw new WorkValidationError(
       "Create the task first, then review starting or closing it explicitly.",
     );
@@ -738,17 +735,14 @@ export async function patchTodoInTransaction(
   if (body.parentId !== undefined || body.parentRevision !== undefined)
     throw new WorkValidationError("Use Relationships to change a task parent.");
   if (
-    [
-      "transitionToken",
-      "allowBlocked",
-      "overrideReason",
-      "allowUnfinishedChildren",
-    ].some((key) => body[key] !== undefined) &&
-    !["IN_PROGRESS", "DONE", "CANCELLED"].includes(String(body.status))
+    TASK_TRANSITION_FIELDS.some((key) => body[key] !== undefined) &&
+    !needsTaskTransitionReview(body.status)
   )
     throw new WorkValidationError(
       "Transition decisions apply only when starting or closing the task.",
     );
+  if (body.unlinkDependents !== undefined && parsed.status !== "CANCELLED")
+    throw new WorkValidationError("Unlink dependent tasks when cancelling this task.");
   const row = await todoRow(db, id);
   version(row, command);
   if (body.priority === null && row.priorityLevel === "URGENT")
@@ -765,10 +759,13 @@ export async function patchTodoInTransaction(
     delete data.dependsOnId;
   }
   const review =
-    body.status !== undefined &&
-    ["IN_PROGRESS", "DONE", "CANCELLED"].includes(status)
+    parsed.status !== undefined && needsTaskTransitionReview(status)
       ? await validateTransition(db, id, status, body)
       : null;
+  if (review && body.unlinkDependents === true) {
+    for (const dependent of review.dependents)
+      await removeDependency(db, dependent.id, id, { bumpPrerequisite: false });
+  }
   if (!isClosed(row.status) && isClosed(status)) await retireFollowUps(db, id);
   await replaceAffected(db, id, body);
   const updated = await db.todo.update({

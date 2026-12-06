@@ -40,3 +40,32 @@ test("hierarchy traverses deep chains and rejects self, missing parents and deep
   assert.throws(() => graph.assertParentChange(1, 1, rows), /cycle/);
   assert.throws(() => graph.assertParentChange(1, 13000, rows), /owner/);
 });
+
+test("cancellation requires a current review to unlink dependent tasks", async () => {
+  const task = { id: 1, title: "Newsletter", userId: 1, revision: 1, status: "TODO", parentId: null, archivedAt: null };
+  let dependentLinks = [{ dependent: { ...task, id: 2, title: "Dashboard" }, legacyReviewReason: null }];
+  const db = {
+    todo: {
+      findFirst: async () => task,
+      findMany: async () => [task],
+      findUniqueOrThrow: async () => ({ workaround: null }),
+    },
+    todoDependency: {
+      findMany: async ({ where }) => {
+        if (where.prerequisiteId === undefined) return [];
+        assert.deepEqual(where, { prerequisiteId: task.id, dependent: { userId: 1 } });
+        return dependentLinks;
+      },
+    },
+    event: { findMany: async () => [] },
+  };
+  const snapshot = await graph.transitionSnapshot(db, task.id, "CANCELLED");
+  assert.deepEqual(snapshot.dependents.map(({ id }) => id), [2]);
+  const decision = { unlinkDependents: true, transitionToken: snapshot.token };
+  await assert.rejects(graph.validateTransition(db, task.id, "CANCELLED", { unlinkDependents: true }), graph.TaskTransitionReviewError);
+  await graph.validateTransition(db, task.id, "CANCELLED", decision);
+  dependentLinks = [...dependentLinks, { dependent: { ...task, id: 3 }, legacyReviewReason: null }];
+  await assert.rejects(graph.validateTransition(db, task.id, "CANCELLED", decision), graph.TaskTransitionReviewError);
+  const refreshed = await graph.validateTransition(db, task.id, "CANCELLED", {});
+  assert.deepEqual(refreshed.dependents.map(({ id }) => id), [2, 3]);
+});

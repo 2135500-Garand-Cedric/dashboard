@@ -10,14 +10,15 @@ import { OWNER_DATABASE_USER_ID } from "@/lib/owner-policy";
 // Every converted handler executes inside this context; no mutable global user ID.
 export async function moduleRequest<T>(
   request: Request,
-  capability: Capability,
+  capability: Capability | readonly Capability[],
   action: () => Promise<T>,
 ): Promise<T | Response> {
   const headers = { "Cache-Control": "private, no-store" };
   try {
     const actor = await getActor();
     if (!actor) throw new AccessError("Sign in to continue.", 401);
-    if (!hasPermission(actor, capability))
+    const required = typeof capability === "string" ? [capability] : capability;
+    if (!required.every((grant) => hasPermission(actor, grant)))
       throw new AccessError("You do not have access to this operation.");
     const execute = () =>
       runAsActor(actor, () =>
@@ -52,12 +53,13 @@ export async function moduleRequest<T>(
         });
         if (!session)
           throw new AccessError("Your session is no longer available.", 401);
+        const grants = effectivePermissions(session.user.accessRole);
         if (
           !(
             session.user.id === OWNER_DATABASE_USER_ID &&
             session.user.role === "OWNER"
           ) &&
-          !effectivePermissions(session.user.accessRole).includes(capability)
+          !required.every((grant) => grants.includes(grant))
         )
           throw new AccessError(
             "Your access changed. Reload before continuing.",

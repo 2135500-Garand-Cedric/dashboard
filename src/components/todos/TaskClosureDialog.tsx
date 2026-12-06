@@ -1,18 +1,21 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { useCapability } from "@/context/AccessContext";
 import { workRead } from "@/lib/work-management/client";
 import { STATUS_LABELS, type TransitionReview, type WorkTodo } from "@/lib/work-management/types";
 export default function TaskClosureDialog({
   task,
   status,
+  showClosureDetails = true,
   busy,
   error,
   onCancel,
   onConfirm,
 }: {
-  task: WorkTodo;
+  task: Pick<WorkTodo, "id" | "title">;
   status: "IN_PROGRESS" | "DONE" | "CANCELLED";
+  showClosureDetails?: boolean;
   busy: boolean;
   error?: string;
   onCancel: () => void;
@@ -20,6 +23,7 @@ export default function TaskClosureDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null),
     titleId = useId();
+  const canUnlink = useCapability("work.delete");
   const [mode, setMode] = useState("OUTCOME_ACHIEVED"),
     [summary, setSummary] = useState("");
   const [accepted, setAccepted] = useState(false);
@@ -28,6 +32,7 @@ export default function TaskClosureDialog({
     [reload, setReload] = useState(0);
   const [blockedAccepted, setBlockedAccepted] = useState(false),
     [childrenAccepted, setChildrenAccepted] = useState(false),
+    [unlinkDependents, setUnlinkDependents] = useState(false),
     [reason, setReason] = useState("");
   useEffect(() => {
     let active = true;
@@ -35,6 +40,7 @@ export default function TaskClosureDialog({
     setReviewError("");
     setBlockedAccepted(false);
     setChildrenAccepted(false);
+    setUnlinkDependents(false);
     setAccepted(false);
     void workRead<TransitionReview>(`/api/todos/${task.id}/transition?status=${status}`)
       .then((value) => {
@@ -53,6 +59,8 @@ export default function TaskClosureDialog({
     dialog?.showModal();
     return () => dialog?.close();
   }, []);
+  const dependents = status === "CANCELLED" ? review?.dependents ?? [] : [];
+  const showUnlinkOption = canUnlink && dependents.length > 0;
   return (
     <dialog
       ref={ref}
@@ -136,8 +144,9 @@ export default function TaskClosureDialog({
                 ? { allowBlocked: blockedAccepted, overrideReason: reason }
                 : {}),
               ...(review.unfinishedChildCount ? { allowUnfinishedChildren: childrenAccepted } : {}),
-              ...(status === "IN_PROGRESS" ? {} : { completionSummary: summary || null }),
-              ...(status === "DONE"
+              ...(showUnlinkOption && unlinkDependents ? { unlinkDependents: true } : {}),
+              ...(showClosureDetails && status !== "IN_PROGRESS" ? { completionSummary: summary || null } : {}),
+              ...(showClosureDetails && status === "DONE"
                 ? {
                     closureMode: mode,
                     acceptWorkaround: mode === "ACCEPTED_WORKAROUND" && accepted,
@@ -225,7 +234,28 @@ export default function TaskClosureDialog({
             </label>
           </section>
         )}
-        {status === "DONE" && (
+        {showUnlinkOption && (
+          <section className="space-y-2 rounded-lg border border-card-border p-3 text-sm">
+            <label className="flex items-start gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={unlinkDependents}
+                disabled={busy}
+                onChange={(event) => setUnlinkDependents(event.target.checked)}
+              />
+              Unlink tasks blocked by this task
+            </label>
+            <ul aria-label="Tasks blocked by this task" className="max-h-36 space-y-1 overflow-y-auto">
+              {dependents.map((task) => (
+                <li key={task.id} className="break-words">
+                  {task.reference} · {task.title}
+                </li>
+              ))}
+            </ul>
+            <p>Remove this task as a prerequisite. Each listed task keeps its current status.</p>
+          </section>
+        )}
+        {showClosureDetails && status === "DONE" && (
           <label className="block text-sm">
             Completion outcome
             <select
@@ -245,7 +275,7 @@ export default function TaskClosureDialog({
             </select>
           </label>
         )}
-        {status !== "IN_PROGRESS" && (
+        {showClosureDetails && status !== "IN_PROGRESS" && (
           <label className="block text-sm">
             {mode === "ACCEPTED_WORKAROUND"
               ? "Completion explanation (required)"
@@ -261,7 +291,7 @@ export default function TaskClosureDialog({
             />
           </label>
         )}
-        {status === "DONE" && mode === "ACCEPTED_WORKAROUND" && (
+        {showClosureDetails && status === "DONE" && mode === "ACCEPTED_WORKAROUND" && (
           <>
             <p className="whitespace-pre-wrap text-sm">{review?.workaround}</p>
             <label className="flex items-start gap-2 text-sm">

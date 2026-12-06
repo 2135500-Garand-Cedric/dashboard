@@ -1,4 +1,4 @@
-# Stock market overview
+# Stock market overview and newsletter
 
 Status: proposal only. No application code or database changes are included.
 Provider documentation reviewed November 24, 2026; prices, coverage and terms must
@@ -10,6 +10,11 @@ Yes. A separate **Markets** page could answer “How are markets doing today?”
 few seconds without turning the dashboard into a trading platform. It would be
 particularly useful for following Canadian and US markets alongside the existing
 personal finance module.
+
+An **AI Stock Market Newsletter** would email the owner the best and worst
+performing stocks in the S&P 500 and the chosen Nasdaq universe, alongside
+economic and political news. The page and newsletter can share server-side data
+fetching where provider terms allow both uses.
 
 My recommendation is a modest first version: major indexes, five notable gainers
 and five losers, and one or two market news headlines. Avoid an enormous ticker
@@ -67,6 +72,50 @@ If no suitable articles were published today, show recent articles with their
 actual dates or an empty state. Never manufacture a daily headline. No AI is
 needed: an API/feed and deterministic selection are enough.
 
+## What the newsletter would include
+
+### Best and worst performers
+
+Rank stocks separately for each universe and lookback period: **1W, 1M, 3M, 6M
+and 1Y**. Use S&P 500 constituents for the first universe. Confirm whether Nasdaq
+means Nasdaq-100 constituents or a broader Nasdaq universe before selecting a
+provider. Start provider evaluation with the Nasdaq-100 and name the selected
+universe explicitly in every edition.
+
+Calculate returns using the latest completed US trading session's adjusted close
+and the adjusted close on or before each calendar lookback date. Use the latest
+available constituent snapshot and state its date. Exclude stocks with
+insufficient history for a given period and show how many stocks qualified.
+Each list should show company, ticker and signed percentage return, with the
+market date, comparison dates and source. Confirm the number of stocks per list
+with the newsletter layout.
+
+### Economic and political news
+
+Select recent economic and political stories relevant to the markets from a
+permitted news API. Include the publisher, publication time and original link.
+Deduplicate coverage and label unavailable news. Keep any explanation of stock
+moves tied to what the sources establish.
+
+### OpenAI GPT generation and email delivery
+
+- Calculate the rankings in application code. Send the OpenAI Responses API the
+  ranked results, dates, coverage and permitted news fields. Use a configurable
+  GPT model through the server-side OpenAI integration. Keep private dashboard
+  data and the owner's email address out of the API request.
+- Approve a sample edition for the desired subject, section order, length and
+  number of stocks per list. Have GPT draft the newsletter to that format. Render
+  figures and links from the verified inputs, and validate the draft before
+  queuing it. Hold the edition if generation or validation fails.
+- Send to the owner's configured inbox through the existing notification worker
+  and shared email outbox. Confirm the cadence and send time in the dashboard
+  timezone. Use one delivery key per edition to avoid duplicate sends on retries
+  or NAS restarts. [Email operations](../implemented/EMAIL_MAINTENANCE.md)
+- Run the scheduled job on the existing NAS deployment. Keep provider credentials
+  in server-side configuration. Verify generation and delivery with an owner
+  preview and test email before enabling the schedule.
+  [NAS deployment](../implemented/deployment.md)
+
 ## Data sources and cost
 
 ### Option A: free embedded market widgets
@@ -103,6 +152,12 @@ two headlines. However, broad index coverage, especially Canada, must be verifie
 individually. Never substitute undocumented scraping of a financial website as
 the production data source.
 
+The newsletter needs a market-data API with constituent lists and enough
+adjusted daily price history and request capacity to rank both universes across
+all five lookbacks. Check coverage, history, quotas, cost and permissions for
+caching, sending inputs to OpenAI and emailing derived rankings. A daily movers
+endpoint alone cannot supply the multi-period rankings.
+
 ### Where the news could come from
 
 - **TradingView news widget:** lowest integration effort if its available layout
@@ -122,6 +177,10 @@ several. Show source attribution and the original link. Alpha Vantage also lists
 news/sentiment functionality, but do not assume it has the same free availability
 as end-of-day movers.
 
+Evaluate economics and politics coverage specifically for the newsletter.
+Verify permissions for sending the selected news fields to OpenAI, summarizing
+them and including the resulting copy in the email.
+
 ## Recommended implementation in this repository
 
 Create a protected `/markets` page with a Markets sidebar entry, separate from
@@ -129,10 +188,11 @@ the finance tabs. Reuse the existing Tailwind styles, Heroicons, owner-only page
 and API guards, and dashboard timezone. Recharts is already installed if licensed
 historical data later makes a small trend chart useful.
 
-No additional container or brokerage connection is needed. Widgets run in the
-page; custom integrations run through server-only Next.js services. API keys belong
-in server environment variables, never client code or `NEXT_PUBLIC_` variables.
-Do not send private financial records to a market-data provider.
+Widgets run in the page, custom integrations run through server-only Next.js
+services, and the existing worker handles newsletter scheduling and delivery.
+API keys belong in server environment variables, never client code or
+`NEXT_PUBLIC_` variables. Do not send private financial records to a market-data
+provider.
 
 For an API implementation, normalize provider responses into index quotes, stock
 movers and news items. Keep instrument identifiers, exchange/session, currency,
@@ -181,7 +241,16 @@ and market coverage where the user can see them, not buried in settings.
 4. Verify mobile/PWA layout, navigation cleanup, stale/closed-market states, quota
    exhaustion, provider failure, duplicate headlines and missing symbols.
 
-My preference is to start free, accept clearly labelled delays or daily data, and
-only consider paying after using the page reveals a specific coverage or freshness
-gap. Do not add trading, holdings, AI summaries, push alerts or forecasting as part
-of this initial idea.
+Start the Markets page with free data and clearly label delays or daily snapshots.
+Keep trading, holdings, push alerts and forecasting out of the initial scope.
+
+### Newsletter checklist
+
+- [ ] Choose and test a stock market API for constituent coverage and all five
+  return periods.
+- [ ] Choose and test an API for economic and political news.
+- [ ] Calculate the rankings and pass the rankings and selected news to the
+  OpenAI GPT API.
+- [ ] Approve the newsletter format and verify GPT-generated editions against it.
+- [ ] Send a test edition to the owner's inbox and verify retry deduplication.
+- [ ] Deploy the job on the NAS and enable the agreed email schedule.

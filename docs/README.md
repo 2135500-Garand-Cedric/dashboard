@@ -35,7 +35,7 @@ before using historical instructions.
 | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | [Dashboard improvement ideas](planned/DASHBOARD_IMPROVEMENT_IDEAS.md)              | Recoverable drafts remain a proposal; ideas 1 and 3–5 have implementation references                             |
 | [Work hours tracking](planned/WORK_HOURS_PLAN.md)                                  | Manual hours, a work timer with editable end times, and totals and history by company                            |
-| [Stock market overview](planned/STOCK_MARKET_PLAN.md)                              | Major indexes, notable stock movers and one or two market news items; free and paid data options                 |
+| [Stock market overview and newsletter](planned/STOCK_MARKET_PLAN.md)               | Market dashboard and GPT-drafted email with multi-period stock rankings and economic and political news          |
 | [Integrated AI assistant](planned/AI_ASSISTANT_PLAN.md)                            | Ten standalone phases; approved actions, per-user access, usage/budgets, free CI and manual paid evaluations    |
 | [Evening audio briefing](planned/EVENING_BRIEFING_PLAN.md)                         | Short spoken preview of tomorrow's events, deadlines, and tasks; depends on the AI assistant foundation          |
 | [Contextual Japanese listening](planned/JAPANESE_LISTENING_CONTEXT_PLAN.md)        | Explicit readings, short example sentences, and gradually accepted AI suggestions using the assistant foundation |

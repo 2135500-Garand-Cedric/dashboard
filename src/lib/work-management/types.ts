@@ -47,6 +47,9 @@ export function taskReference(id: number): string {
 export function isClosed(status: string): boolean {
   return status === "DONE" || status === "CANCELLED";
 }
+export function needsTaskTransitionReview(status: unknown): status is "IN_PROGRESS" | "DONE" | "CANCELLED" {
+  return status === "IN_PROGRESS" || status === "DONE" || status === "CANCELLED";
+}
 export function legacyPriorityLevel(value: number | null | undefined): WorkPriority | null {
   return value === 1
     ? "LOW"
@@ -233,6 +236,7 @@ export interface TransitionReview {
   blockers: GraphTaskStub[];
   unfinishedChildCount: number;
   unfinishedChildren: GraphTaskStub[];
+  dependents: GraphTaskStub[];
   descendantCount: number;
 }
 export interface RelationshipResults {

@@ -7,7 +7,8 @@ import {
   primaryButton,
   secondaryButton,
 } from "@/components/finance/shared";
-import { WORK_PRIORITIES, WORK_STATUSES } from "@/lib/work-management/types";
+import TaskClosureDialog from "@/components/todos/TaskClosureDialog";
+import { needsTaskTransitionReview, WORK_PRIORITIES, WORK_STATUSES } from "@/lib/work-management/types";
 import type {
   AssistantChatProposal,
   AssistantProposalKind,
@@ -167,7 +168,13 @@ function ProposalCard({
   const [draft, setDraft] = useState<AssistantProposalValues>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [reviewingTransition, setReviewingTransition] = useState(false);
   const actionable = row.status === "PENDING" || row.status === "UNKNOWN";
+  const proposedStatus = row.values.status;
+  const transitionStatus = needsTaskTransitionReview(proposedStatus) ? proposedStatus : null;
+  const taskId = row.kind === "task-update" && transitionStatus
+    ? /^\/todos\/([1-9]\d*)$/.exec(row.target?.href ?? "")?.[1]
+    : undefined;
   const knowledge =
     row.kind === "knowledge-create" || row.kind === "knowledge-update";
   const knowledgeEditor =
@@ -175,7 +182,10 @@ function ProposalCard({
       ? `${row.target.href}/edit?assistantProposal=${row.id}`
       : `/knowledge/new?assistantProposal=${row.id}`;
 
-  async function submit(action: "approve" | "reject" | "edit") {
+  async function submit(
+    action: "approve" | "reject" | "edit",
+    transition?: Record<string, unknown>,
+  ) {
     if (busy) return;
     setBusy(true);
     setError(undefined);
@@ -188,11 +198,13 @@ function ProposalCard({
             action,
             version: row.version,
             ...(action === "edit" ? { values: draft } : {}),
+            ...(transition ? { transition } : {}),
           }),
         },
       );
       update(next);
       setDraft(undefined);
+      setReviewingTransition(false);
     } catch (failure) {
       setError(
         failure instanceof Error
@@ -424,7 +436,14 @@ function ProposalCard({
                   type="button"
                   className={primaryButton}
                   disabled={busy}
-                  onClick={() => void submit("approve")}
+                  onClick={() => {
+                    if (taskId) {
+                      setError(undefined);
+                      setReviewingTransition(true);
+                    } else {
+                      void submit("approve");
+                    }
+                  }}
                 >
                   {row.status === "UNKNOWN"
                     ? "Verify and retry approval"
@@ -475,6 +494,34 @@ function ProposalCard({
                   ? "Open saved project"
                   : "Open saved task"}
         </Link>
+      )}
+      {actionable && reviewingTransition && taskId && row.target && transitionStatus && (
+        <TaskClosureDialog
+          task={{ id: Number(taskId), title: row.target.title }}
+          status={transitionStatus}
+          showClosureDetails={false}
+          busy={busy}
+          error={error}
+          onCancel={() => {
+            setReviewingTransition(false);
+            setError(undefined);
+          }}
+          onConfirm={async ({
+            transitionToken,
+            allowBlocked,
+            overrideReason,
+            allowUnfinishedChildren,
+            unlinkDependents,
+          }) => {
+            await submit("approve", {
+              transitionToken,
+              allowBlocked,
+              overrideReason,
+              allowUnfinishedChildren,
+              unlinkDependents,
+            });
+          }}
+        />
       )}
     </article>
   );

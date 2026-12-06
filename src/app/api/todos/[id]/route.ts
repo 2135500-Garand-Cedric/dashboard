@@ -23,11 +23,15 @@ export async function GET(request: Request, context: Context) {
 export async function PATCH(request: Request, context: Context) {
   const denied = await requirePermission("work.update", request);
   if (denied) return denied;
-  return moduleRequest(request, "work.update", async () => {
+  const body = await request.json().catch(() => null);
+  const required = body?.unlinkDependents === true
+    ? (["work.update", "work.delete"] as const)
+    : "work.update";
+  return moduleRequest(request, required, async () => {
     return workResponse(async () =>
       patchTodo(
         workId((await context.params).id),
-        await request.json(),
+        body,
         workCommand(request),
       ),
     );

@@ -4,7 +4,7 @@ import type { Prisma } from "@/generated/prisma";
 
 import { appendTaskActivity } from "./activity-server";
 import { WorkValidationError } from "./validation";
-import { isClosed, taskReference } from "./types";
+import { isClosed, needsTaskTransitionReview, taskReference } from "./types";
 type DB = Prisma.TransactionClient;
 const owner = () => currentUserId();
 export const taskStubSelect = {
@@ -225,7 +225,7 @@ export async function removeDependency(
   db: DB,
   dependentId: number,
   prerequisiteId: number,
-  options: { bumpDependent?: boolean } = {},
+  options: { bumpDependent?: boolean; bumpPrerequisite?: boolean } = {},
 ) {
   const dependent = await ownedGraphTask(db, dependentId);
   const edge = await db.todoDependency.findUnique({
@@ -251,7 +251,7 @@ export async function removeDependency(
     },
   });
   if (edge.prerequisite.userId === owner()) {
-    await touch(db, prerequisiteId);
+    if (options.bumpPrerequisite !== false) await touch(db, prerequisiteId);
     await appendTaskActivity(db, prerequisiteId, "BLOCKS_REMOVED", {
       blocks: { before: graphStub(dependent), after: null },
     });
@@ -492,10 +492,10 @@ export async function graphStats(db: DB, ids: number[]) {
   return result;
 }
 export async function transitionSnapshot(db: DB, id: number, status: string) {
-  if (!["IN_PROGRESS", "DONE", "CANCELLED"].includes(status))
+  if (!needsTaskTransitionReview(status))
     throw new WorkValidationError("Choose a valid start or closure action.");
   const task = await ownedGraphTask(db, id);
-  const [tasks, dependencies, detail, futureSessions] = await Promise.all([
+  const [tasks, dependencies, detail, futureSessions, dependentLinks] = await Promise.all([
     db.todo.findMany({ where: { userId: owner() }, select: taskStubSelect }),
     db.todoDependency.findMany({
       where: { dependentId: id },
@@ -519,6 +519,13 @@ export async function transitionSnapshot(db: DB, id: number, status: string) {
       },
       orderBy: { id: "asc" },
     }),
+    status === "CANCELLED"
+      ? db.todoDependency.findMany({
+          where: { prerequisiteId: id, dependent: { userId: owner() } },
+          orderBy: { dependentId: "asc" },
+          select: { dependent: { select: taskStubSelect }, legacyReviewReason: true },
+        })
+      : [],
   ]);
   const children = descendants(id, tasks).sort((a, b) => a.id - b.id);
   const blocking = dependencies.filter(
@@ -555,6 +562,13 @@ export async function transitionSnapshot(db: DB, id: number, status: string) {
       child.status,
       child.archivedAt,
     ]),
+    ...(dependentLinks.length ? {
+      dependents: dependentLinks.map(({ dependent, legacyReviewReason }) => [
+        dependent.id,
+        dependent.revision,
+        legacyReviewReason,
+      ]),
+    } : {}),
   };
   return {
     taskTitle: task.title,
@@ -575,6 +589,7 @@ export async function transitionSnapshot(db: DB, id: number, status: string) {
     })),
     unfinishedChildCount: unfinished.length,
     unfinishedChildren: unfinished.slice(0, 20).map(graphStub),
+    dependents: dependentLinks.map(({ dependent }) => graphStub(dependent)),
     descendantCount: children.length,
     decision: {
       blockers: blocking.map((edge) => ({
@@ -597,6 +612,12 @@ export async function transitionSnapshot(db: DB, id: number, status: string) {
     },
   };
 }
+export class TaskTransitionReviewError extends WorkValidationError {
+  constructor(message: string) {
+    super(message, 409);
+  }
+}
+
 export async function validateTransition(
   db: DB,
   id: number,
@@ -605,12 +626,11 @@ export async function validateTransition(
 ) {
   const snapshot = await transitionSnapshot(db, id, status);
   if (
-    body.transitionToken !== undefined &&
+    (body.transitionToken !== undefined || body.unlinkDependents === true) &&
     body.transitionToken !== snapshot.token
   )
-    throw new WorkValidationError(
-      "The task, prerequisites or child tasks changed. Review this action again before confirming.",
-      409,
+    throw new TaskTransitionReviewError(
+      "Review the current task and its relationships before confirming this action.",
     );
   if (
     snapshot.blockingCount &&
@@ -618,18 +638,16 @@ export async function validateTransition(
       !String(body.overrideReason ?? "").trim() ||
       body.transitionToken !== snapshot.token)
   )
-    throw new WorkValidationError(
+    throw new TaskTransitionReviewError(
       "This task is blocked. Review its current prerequisites and explicitly confirm an override with a reason before starting or closing it.",
-      409,
     );
   if (
     snapshot.unfinishedChildCount &&
     (body.allowUnfinishedChildren !== true ||
       body.transitionToken !== snapshot.token)
   )
-    throw new WorkValidationError(
+    throw new TaskTransitionReviewError(
       "This task has unfinished child tasks. Review and explicitly confirm closing the parent without completing its children.",
-      409,
     );
   return snapshot;
 }

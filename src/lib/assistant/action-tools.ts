@@ -107,7 +107,7 @@ const definitions = {
     kinds: ["task-update"],
     source: "tasks",
     description:
-      "Draft changes to a uniquely identified task. Resolve the target through a lookup first. Null leaves a field unchanged; an empty string clears the description.",
+      "Draft changes to a uniquely identified task. Resolve the target through a lookup first. Null leaves a field unchanged; an empty string clears the description. When drafting a cancellation, tell the user they can choose to unlink dependent tasks during approval if that option is available.",
     properties: { target: { type: "string" }, ...taskFields },
   },
   propose_task_note: {

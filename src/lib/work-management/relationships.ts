@@ -92,6 +92,7 @@ export async function readTransition(id: number, params: URLSearchParams) {
         blockers: snapshot.blockers,
         unfinishedChildCount: snapshot.unfinishedChildCount,
         unfinishedChildren: snapshot.unfinishedChildren,
+        dependents: snapshot.dependents,
         descendantCount: snapshot.descendantCount,
       };
     },

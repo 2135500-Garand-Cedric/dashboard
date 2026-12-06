@@ -174,6 +174,47 @@ test(
         },
       );
       await t.test(
+        "cancelling can unlink reviewed dependent tasks while preserving their other prerequisites",
+        async () => {
+          const cancelled = await create();
+          const first = await create();
+          const second = await create();
+          const otherPrerequisite = await create();
+          await link(first, cancelled);
+          await link(first, otherPrerequisite);
+          await link(second, cancelled);
+
+          const body = { status: "CANCELLED", unlinkDependents: true };
+          await reject(patch(cancelled, body));
+          await reject(patch(cancelled, { ...body, status: "DONE" }), 400);
+          const initial = await review(cancelled, "CANCELLED");
+          assert.deepEqual(initial.dependents.map(({ id }) => id), [first.id, second.id]);
+
+          await patch(second, { status: "WAITING" });
+          await reject(patch(cancelled, { ...body, transitionToken: initial.token }));
+          assert.equal((await fresh(cancelled)).dependentCount, 2);
+          assert.equal((await fresh(cancelled)).status, "NEW");
+
+          const current = await review(cancelled, "CANCELLED");
+          const key = command(await fresh(cancelled));
+          const request = { ...body, transitionToken: current.token };
+          const result = await api.patchTodo(cancelled.id, request, key);
+          assert.deepEqual(await api.patchTodo(cancelled.id, request, key), result);
+          assert.equal(result.status, "CANCELLED");
+          assert.equal(result.dependentCount, 0);
+          assert.equal(result.revision, current.taskRevision + 1);
+          assert.equal((await fresh(first)).dependsOnId, otherPrerequisite.id);
+          assert.equal((await fresh(first)).blockingCount, 1);
+          const unblocked = await fresh(second);
+          assert.equal(unblocked.status, "WAITING");
+          assert.equal(unblocked.dependsOnId, null);
+          assert.equal(unblocked.blockingCount, 0);
+          assert.equal(await db.workActivity.count({
+            where: { todoId: cancelled.id, action: "BLOCKS_REMOVED" },
+          }), 2);
+        },
+      );
+      await t.test(
         "dependency duplicates, deep/reverse cycles, concurrent opposite edges and related canonical pair",
         async () => {
           const a = await create(),

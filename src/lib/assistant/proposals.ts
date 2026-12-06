@@ -24,7 +24,9 @@ import { createNote as createTaskNote } from "@/lib/work-management/supporting";
 import { createNote as createNotepadNote } from "@/lib/notepad/server";
 import { noteText } from "@/lib/notepad/input";
 import { DRAFT_LIFETIME_MS } from "@/lib/knowledge/draft-core";
-import { parseTaskFields } from "@/lib/work-management/task-foundation";
+import { parseTaskFields, TASK_TRANSITION_FIELDS } from "@/lib/work-management/task-foundation";
+import { TaskTransitionReviewError } from "@/lib/work-management/graph";
+import { needsTaskTransitionReview } from "@/lib/work-management/types";
 import { noteInput } from "@/lib/work-management/note-input";
 import {
   WorkValidationError,
@@ -457,6 +459,7 @@ async function apply(
   actor: Actor,
   row: AssistantProposal,
   args: Stored,
+  transition?: Record<string, unknown>,
 ) {
   const kind = row.kind as AssistantProposalKind;
   const command: WorkCommand = {
@@ -528,7 +531,11 @@ async function apply(
       const { projectId, stageId, ...fields } = values;
       let revision = command.revision;
       if (Object.keys(fields).length) {
-        const result = (await patchTodo(targetId, fields, command)) as {
+        const result = (await patchTodo(
+          targetId,
+          { ...fields, ...transition },
+          command,
+        )) as {
           revision: number;
         };
         revision = result.revision;
@@ -624,15 +631,17 @@ export async function changeAssistantProposal(
   requiredAction?: "edit",
 ) {
   const id = assistantKey(key);
-  const body = allowedFields(input, ["action", "version", "values"]);
+  const body = allowedFields(input, ["action", "version", "values", "transition"]);
   if (
     !["approve", "reject", "edit"].includes(String(body.action)) ||
     (requiredAction && body.action !== requiredAction) ||
     !Number.isInteger(body.version) ||
-    (body.action !== "edit" && body.values !== undefined)
+    (body.action !== "edit" && body.values !== undefined) ||
+    (body.action !== "approve" && body.transition !== undefined)
   )
     throw new AccessError("Submit the reviewed proposal version.", 400);
   let applying = false;
+  let reviewsTaskTransition = false;
   try {
     return await prisma.$transaction(
       async (db) => {
@@ -655,6 +664,16 @@ export async function changeAssistantProposal(
         if (body.action === "reject") return settleStatus(db, row, "REJECTED");
 
         const saved = row.arguments as unknown as Stored;
+        reviewsTaskTransition =
+          kind === "task-update" && needsTaskTransitionReview(saved.values.status);
+        let transition: Record<string, unknown> | undefined;
+        if (body.transition !== undefined) {
+          if (!reviewsTaskTransition)
+            throw new AccessError("Choose a task status change to review.", 400);
+          transition = allowedFields(body.transition, TASK_TRANSITION_FIELDS);
+          if (transition.unlinkDependents === true)
+            await assertWriteAccess(db, "work.delete", actor);
+        }
         await domainLock(db, actor, kind);
         if (row.expiresAt <= new Date())
           return settleStatus(db, row, "EXPIRED");
@@ -735,12 +754,14 @@ export async function changeAssistantProposal(
             result.failureCode,
           );
         }
-        const href = await apply(db, actor, row, saved);
+        const href = await apply(db, actor, row, saved, transition);
         return settleStatus(db, row, "APPLIED", href);
       },
       { timeout: 15000, maxWait: 10000 },
     );
   } catch (error) {
+    if (reviewsTaskTransition && error instanceof TaskTransitionReviewError)
+      throw new AccessError(error.message, error.status);
     if (!applying) {
       if (error instanceof WorkValidationError)
         throw new AccessError(error.message, error.status);
