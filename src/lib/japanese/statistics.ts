@@ -96,3 +96,73 @@ export function buildJapaneseStatistics(
 }
 
 export type JapaneseStatistics = ReturnType<typeof buildJapaneseStatistics>;
+
+type LastPracticedLink = { activityId: number; lastPracticed: Date | null };
+type LastPracticedSeries = {
+  days: { date: string; count: number }[];
+  withinPeriod: number;
+  outsidePeriod: number;
+  undated: number;
+};
+
+export function buildLastPracticedStatistics(
+  period: StatisticsPeriod,
+  days: { date: string }[],
+  activities: { id: number; activity: string }[],
+  vocabulary: {
+    activityVocab: LastPracticedLink[];
+    verbForms: { activityVocab: LastPracticedLink[] }[];
+  }[],
+) {
+  function emptySeries(): LastPracticedSeries {
+    return {
+      days: days.map(({ date }) => ({ date, count: 0 })),
+      withinPeriod: 0,
+      outsidePeriod: 0,
+      undated: 0,
+    };
+  }
+
+  const all = emptySeries();
+  const byActivity = new Map(activities.map((activity) => [activity.id, { ...activity, ...emptySeries() }]));
+  const positions = new Map(days.map(({ date }, index) => [date, index]));
+  const dateKeys = new Map<number, string>();
+
+  function count(link: LastPracticedLink) {
+    const activity = byActivity.get(link.activityId);
+    if (!activity) return;
+    if (!link.lastPracticed) {
+      all.undated++;
+      activity.undated++;
+      return;
+    }
+    const stamp = link.lastPracticed.getTime();
+    let date = dateKeys.get(stamp);
+    if (!date) {
+      const day = torontoDateKey(link.lastPracticed);
+      date = period === "year" ? `${day.slice(0, 7)}-01` : day;
+      dateKeys.set(stamp, date);
+    }
+    const position = positions.get(date);
+    if (position === undefined) {
+      all.outsidePeriod++;
+      activity.outsidePeriod++;
+      return;
+    }
+    all.withinPeriod++;
+    activity.withinPeriod++;
+    all.days[position].count++;
+    activity.days[position].count++;
+  }
+
+  for (const word of vocabulary) {
+    word.activityVocab.forEach(count);
+    for (const form of word.verbForms) form.activityVocab.forEach(count);
+  }
+
+  return { all, activities: [...byActivity.values()] };
+}
+
+export type JapaneseStatisticsView = JapaneseStatistics & {
+  lastPracticed: ReturnType<typeof buildLastPracticedStatistics>;
+};

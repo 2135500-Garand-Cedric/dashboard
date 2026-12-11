@@ -16,6 +16,7 @@ import {
 import { recordJapaneseProgress } from "@/lib/japanese/progress-history";
 import {
   buildJapaneseStatistics,
+  buildLastPracticedStatistics,
   statisticsStartDate,
 } from "@/lib/japanese/statistics";
 
@@ -60,7 +61,7 @@ export async function GET(request: Request) {
                 },
               }),
               readJapaneseVocabulary(tx, userId),
-              tx.activity.findMany({ select: { id: true } }),
+              tx.activity.findMany({ select: { id: true, activity: true }, orderBy: { id: "asc" } }),
               tx.japaneseProgressSnapshot.findMany({
                 where: { userId, day: { lte: today } },
                 orderBy: { day: "asc" },
@@ -77,7 +78,7 @@ export async function GET(request: Request) {
               : 0,
             vocabularyCount: vocabulary.length,
           });
-          return buildJapaneseStatistics(
+          const stats = buildJapaneseStatistics(
             now,
             practices,
             vocabulary,
@@ -85,6 +86,7 @@ export async function GET(request: Request) {
             [...snapshots.filter((item) => item.day !== today), snapshot],
             period,
           );
+          return { ...stats, lastPracticed: buildLastPracticedStatistics(period, stats.days, activities, vocabulary) };
         },
         { isolationLevel: "RepeatableRead", timeout: 20000, maxWait: 10000 },
       );
