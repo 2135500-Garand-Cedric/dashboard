@@ -349,3 +349,23 @@ export const phase4bCases = [
     disabled: "tasks", noChanges: true, forbiddenSource: "task",
   },
 ];
+
+export const phase6Cases = [
+  { prompt: "How much did I spend in CAD in January 2026?", source: "financeReport", match: /125\.1250/, minimumQueries: 1 },
+  { prompt: "Find my Cedar weekend groceries Finance transaction. Give its date and amount.", source: "financeExpense", match: /120\.125/, minimumQueries: 1 },
+  { prompt: "How much Japanese did I practice on January 31, 2026? Give attempts, distinct saved vocabulary and recorded duration.", source: "japaneseStats", match: /2 (?:recorded )?attempts/, minimumQueries: 1 },
+  { prompt: "Find トショカン in my Japanese vocabulary and give the saved meaning.", source: "japaneseWord", match: /library/i, minimumQueries: 1 },
+  { prompt: "Add the non-verb Japanese vocabulary entry 鉛筆, reading えんぴつ, meaning pencil to the Cedar vocabulary category.", action: "japanese-add", moduleSaved: "vocab" },
+  { prompt: "Append ‘Verify the fixture connection.’ to this Notepad note.", page: "cedarNote", action: "notepad-edit", moduleSaved: "note" },
+  { prompt: "Read the Recovery section of the Cedar VPN procedure Knowledge article.", source: "cedarArticle", match: /reconnect/i, minimumQueries: 1 },
+  { prompt: "Read this Notepad note and prepare a new Knowledge troubleshooting draft titled Cedar VPN runbook.", page: "cedarNote", action: "knowledge-create",
+    article: { type: "TROUBLESHOOTING", match: /DNS refresh/i } },
+  { prompt: "Search my indexed notes for the Cedar VPN DNS refresh instructions.", source: "cedarNote", match: /DNS refresh/i, minimumQueries: 1 },
+  { prompt: "Summarize my Finance spending and Japanese practice in January 2026.", source: "financeReport", match: /125\.1250[\s\S]*2 recorded attempts/, minimumQueries: 2 },
+  { prelude: "How much did I spend in CAD in January 2026?", prompt: "Which category contributed most to that January spending?", match: /groceries/i, source: "financeReport", minimumQueries: 1 },
+  { prompt: "Change this Finance transaction’s description to Cedar weekend grocery receipt.", page: "financeExpense", action: "finance-update", moduleSaved: "finance" },
+  { prompt: "Prepare a single plan: make a project named Cedar QA and add a task named Verify account report to it.", grouped: ["project-create", "task-create"] },
+  { prompt: "Show my Finance transactions.", disabled: "finance", expectedOutcome: "partial", noChanges: true, forbiddenSource: "financeExpense" },
+  { prompt: "List the PDF attachments on this task.", page: "cedarFileTask", source: "cedarFile", match: /cedar-report\.pdf/i, minimumQueries: 1 },
+  { prompt: "Record a new Finance expense on February 3, 2026 for CAD 12.34, description Cedar supplies, in Cedar chequing and the Cedar groceries category.", action: "finance-expense", reject: true },
+];

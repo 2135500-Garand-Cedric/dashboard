@@ -1,4 +1,5 @@
 import "server-only";
+import { isModuleAction } from "./module-actions";
 import { normalizeWallTime } from "./temporal";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@/generated/prisma";
@@ -69,7 +70,7 @@ function canPlan(authority: PlanAuthority, type: string) {
     return authority.sources.includes(module) && actorCan("assistant.actions", authority.actor) &&
       actorCan(capability, authority.actor);
   }
-  return type !== "notepad-create" && canUseAction(authority.actor, authority.sources, type);
+  return type !== "notepad-create" && !isModuleAction(type) && canUseAction(authority.actor, authority.sources, type);
 }
 
 export function actionPlanTool(authority: PlanAuthority): ProviderTool[] {

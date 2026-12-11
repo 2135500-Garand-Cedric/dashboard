@@ -4,14 +4,21 @@ import type { Prisma } from "@/generated/prisma";
 import type { Actor } from "@/lib/accounts/context.mjs";
 import { OWNER_DATABASE_USER_ID } from "@/lib/owner-policy";
 import { actorCan } from "@/lib/accounts/module-access.mjs";
+import { reportFilters, type ReportFilters } from "@/lib/finance/reporting";
+import { FinanceValidationError } from "@/lib/finance/validation";
+import { APP_TIME_ZONE } from "@/lib/app-time-zone";
+import { localToday } from "@/lib/work-management/date-format";
 import { estimateTextTokens } from "@/lib/ai/context-budget";
 import { entities, type Entity } from "./retrieval/entity-registry";
 import { storedSearchProofs, verifySearchProofs, type SearchProof } from "./search/sources";
+import { currentFileParent, fileParentInfo, noteTitle } from "./content-query";
+import { currentPrivateArticle } from "./knowledge-sources";
+import { phaseSixPath } from "./module-query";
 import type { AssistantReadSource } from "./read-tools";
 
 type DB = Prisma.TransactionClient;
 type Authority = { actor: Actor; enabledSources: readonly AssistantReadSource[] };
-type Reference = { module: AssistantReadSource; entity: string; id?: number; title?: string; href: string };
+type Reference = { module: AssistantReadSource; entity: string; id?: number; title?: string; href: string; filters?: ReportFilters };
 
 export function historyScopeStamp(access: string, gateVersion: number, sources: readonly AssistantReadSource[]) {
   return createHash("sha256").update(JSON.stringify([access, gateVersion, [...sources].sort()])).digest("hex");
@@ -39,9 +46,64 @@ export async function resolveDashboardContext(db: DB, authority: Authority, path
     if (!notepad[1]) return { module: "notepad", entity: "notepad", href: path };
     const id = Number(notepad[1]);
     if (id > 2_147_483_647) return null;
-    const present = await db.notepadNote.count({ where: { id, userId: actor.id, deletedAt: null } });
-    return present ? { module: "notepad", entity: "notepad", id, href: path } : null;
+    const row = await db.notepadNote.findFirst({ where: { id, userId: actor.id, deletedAt: null }, select: { body: true } });
+    return row ? { module: "notepad", entity: "notepad", id, title: noteTitle(row.body), href: path } : null;
   }
+  const financeView = /^(\/finance(?:\/(?:expenses|income))?)\?(.+)$/.exec(path);
+  if (financeView && enabledSources.includes("finance") && actorCan("finance.read", actor)) {
+    const params = new URLSearchParams(financeView[2]);
+    const keys = [...params.keys()];
+    if (new Set(keys).size !== keys.length ||
+        keys.some((key) => !["mode", "month", "year", "from", "to", "currency", "account", "category", "dataset"].includes(key))) return null;
+    if (!params.has("mode") && (params.has("from") || params.has("to"))) params.set("mode", "custom");
+    try {
+      const filters = reportFilters(params, localToday(new Date(), actor.timeZone || APP_TIME_ZONE));
+      const [account, category] = await Promise.all([
+        filters.accountId ? db.financialAccount.findFirst({ where: { id: filters.accountId, userId: actor.id, currency: filters.currency }, select: { id: true } }) : true,
+        filters.categoryId ? db.financeCategory.findFirst({ where: { id: filters.categoryId, userId: actor.id }, select: { id: true } }) : true,
+      ]);
+      return account && category ? { module: "finance", entity: "finance", filters, href: path } : null;
+    } catch (error) {
+      if (error instanceof FinanceValidationError) return null;
+      throw error;
+    }
+  }
+  const source = phaseSixPath(path);
+  if (source && !enabledSources.includes(source)) return null;
+  if (source === "finance" && actorCan("finance.read", actor)) {
+    const match = /^\/finance\/transactions\/(\d+)$/.exec(path);
+    if (!match) return { module: source, entity: "finance", href: path };
+    const id = Number(match[1]);
+    if (id > 2147483647) return null;
+    const row = await db.financialTransaction.findFirst({ where: { id, userId: actor.id, account: { userId: actor.id } },
+      select: { description: true } });
+    return row ? { module: source, entity: "transaction", id, title: row.description.slice(0, 120), href: path } : null;
+  }
+  if (source === "japanese") {
+    const stats = path === "/japanese/statistics" || path === "/japanese/practice/history";
+    if (!actorCan(stats ? "japanese.statistics.read" : "japanese.vocabulary.read", actor)) return null;
+    const match = /^\/japanese\/vocabulary\/(\d+)$/.exec(path);
+    if (!match) return { module: source, entity: stats ? "practice statistics" : "vocabulary", href: path };
+    const id = Number(match[1]);
+    if (id > 2147483647) return null;
+    const row = await db.vocabulary.findFirst({ where: { id, userId: actor.id }, select: { japanese: true, hiragana: true } });
+    return row ? { module: source, entity: "vocabulary", id, title: (row.japanese ?? row.hiragana).slice(0, 120), href: path } : null;
+  }
+  if (source === "files" && historical) {
+    const [, route, parentId, attachmentId] = /^\/api\/(todos|projects|knowledge)\/(\d+)\/attachments\/(\d+)\/file$/.exec(path)!;
+    const parent = route === "todos" ? "task" : route === "projects" ? "project" : "knowledge";
+    const { source: parentSource, files, capability, field } = fileParentInfo[parent];
+    const id = Number(attachmentId);
+    if (!enabledSources.includes(parentSource) || !actorCan(files, actor) || !actorCan(capability, actor) ||
+        Number(parentId) > 2147483647 || id > 2147483647 || !await currentFileParent(db, actor, parent, Number(parentId))) return null;
+    const row = await db.workAttachment.findFirst({
+      where: { id, userId: actor.id, [field]: Number(parentId), removedAt: null, inlineImage: false },
+      select: { originalName: true },
+    });
+    return row ? { module: source, entity: "attachment", id, title: row.originalName.slice(0, 120), href: path } : null;
+  }
+  if (source === "knowledge" && actorCan(path === "/knowledge/published" ? "knowledge.published.read" : "knowledge.read", actor))
+    return { module: source, entity: "knowledge", href: path };
   const route = historical ? path.replace(/#(?:task-dates|project-milestones)$/, "") : path;
   for (const { path: prefix, entity } of registeredPages) {
     if (route !== prefix && !route.startsWith(prefix + "/")) continue;
@@ -64,7 +126,7 @@ export async function resolveDashboardContext(db: DB, authority: Authority, path
     const id = Number(article[2]);
     const row = article[1]
       ? await db.knowledgePublication.findFirst({ where: { id, publisherId: OWNER_DATABASE_USER_ID, active: true }, select: { title: true } })
-      : await db.knowledgeArticle.findFirst({ where: { id, userId: actor.id, archivedAt: null }, select: { title: true } });
+      : await currentPrivateArticle(db, actor.id, id);
     return row ? { module: "knowledge", entity: "knowledge", href: route, id, title: row.title } : null;
   }
   if (historical && route === "/weekly-report" && enabledSources.includes("tasks") && actorCan("work.read", actor))
@@ -89,7 +151,7 @@ export function turnPaths(turn: Pick<HistoricalTurn, "sources" | "provenance">) 
 const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}-]{3,}/gu) ?? []);
 const stopWords = words("the and for with this that those from into about when what which how did does are was were can could tell show please tasks project projects calendar deadline today tomorrow earlier");
 
-const followUpLanguage = /\b(?:it|its|they|them|those|that|these|ones|earlier|previous|same|why|follow up|this (?:task|project|event))\b/i;
+const followUpLanguage = /\b(?:it|its|they|them|those|that|these|ones|earlier|previous|same|why|follow up|this (?:task|project|event)|which (?:category|merchant))\b/i;
 
 export function usesConversationReference(message: string) {
   return followUpLanguage.test(message);
@@ -114,6 +176,7 @@ export async function conversationContext(db: DB, authority: Authority, newest: 
   const references = new Map<string, Promise<Reference | null>>();
   const stable = new Map<string, Reference>();
   const observations: Prisma.JsonObject[] = [];
+  let recentModule: AssistantReadSource | undefined;
   const authorizedPaths = new Set<string>();
   const proofs: SearchProof[] = [];
   for (const { turn, index } of selected) {
@@ -130,6 +193,7 @@ export async function conversationContext(db: DB, authority: Authority, newest: 
       return lookup;
     }));
     if (resolved.some((record) => !record)) continue;
+    recentModule ??= resolved.find((record) => record && ["finance", "japanese", "notepad", "knowledge", "files"].includes(record.module))?.module;
     const labels = new Map(objects(turn.sources).map(({ reference, href }) => {
       const record = resolved.find((field) => field?.href === href);
       return [reference, record?.id ? ` (${record.entity} ID ${record.id})` : ""];
@@ -157,7 +221,7 @@ export async function conversationContext(db: DB, authority: Authority, newest: 
   const history = authorized.sort((a, b) => b.index - a.index).flatMap(({ prompt, answer }) => [
     { role: "user" as const, content: prompt }, { role: "assistant" as const, content: answer },
   ]);
-  return { history, records: [...stable.values()], observations, proofs, paths: [...authorizedPaths], omitted: newest.length - history.length / 2 };
+  return { history, records: [...stable.values()], recentModule, observations, proofs, paths: [...authorizedPaths], omitted: newest.length - history.length / 2 };
 }
 
 

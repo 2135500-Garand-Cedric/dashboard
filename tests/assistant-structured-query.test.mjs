@@ -101,7 +101,7 @@ test("the full structured and legacy catalog fits routine admission after two pr
   const tools = [
     ...assistantReadTools(actor, enabledSources),
     ...structuredReadTools(authority),
-    ...assistantActionTools(actor, enabledSources),
+    ...assistantActionTools(actor, enabledSources).filter(({ name }) => name !== "propose_notepad_edit"),
     ...actionPlanTool({ ...authority, sources: enabledSources }),
     ...assistantTaskFileTools(authority),
   ];

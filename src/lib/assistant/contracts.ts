@@ -200,7 +200,12 @@ export type AssistantProposalKind =
   | "event-update"
   | "knowledge-create"
   | "knowledge-update"
-  | "notepad-create";
+  | "notepad-create"
+  | "notepad-edit"
+  | "finance-expense"
+  | "finance-update"
+  | "japanese-add"
+  | "japanese-meaning";
 export type AssistantProposalState =
   | "PENDING"
   | "APPLYING"

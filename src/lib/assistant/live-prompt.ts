@@ -6,14 +6,20 @@ import type { AssistantSourceLink } from "./contracts";
 import { maxParallelToolCalls } from "@/lib/ai/provider";
 
 const courtesy = /^(?:(?:please|(?:can|could|would) you)\s+)*/i;
-const actionWords = /\b(?:create|add|update|edit|rewrite|move|delete|archive|complete|attach|upload|schedule|remove|set|draft|publish|mark|cancel|approve|assign|reschedule|rename|link|prepare|propose|send|change|save|reopen|restore|duplicate|unlink)\b/i;
+const actionWords = /\b(?:create|add|update|edit|rewrite|move|delete|archive|complete|attach|upload|schedule|remove|set|draft|publish|mark|cancel|approve|assign|reschedule|rename|link|prepare|propose|send|change|save|reopen|restore|duplicate|unlink|append|overwrite)\b/i;
+
+export function hasActionIntent(message: string) {
+  return actionWords.test(message) || /\bcapture (?:exactly|exactement)\b/i.test(message) ||
+    /^(?:record|log|capture|make|correct)\s+(?!sure\b)/i.test(message.trim().replace(courtesy, "")) ||
+    /\band\s+(?:record|log|capture|make|correct)\s+(?:an?|the|this|my|new)\b/i.test(message);
+}
 
 export function isClearReadOnlyLookup(message: string) {
   const request = message.trim().replace(courtesy, "")
     .replace(/\b(?:do not|don't|without making)\s+(?:make\s+)?(?:any\s+)?changes\b/gi, "");
-  if (actionWords.test(request)) return false;
+  if (hasActionIntent(request)) return false;
   const question = request.replace(/^(?:for|in|across|about)\b[^,.!?]{1,160},\s*/i, "");
-  return /^(?:find|list|show|summarize|compare|analy[sz]e|retrieve|count|how many|what|which|when|where|why|who|tell me|give me|explain|recommend)\b/i.test(question);
+  return /^(?:find|list|show|summarize|compare|analy[sz]e|retrieve|count|how (?:many|much)|what|which|when|where|why|who|tell me|give me|explain|recommend)\b/i.test(question);
 }
 
 export function readOnlyTaskCountIntent(message: string) {

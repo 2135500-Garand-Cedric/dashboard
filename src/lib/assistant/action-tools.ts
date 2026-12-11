@@ -15,6 +15,7 @@ import {
   type ProposalDraft,
 } from "./proposals";
 import type { AssistantReadSource } from "./read-tools";
+import { isModuleAction, moduleTarget } from "./module-actions";
 import { isCalendarProposal } from "./calendar-proposals";
 
 const optionalText = { type: ["string", "null"] };
@@ -140,6 +141,32 @@ const definitions = {
     source: "notepad",
     description: "Draft a new personal Notepad note for user approval.",
     properties: { body: { type: "string" } },
+  },
+  propose_notepad_edit: {
+    kinds: ["notepad-edit"], source: "notepad",
+    description: "Prepare a reviewed Notepad edit. Use an exact current note reference. Use append for an addition; use replace only when the user requests full replacement.",
+    properties: { target, mode: { type: "string", enum: ["append", "replace"] }, body: { type: "string" } },
+  },
+  propose_finance_expense: {
+    kinds: ["finance-expense"], source: "finance",
+    description: "Prepare a manual expense for explicit approval. Date YYYY-MM-DD, positive amount as decimal text, matching account currency, exact owned account and expense category IDs. Counterparty can be null.",
+    properties: { date: target, amount: target, currency: target, accountId: { type: "integer" },
+      categoryId: { type: "integer" }, description: target, counterparty: optionalText },
+  },
+  propose_finance_update: {
+    kinds: ["finance-update"], source: "finance",
+    description: "Prepare a description or category edit to an exact editable manual Finance transaction for explicit approval. Supply its current lookup reference. Null leaves a field unchanged.",
+    properties: { target, description: optionalText, categoryId: { type: ["integer", "null"] } },
+  },
+  propose_japanese_vocabulary: {
+    kinds: ["japanese-add"], source: "japanese",
+    description: "Prepare a non-verb word for explicit approval. Include Japanese spelling, kana reading, English meaning and exact existing category ID. Check for existing spelling or meaning and reading first.",
+    properties: { japanese: target, hiragana: target, english: target, categoryId: { type: "integer" } },
+  },
+  propose_japanese_meaning: {
+    kinds: ["japanese-meaning"], source: "japanese",
+    description: "Prepare a saved English meaning edit for explicit approval. Supply a current exact vocabulary lookup reference.",
+    properties: { target, english: target },
   },
   propose_calendar_event: {
     kinds: ["event-create", "event-update", "task-session"],
@@ -279,6 +306,11 @@ export function parseActionTool(
   if (!tool.kinds.some((option) => option === kind))
     throw new AccessError("Choose a supported action.", 400);
   const proposalKind = kind as AssistantProposalKind;
+  if (isModuleAction(proposalKind)) return {
+    kind: proposalKind,
+    targetId: "target" in tool.properties ? moduleTarget(proposalKind, input.target, sources) : null,
+    values: Object.fromEntries(Object.entries(input).filter(([key, value]) => key !== "target" && value != null)) as AssistantProposalValues,
+  };
   if (proposalKind === "project-create" || proposalKind === "project-update") {
     const { target } = input;
     if (proposalKind === "project-create" && target != null)

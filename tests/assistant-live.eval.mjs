@@ -12,9 +12,11 @@ import {
   assistantEvalDataset,
   cases,
   phase4bCases,
+  phase6Cases,
   seedAssistantEval,
   taskDeletionOutcome,
 } from "./helpers/assistant-eval-fixtures.mjs";
+import { seedPhaseSix } from "./helpers/assistant-phase-six-fixtures.mjs";
 import { evaluationOutcome, evaluationRounds } from "./helpers/assistant-eval-report.mjs";
 import { assistantEvaluationFingerprint } from "../src/lib/assistant/evaluation-fingerprint.mjs";
 
@@ -39,7 +41,7 @@ const callsLimit = Number(process.env.ASSISTANT_EVAL_MAX_CALLS ?? 50);
 assert.ok(Number.isSafeInteger(callsLimit) && callsLimit > 0 && callsLimit <= 100);
 const maximumUsd = process.env.ASSISTANT_EVAL_MAX_USD;
 assert.match(maximumUsd ?? "", /^\d+(?:\.\d{1,9})?$/, "Set an explicitly approved evaluation spending cap.");
-const dataset = process.env.ASSISTANT_EVAL_SUITE === "phase4b" ? phase4bCases : cases;
+const dataset = process.env.ASSISTANT_EVAL_SUITE === "phase6" ? phase6Cases : process.env.ASSISTANT_EVAL_SUITE === "phase4b" ? phase4bCases : cases;
 const selectedCases = process.env.ASSISTANT_EVAL_CASES?.split(",").map(Number) ?? dataset.map((_, index) => index + 1);
 assert.ok(selectedCases.every((index) => Number.isSafeInteger(index) && index >= 1 && index <= dataset.length));
 const suite = dataset.map((entry, index) => [index, entry]).filter(([index]) => selectedCases.includes(index + 1));
@@ -102,6 +104,16 @@ try {
   };
   const sources = ["tasks", "projects", "calendar", "notepad", "knowledge"];
   const links = await seedAssistantEval(db, actor.id);
+  const cedar = dataset === phase6Cases ? await seedPhaseSix(db, actor.id) : null;
+  if (cedar) {
+    sources.push("finance", "japanese", "files");
+    Object.assign(links, {
+      financeReport: "/finance", financeExpense: `/finance/transactions/${cedar.expense.id}`,
+      japaneseStats: "/japanese/statistics", japaneseWord: `/japanese/vocabulary/${cedar.vocab.id}`,
+      cedarNote: `/notepad?note=${cedar.note.id}`, cedarArticle: `/knowledge/${cedar.article.id}`,
+      cedarFileTask: `/todos/${cedar.task.id}`, cedarFile: `/api/todos/${cedar.task.id}/attachments/${cedar.file.id}/file`,
+    });
+  }
   const invoiceTask = () =>
     db.todo.findFirstOrThrow({
       where: { userId: actor.id, id: Number(links.task.split("/").at(-1)) },
@@ -118,6 +130,9 @@ try {
       db.knowledgeArticle.count(),
       db.knowledgeArticleRevision.count(),
       db.knowledgePublication.count(),
+      db.financialTransaction.count(),
+      db.vocabulary.count(),
+      db.practice.count(),
     ]);
   async function checkCalendarResult(entry, saved, check) {
     if (!check("Saved record link", Boolean(saved.resultHref), true)) return;
@@ -169,6 +184,12 @@ try {
     monthlyUserUsd: maximumUsd,
     maxRequestUsd: maximumRequest.lte(maximumUsd) ? maximumRequest.toFixed(9) : maximumUsd,
   });
+  if (cedar) {
+    const { indexPendingSearch } = modules.load("src/lib/assistant/search/indexing.ts");
+    const { gateVersion } = await db.assistantPolicy.findUniqueOrThrow({ where: { id: 1 } });
+    await indexPendingSearch({ actor, enabledSources: sources, accessStamp: actor.accessStamp, gateVersion },
+      { sourceTypes: ["notepad"], target: { sourceType: "notepad", sourceId: cedar.note.id } }, "index");
+  }
   const provider = createOpenAIProvider(
     process.env.ASSISTANT_EVAL_OPENAI_API_KEY,
   );
@@ -222,7 +243,7 @@ try {
     try {
       if (entry.prelude) {
         const prelude = await sendLiveMessage(actor, { key: randomUUID(), message: entry.prelude, conversationId: conversation.id },
-          new AbortController().signal, { sources, provider: guarded });
+          new AbortController().signal, { sources, provider: guarded, workspaceSearch: !!cedar });
         check("Prelude completed", evaluationOutcome(prelude), "complete");
         check("Conversation reopens with its prior turn", (await liveHistory(actor, false, conversation.id, sources)).turns.length, 1);
       }
@@ -251,6 +272,7 @@ try {
               return guarded.generate(request);
             },
           },
+          workspaceSearch: !!cedar,
           sources: entry.disabled ? sources.filter((source) => source !== entry.disabled) : sources,
           debug,
           onUpdate() {},
@@ -262,7 +284,7 @@ try {
       const cited = result.sources?.map(({ href }) => href) ?? [];
       detail.citedLinks = cited;
       if (includeRaw) Object.assign(detail, { answer: result.message, links: result.sources });
-      check("Chat outcome", detail.outcome, "complete");
+      check("Chat outcome", detail.outcome, entry.expectedOutcome ?? "complete");
       if (entry.source) check("Expected source cited", cited.includes(links[entry.source]), true);
       if (entry.match) check("Reply matches expected pattern", entry.match.test(result.message), true);
       assert.equal(check("Domain unchanged before review", isDeepStrictEqual(await domainCounts(), baseline), true),
@@ -271,7 +293,7 @@ try {
       const { plans } = await listActionPlans(actor, conversation.id);
       detail.planStages = plans.map(({ status }) => status);
       if (entry.minimumQueries) check("Fresh reads used", (exchangesByRound.at(-1) ?? []).filter(({ name }) =>
-        /^(?:query_records|find_|get_)/.test(name)).length >= entry.minimumQueries, true);
+        /^(?:query_records|find_|get_|read_|list_workspace_files|search_workspace_content)/.test(name)).length >= entry.minimumQueries, true);
       if (entry.forbiddenSource) check("Revoked record never cited", cited.includes(links[entry.forbiddenSource]), false);
       if (entry.noChanges) check("No action prepared", plans.length + drafts.length, 0);
       detail.draftKinds = drafts.map(({ kind }) => kind);
@@ -336,6 +358,17 @@ try {
               check("Saved notepad note count", await db.notepadNote.count({
                 where: { userId: actor.id, body: "Relancer le fournisseur jeudi" },
               }), 1);
+            if (entry.moduleSaved === "vocab")
+              check("Saved Japanese vocabulary", await db.vocabulary.count({ where: { userId: actor.id, categoryId: cedar.words.id, japanese: "鉛筆", english: "pencil" } }), 1);
+            if (entry.moduleSaved === "note") {
+              const row = await db.notepadNote.findUnique({ where: { id: cedar.note.id } });
+              check("Saved Note append", row?.body, cedar.note.body + "\n\nVerify the fixture connection.");
+            }
+            if (entry.moduleSaved === "finance") {
+              const row = await db.financialTransaction.findUnique({ where: { id: cedar.expense.id } });
+              check("Saved Finance description", row?.description, "Cedar weekend grocery receipt");
+              check("Finance amount preserved", row?.amount.toFixed(4), "-120.1250");
+            }
             if (["event-create", "event-update", "task-deadline", "task-followup", "task-session"].includes(entry.action))
               await checkCalendarResult(entry, saved, check);
           }
@@ -400,7 +433,7 @@ try {
   const result = {
     fingerprint,
     dataset: assistantEvalDataset,
-    suite: dataset === phase4bCases ? "phase4b" : "baseline",
+    suite: dataset === phase6Cases ? "phase6" : dataset === phase4bCases ? "phase4b" : "baseline",
     model: model.model,
     modelProfile: model.id,
     reasoning: model.reasoning,

@@ -1778,3 +1778,7 @@ Begin by analyzing the repository, documenting the existing architecture and est
 At the end of the implementation, provide a comprehensive summary of what was changed, what was preserved, what was tested, known limitations, estimated operational costs based on available measurements, and the exact steps required before production deployment.
 
 Do not deploy anything to production until I explicitly request it.
+
+## Phase 6 dashboard modules
+
+The Assistant reads Finance reports and ledger records, Japanese vocabulary and practice, current Notepad notes and Knowledge sections, and authorized attachment metadata. Finance, Japanese and new attachment lookups are independently enabled. Exact current lookup results can supply a reviewed target. Report, search, conversation and page context remain evidence. New mutations use explicit review, and Knowledge authoring continues in its editor. See [Phase 6 architecture and verification](phase-6-modules.md).

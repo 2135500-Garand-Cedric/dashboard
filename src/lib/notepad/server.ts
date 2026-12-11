@@ -147,12 +147,17 @@ export function createNote(
   return execute(assistant.transaction);
 }
 
-export function editNote(userId: number, id: number, value: unknown) {
+export function editNote(
+  userId: number,
+  id: number,
+  value: unknown,
+  assistant?: { transaction: Prisma.TransactionClient; proposalId: string },
+) {
   const input = noteInput(value, ["body", "version"]);
   const body = noteText(input.body),
     version = noteVersion(input.version);
   noteId(id);
-  return write(userId, "notepad.update", async (db) => {
+  const execute = async (db: Prisma.TransactionClient) => {
     const note = await db.notepadNote.findFirst({
       where: { id, userId, deletedAt: null },
     });
@@ -174,9 +179,11 @@ export function editNote(userId: number, id: number, value: unknown) {
       data: { body, version: { increment: 1 } },
       select,
     });
-    await audit(db, userId, id, "edited", saved.version);
+    await audit(db, userId, id, "edited", saved.version, assistant?.proposalId);
     return saved;
-  });
+  };
+  if (!assistant) return write(userId, "notepad.update", execute);
+  return execute(assistant.transaction);
 }
 
 export function deleteNote(userId: number, id: number, value: unknown) {

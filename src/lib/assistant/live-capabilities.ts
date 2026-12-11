@@ -3,11 +3,13 @@ import type { Actor } from "@/lib/accounts/context.mjs";
 import { type ProviderTool } from "@/lib/ai/provider";
 import { actionPlanTool, type PlanAuthority } from "./action-plan";
 import { assistantActionTools } from "./action-tools";
-import { knowledgeActionTools } from "./knowledge-proposals";
+import { hasActionIntent } from "./live-prompt";
+import { knowledgeActionTools, knowledgeAppendTools } from "./knowledge-proposals";
 import { knowledgeSearchTool } from "./knowledge-sources";
 import { assistantReadTools, type AssistantReadAuthority, type AssistantReadSource } from "./read-tools";
 import { structuredReadTools } from "./retrieval/structured-tools";
 import { searchTool } from "./search/retrieval";
+import { moduleIntent, moduleReadTools } from "./module-reads";
 import { assistantTaskFileTools } from "./task-files";
 
 export const discoveryTool = "discover_capabilities";
@@ -23,6 +25,15 @@ const family = {
   files: "Task file cards and user-confirmed upload",
   knowledge: "Knowledge lookup and editor drafts",
   content: "Search authorized procedures, descriptions and notes",
+  finance: "Finance reports, exact transactions, labels and reimbursements",
+  japanese: "Japanese vocabulary, practice and learning progress",
+  notepad: "Current Notepad notes and excerpts",
+  knowledgeRead: "Current private and published Knowledge and metadata",
+  documents: "Authorized attachment metadata and preview links",
+  financeActions: "Reviewed manual Finance expense and transaction edits",
+  japaneseActions: "Reviewed vocabulary additions and meaning edits",
+  noteActions: "Reviewed Notepad edits",
+  knowledgeDraft: "Reviewed Knowledge drafts for the editor",
 } as const;
 type Family = keyof typeof family;
 
@@ -44,10 +55,18 @@ export function liveCapabilities(
     for (const tool of assistantReadTools(actor, sources)) add(tool.name === "find_calendar_events" ? "calendar" : "records", [tool]);
     for (const tool of structuredReadTools(authority)) add(tool.name === "get_work_context" ? "context" : "structured", [tool]);
     if (!options.readOnly) {
-      for (const tool of assistantActionTools(actor, sources))
-        add(tool.name === "propose_task_date" ? "dates" : "individual", [tool]);
+      for (const tool of assistantActionTools(actor, sources)) {
+        const name = tool.name;
+        const group = name.startsWith("propose_finance_") ? "financeActions"
+          : name.startsWith("propose_japanese_") ? "japaneseActions"
+          : name === "propose_notepad_edit" ? "noteActions"
+          : name === "propose_task_date" ? "dates" : "individual";
+        add(group, [tool]);
+      }
+      if (sources.includes("knowledge")) add("knowledgeDraft", [...knowledgeActionTools(actor, true), ...knowledgeAppendTools(actor)]);
       add("plans", actionPlanTool(planAuthority));
     }
+    for (const { family, tool } of moduleReadTools(actor, sources)) add(family, [tool]);
     add("files", assistantTaskFileTools(authority).filter(({ name }) => !options.readOnly || name === "show_task_files"));
   }
 
@@ -56,6 +75,26 @@ export function liveCapabilities(
   if (options.workspaceSearch && !options.drafting && !options.attachFile && (contentIntent || (!options.scopedTasks && mixed)))
     add("content", searchTool(authority));
   const active = new Set(catalog.keys());
+  if (!options.drafting && !hasActionIntent(options.message)) {
+    for (const group of ["plans", "individual", "dates", "financeActions", "japaneseActions", "noteActions", "knowledgeDraft"] as const)
+      active.delete(group);
+  }
+  const intended = moduleIntent(options.message, options.contextModule);
+  for (const group of ["finance", "japanese", "notepad", "knowledgeRead", "documents"] as const) {
+    if (intended.has(group)) continue;
+    active.delete(group);
+    if (options.scopedTasks) catalog.delete(group);
+  }
+  if (!intended.has("finance")) active.delete("financeActions");
+  if (!intended.has("japanese")) active.delete("japaneseActions");
+  if (!intended.has("notepad") && !/\bnote\b/i.test(options.message)) active.delete("noteActions");
+  if (!intended.has("knowledgeRead")) active.delete("knowledgeDraft");
+  const focusedModules = intended.size > 0 && [...intended].some((family) => catalog.has(family)) &&
+    !/\b(?:tasks?|projects?|calendar|agenda|commitments?|schedule|availability|deadlines?|work sessions?)\b/i.test(options.message);
+  if (focusedModules && !options.drafting && !options.attachFile) {
+    for (const group of ["records", "structured", "context", "calendar", "plans", "dates", "files"] as const) active.delete(group);
+    if (!/\b(?:note|notepad)\b/i.test(options.message)) active.delete("individual");
+  }
   if (!contentIntent) active.delete("content");
   if (options.readOnly && !options.filesRequested) active.delete("files");
   const availability = options.readOnly && /\b(?:availab(?:le|ility)|free (?:calendar )?(?:window|slot|time)|no calendar commitments)\b/i.test(options.message);

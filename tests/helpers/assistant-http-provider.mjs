@@ -46,7 +46,25 @@ globalThis.fetch = async function (target, options) {
     await delay(35_000, undefined, { signal: options.signal });
     throw new Error("Simulated development provider timeout");
   }
-  if (latestPrompt === "Find the synthetic file export procedure.") {
+  if (latestPrompt === "How much did I spend in CAD in January 2026 for the Cedar HTTP fixture?") {
+    if (!toolOutput) {
+      assert.ok(body.tools.some(({ name }) => name === "read_finance_report"));
+      output = [tool("finance_report", "read_finance_report", { period: "month", periodKey: "2026-01", currency: "CAD" })];
+    } else {
+      const payload = JSON.parse(toolOutput.output);
+      assert.equal(payload.totals.expenses, "125.1250");
+      text = `Spending was CAD 125.1250 [${payload.references[0].reference}].`;
+    }
+  } else if (latestPrompt?.startsWith("Record a new Finance expense for Cedar HTTP.")) {
+    if (!toolOutput) {
+      const [, accountId, categoryId] = /account #(\d+) and category #(\d+)/.exec(latestPrompt);
+      output = [tool("finance_expense", "propose_finance_expense", { accountId: Number(accountId), categoryId: Number(categoryId),
+        date: "2026-02-03", amount: "12.34", currency: "CAD", description: "Cedar HTTP expense" })];
+    } else {
+      assert.equal(JSON.parse(toolOutput.output).status, "drafted");
+      text = "Review the expense proposal.";
+    }
+  } else if (latestPrompt === "Find the synthetic file export procedure.") {
     if (!toolOutput) {
       assert.ok(body.tools.some(({ name }) => name === "search_workspace_content"));
       output = [tool("phase5_search", "search_workspace_content", {

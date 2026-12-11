@@ -269,10 +269,13 @@ export function createOpenAIProvider(
       }
       if (input.onDebug) {
         const searchIds = new Set(input.exchanges?.filter(({ name }) => name === "search_workspace_content").map(({ id }) => id));
+        const privateIds = new Set(input.exchanges?.filter(({ name }) =>
+          /^(?:read_(?:finance_|japanese_|notepad$|knowledge$)|find_(?:finance_|japanese_|knowledge_metadata$)|list_workspace_files$)/.test(name),
+        ).map(({ id }) => id));
         const wire = { ...body, stream: !!input.onTextDelta,
-          ...(searchIds.size && Array.isArray(body.input) && { input: body.input.map((item) =>
-            "type" in item && item.type === "function_call_output" && typeof item.call_id === "string" && searchIds.has(item.call_id)
-              ? { ...item, output: "[search excerpt omitted]" } : item,
+          ...((searchIds.size || privateIds.size) && Array.isArray(body.input) && { input: body.input.map((item) =>
+            "type" in item && item.type === "function_call_output" && typeof item.call_id === "string" && (searchIds.has(item.call_id) || privateIds.has(item.call_id))
+              ? { ...item, output: searchIds.has(item.call_id) ? "[search excerpt omitted]" : "[dashboard module result omitted]" } : item,
           ) }),
         };
         input.onDebug({

@@ -61,6 +61,7 @@ import {
   isTaskDetailProposal,
   type TaskDetailCommand,
 } from "./task-proposals";
+import { applyModuleAction, inspectModuleAction, isModuleAction, lockModuleAction } from "./module-actions";
 import { inspectProjectDraft } from "./project-proposals";
 
 type DB = Prisma.TransactionClient;
@@ -81,6 +82,7 @@ type Revisions = {
   checklist?: number;
   people?: string;
   activityType?: number;
+  module?: string;
 };
 export type StoredProposalAction = {
   targetId: number | null;
@@ -111,6 +113,11 @@ const domainGrants = {
   "knowledge-create": "knowledge.create",
   "knowledge-update": "knowledge.update",
   "notepad-create": "notepad.create",
+  "notepad-edit": "notepad.update",
+  "finance-expense": "finance.create",
+  "finance-update": "finance.update",
+  "japanese-add": "japanese.vocabulary.manage",
+  "japanese-meaning": "japanese.vocabulary.manage",
 } satisfies Record<AssistantProposalKind, Capability>;
 const taskFields = [
   "title",
@@ -190,6 +197,7 @@ export async function inspectDraft(
   checkLinks = true,
 ): Promise<{ args: Stored; preview: Preview }> {
   const { kind } = draft;
+  if (isModuleAction(kind)) return withDomainActor(actor, () => inspectModuleAction(db, actor.id, { ...draft, kind }));
   if (isKnowledgeProposal(kind))
     return withDomainActor(actor, () =>
       inspectKnowledgeDraft(db, actor, { ...draft, kind }, checkLinks),
@@ -434,7 +442,8 @@ function secondaryCommandKey(key: string, operation: string) {
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
-async function domainLock(db: DB, actor: Actor, kind: AssistantProposalKind) {
+async function domainLock(db: DB, actor: Actor, kind: AssistantProposalKind, targetId: number | null) {
+  if (isModuleAction(kind)) return lockModuleAction(db, actor.id, kind, targetId);
   if (kind === "notepad-create")
     await db.$executeRaw`SELECT pg_advisory_xact_lock(94742, ${actor.id}::integer)`;
   else
@@ -453,6 +462,7 @@ export function sameRevisions(original: Revisions, current: Revisions) {
     "checklist",
     "people",
     "activityType",
+    "module",
   ] as const;
   if (keys.some((key) => original[key] !== current[key]))
     throw new AccessError(failureMessages.stale, 409);
@@ -474,6 +484,7 @@ export async function applyProposalAction(
   };
   const values = args.values;
   return withDomainActor(actor, async () => {
+    if (isModuleAction(kind)) return applyModuleAction(db, actor.id, kind, row.id, args);
     if (kind === "project-create" || kind === "project-update") {
       const fields = args.projectFields!;
       const project = kind === "project-create"
@@ -701,7 +712,7 @@ export async function changeAssistantProposal(
           if (transition.unlinkDependents === true)
             await assertWriteAccess(db, "work.delete", actor);
         }
-        await domainLock(db, actor, kind);
+        await domainLock(db, actor, kind, saved.targetId);
         if (row.expiresAt <= new Date())
           return settleStatus(db, row, "EXPIRED");
         if (body.action === "edit") {

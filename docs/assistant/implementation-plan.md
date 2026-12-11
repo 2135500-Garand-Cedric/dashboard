@@ -232,3 +232,7 @@ Migration `20261207190000_assistant_live_outcomes` adds one nullable request-lev
 ## Phase 5 implementation
 
 The search index derives chunks from active owned Knowledge articles, Notepad notes, tasks, projects and work notes. Transactional source changes invalidate stale evidence before retrieval. Keyword search works without an extension. Optional pgvector ranking uses the same scoped candidates and shares the existing Assistant billing and review safeguards. See the [Phase 5 runbook](phase-5-hybrid-retrieval.md) for setup, offline measurements and paid evaluation prerequisites.
+
+## Phase 6 broader dashboard coverage
+
+The [module matrix and verification notes](phase-6-modules.md) describe the implemented reads, reviewed domain writes and deferred operations. The [consolidated runbook](manual-acceptance-phases-1-6.md) carries the earlier acceptance cases forward. Real-model acceptance and model comparison remain pending.

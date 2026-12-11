@@ -544,33 +544,7 @@ export async function saveTransaction(input: TransactionInput, id?: number) {
   );
 }
 
-// Shared atomic write used when a receipt explicitly creates its expense.
-export async function saveTransactionInDb(
-  db: DB,
-  input: TransactionInput,
-  id?: number,
-) {
-  const fingerprint = requestFingerprint(input);
-  if (id === undefined) {
-    const existing = await db.financialTransaction.findUnique({
-      where: {
-        userId_requestKey: {
-          userId: financeUserId(),
-          requestKey: input.requestKey!,
-        },
-      },
-      include: include(),
-    });
-    if (existing) {
-      if (existing.requestFingerprint !== fingerprint)
-        throw new TransactionConflict(
-          "This form already saved a different entry. Open that transaction or start a new entry.",
-          "REQUEST_ALREADY_USED",
-          existing.id,
-        );
-      return { transaction: serializeTransaction(existing), replayed: true };
-    }
-  }
+export async function inspectTransactionInDb(db: DB, input: TransactionInput, id?: number) {
   const current = id === undefined ? undefined : await rowById(db, id);
   if (current) {
     assertEditable(current);
@@ -642,6 +616,38 @@ export async function saveTransactionInDb(
         );
     }
   }
+  return { current, destination, contentFingerprint, amount };
+}
+
+// Shared atomic write used when a receipt explicitly creates its expense.
+export async function saveTransactionInDb(
+  db: DB,
+  input: TransactionInput,
+  id?: number,
+) {
+  const fingerprint = requestFingerprint(input);
+  if (id === undefined) {
+    const existing = await db.financialTransaction.findUnique({
+      where: {
+        userId_requestKey: {
+          userId: financeUserId(),
+          requestKey: input.requestKey!,
+        },
+      },
+      include: include(),
+    });
+    if (existing) {
+      if (existing.requestFingerprint !== fingerprint)
+        throw new TransactionConflict(
+          "This form already saved a different entry. Open that transaction or start a new entry.",
+          "REQUEST_ALREADY_USED",
+          existing.id,
+        );
+      return { transaction: serializeTransaction(existing), replayed: true };
+    }
+  }
+  const { current, destination, contentFingerprint, amount } =
+    await inspectTransactionInDb(db, input, id);
   const signedAmount =
     input.type === "EXPENSE" || input.type === "TRANSFER"
       ? amount.negated()

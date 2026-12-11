@@ -117,13 +117,13 @@ export function countedUnits(row: ReportTransaction) {
 }
 const day = (value: string) => new Date(`${value}T00:00:00Z`);
 const iso = (value: Date) => value.toISOString().slice(0, 10);
-export function reportingToday() {
+export function reportingToday(now = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: getAppTimeZone(),
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date());
+  }).format(now);
 }
 export function monthStart(value: string, offset = 0) {
   const [year, month] = value.split("-").map(Number);

@@ -406,7 +406,7 @@ export default function AssistantLiveChat({
                         })}
                       />
                     ) : (
-                      <Link className="text-accent underline" href={source.href}>
+                      <Link className="text-accent underline" href={source.href} prefetch={source.href.startsWith("/api/") ? false : undefined}>
                         [{source.reference}] {source.title}
                       </Link>
                     )}

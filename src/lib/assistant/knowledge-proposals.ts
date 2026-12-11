@@ -8,6 +8,7 @@ import {
   assertWriteAccess,
 } from "@/lib/accounts/policy";
 import type { ProviderTool, ProviderToolCall } from "@/lib/ai/provider";
+import { isFolderArchived } from "@/lib/knowledge/folder-tree";
 import { validateFolder } from "@/lib/knowledge/folders";
 import { articleInput, ARTICLE_TYPES } from "@/lib/knowledge/input";
 import { markdown, visitTokens } from "@/lib/knowledge/markdown";
@@ -19,11 +20,12 @@ import type {
   AssistantSourceLink,
   AssistantProposalView,
 } from "./contracts";
-import type { SelectedKnowledge } from "./knowledge-sources";
+import { privateKnowledgeFolders, type SelectedKnowledge } from "./knowledge-sources";
 
 type DB = Prisma.TransactionClient;
 type KnowledgeKind = "knowledge-create" | "knowledge-update";
 export const knowledgeDraftTool = "draft_knowledge_article";
+export const knowledgeAppendTool = "append_knowledge_section";
 export type KnowledgeEdit = {
   revision: number;
   start: number;
@@ -43,11 +45,11 @@ export function isKnowledgeProposal(
 }
 
 const optional = { type: ["string", "null"] };
-export function knowledgeActionTools(actor: Actor): ProviderTool[] {
+export function knowledgeActionTools(actor: Actor, createOnly = false): ProviderTool[] {
   if (!actorCan("assistant.actions", actor)) return [];
   const actions = [
     ...(actorCan("knowledge.create", actor) ? ["create"] : []),
-    ...(actorCan("knowledge.update", actor) ? ["edit"] : []),
+    ...(!createOnly && actorCan("knowledge.update", actor) ? ["edit"] : []),
   ];
   if (!actions.length) return [];
   const properties = {
@@ -62,7 +64,7 @@ export function knowledgeActionTools(actor: Actor): ProviderTool[] {
   return [
     {
       name: knowledgeDraftTool,
-      description:
+      description: createOnly ? "Prepare a new private Knowledge draft from the user’s instructions and authorized current excerpts. User reviews and saves in the editor. Link work only through an exact lookup reference." :
         "Draft Markdown from user notes or the attached excerpt. For edit, body replaces only the attached own-article selection; null preserves metadata. Link work only by a lookup reference.",
       parameters: {
         type: "object",
@@ -74,11 +76,39 @@ export function knowledgeActionTools(actor: Actor): ProviderTool[] {
   ];
 }
 
+export function knowledgeAppendTools(actor: Actor): ProviderTool[] {
+  if (!actorCan("assistant.actions", actor) || !actorCan("knowledge.read", actor) || !actorCan("knowledge.update", actor)) return [];
+  return [{
+    name: knowledgeAppendTool,
+    description: "Prepare an appended section for a current private Knowledge article. Supply its exact read_knowledge reference and only the new Markdown section. The existing body is preserved. Review and save in the editor.",
+    parameters: { type: "object", additionalProperties: false, required: ["target", "body"],
+      properties: { target: { type: "string" }, body: { type: "string" } } },
+  }];
+}
+
+export type KnowledgeAppendTarget = { id: number; revision: number; length: number };
+
+export function parseKnowledgeAppend(
+  call: ProviderToolCall, targets: ReadonlyMap<string, KnowledgeAppendTarget>, message: string, excerpts: readonly string[],
+): KnowledgeDraft {
+  const { target, body } = allowedFields(call.arguments, ["target", "body"]);
+  if (!/\b(?:append|add)\b[^.!?]{0,60}\bsection\b/i.test(message))
+    throw new AccessError("Append a section only when requested explicitly.", 400);
+  const article = typeof target === "string" ? targets.get(target) : undefined;
+  if (!article) throw new AccessError("Read the exact current private article before proposing a section.", 400);
+  const draft = parseKnowledgeAction({ ...call, arguments: { action: "create", body } }, [], null, message, excerpts);
+  return { kind: "knowledge-update", targetId: article.id,
+    values: { body: `\n\n${draft.values.body}` },
+    knowledgeEdit: { revision: article.revision, start: article.length, end: article.length, text: "" },
+  };
+}
+
 export function parseKnowledgeAction(
   call: ProviderToolCall,
   references: AssistantSourceLink[],
   source: SelectedKnowledge | null,
   message: string,
+  currentExcerpts: readonly string[] = [],
 ): KnowledgeDraft {
   const values = allowedFields(call.arguments, [
     "action",
@@ -102,7 +132,7 @@ export function parseKnowledgeAction(
       "Ask the user to attach the exact text to replace from their own article.",
       400,
     );
-  const material = [message, source?.text ?? ""].map((text) =>
+  const material = [message, source?.text ?? "", ...currentExcerpts].map((text) =>
     text.replace(/\r\n?/g, "\n"),
   );
   visitTokens(markdown.parse(values.body, {}), (token) => {
@@ -201,6 +231,7 @@ export async function inspectKnowledgeDraft(
       : null;
   if (draft.kind === "knowledge-update" && !current)
     throw new AccessError("Article is unavailable.", 404);
+  if (current?.folderId && isFolderArchived(await privateKnowledgeFolders(db, actor.id), current.folderId)) throw new AccessError("Article is unavailable.", 404);
   const edit = draft.knowledgeEdit;
   if (
     edit &&

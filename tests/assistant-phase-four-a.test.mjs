@@ -135,3 +135,14 @@ test("a retry that drops a rejected inline deadline remains an incomplete plan",
     { id: "due", type: "task-deadline", target: "@new-task", after: ["new-task"], fields: [{ name: "date", value: "2026-12-11" }] },
   ], rejected), []);
 });
+
+test("neutral chat keeps actions out of the initial catalog while authorized action discovery and French note capture remain available", () => {
+  const options = { message: "Please stream this test reply.", readOnly: false, filesRequested: false, drafting: false, scopedTasks: false };
+  const neutral = liveCapabilities(actor, authority, sources, authority, options);
+  assert.ok(!neutral.tools().some(({ name }) => name.startsWith("propose_")));
+  assert.equal(neutral.discover({ family: "individual" }).status, "ok");
+  const note = liveCapabilities(actor, authority, sources, authority, {
+    ...options, message: "Dans le bloc-notes, capture exactement « Relancer le fournisseur jeudi ».",
+  });
+  assert.ok(note.tools().some(({ name }) => name === "propose_notepad_note"));
+});

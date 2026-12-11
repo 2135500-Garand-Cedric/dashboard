@@ -1,4 +1,5 @@
 import "server-only";
+import { isFolderArchived } from "@/lib/knowledge/folder-tree";
 import { OWNER_DATABASE_USER_ID } from "@/lib/owner-policy";
 import type { Actor } from "@/lib/accounts/context.mjs";
 import { actorCan } from "@/lib/accounts/module-access.mjs";
@@ -18,6 +19,20 @@ import {
 
 type DB = Prisma.TransactionClient;
 const limit = 5;
+
+export function privateKnowledgeFolders(db: DB, userId: number) {
+  return db.knowledgeFolder.findMany({
+    where: { userId }, select: { id: true, parentId: true, name: true, archivedAt: true },
+  });
+}
+
+export async function currentPrivateArticle(db: DB, userId: number, id: number) {
+  const article = await db.knowledgeArticle.findFirst({
+    where: { id, userId, archivedAt: null }, select: { id: true, title: true, folderId: true },
+  });
+  if (article?.folderId && isFolderArchived(await privateKnowledgeFolders(db, userId), article.folderId)) return null;
+  return article;
+}
 
 export function knowledgeScope(value: unknown): KnowledgeScope {
   if (value === "own" || value === "published") return value;
@@ -127,12 +142,14 @@ export async function searchKnowledge(db: DB, actor: Actor, value: unknown) {
     take: limit + 1,
     orderBy: [{ updatedAt: "desc" as const }, { id: "desc" as const }],
   };
+  const folders = scope === "own" ? await privateKnowledgeFolders(db, actor.id) : [];
+  const activeFolders = folders.filter(({ id }) => !isFolderArchived(folders, id)).map(({ id }) => id);
   const matches: KnowledgeSourceView[] =
     scope === "own"
       ? (
           await db.knowledgeArticle.findMany({
             ...options,
-            where: { ...filters, userId: actor.id, archivedAt: null },
+            where: { ...filters, userId: actor.id, archivedAt: null, OR: [{ folderId: null }, { folderId: { in: activeFolders } }] },
             select: { ...select, revision: true },
           })
         ).map((row) => ({ scope, ...row }))
@@ -166,13 +183,14 @@ export async function readKnowledgeSource(
     scope === "own"
       ? await db.knowledgeArticle.findFirst({
           where: { id, userId: actor.id, archivedAt: null },
-          select: { ...select, revision: true },
+          select: { ...select, revision: true, folderId: true },
         })
       : await db.knowledgePublication.findFirst({
           where: { id, publisherId: OWNER_DATABASE_USER_ID, active: true },
           select: { ...select, sourceRevision: true },
         });
-  if (!row) throw new AccessError("Knowledge source not found.", 404);
+  if (!row || ("folderId" in row && row.folderId && isFolderArchived(await privateKnowledgeFolders(db, actor.id), row.folderId)))
+    throw new AccessError("Knowledge source not found.", 404);
   const { body, title, type } = row;
   return {
     scope,

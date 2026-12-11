@@ -5,7 +5,7 @@ import MobileQuickActions from "@/components/MobileQuickActions";
 import { memberCanVisit } from "@/lib/accounts/capabilities";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCapability } from "@/context/AccessContext";
 import { useState } from "react";
 import {
@@ -37,7 +37,11 @@ export default function SideMenu({
   const notifications = useCapability("notifications.read"),
     search = useCapability("search.read");
   const pathname = usePathname();
-  const pageContext = /^\/(?:todos|my-work|projects|events|knowledge)(?:\/(?:published\/)?[1-9]\d*)?$/.test(pathname) ? pathname : null;
+  const router = useRouter();
+  const contextualPath = /^\/(?:todos|my-work|projects|events|knowledge)(?:\/(?:published\/)?[1-9]\d*)?$/.test(pathname) || /^\/finance(?:\/(?:transactions\/[1-9]\d*|settings\/(?:accounts|categories|income-sources)|expenses|income))?$/.test(pathname) ||
+    /^\/japanese\/(?:vocabulary(?:\/[1-9]\d*)?|statistics|categories|practice(?:\/history)?)$/.test(pathname) ||
+    ["/notepad", "/knowledge/published", "/knowledge/templates"].includes(pathname);
+  const pageContext = contextualPath ? pathname : null;
   const ownerNavigation = memberPermissions === undefined;
   const [isOpen, setIsOpen] = useState(false);
 
@@ -164,7 +168,29 @@ export default function SideMenu({
                   onMouseOut={(e) =>
                     (e.currentTarget.style.backgroundColor = "transparent")
                   }
-                  onClick={() => onMenuClick()}
+                  onClick={(event) => {
+                    onMenuClick();
+                    if (item.href !== "/assistant" || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                    const current = new URLSearchParams(window.location.search);
+                    const context = new URLSearchParams();
+                    if (pathname === "/notepad") {
+                      const id = current.get("note");
+                      if (id && /^[1-9]\d{0,9}$/.test(id)) context.set("note", id);
+                    } else if (["/finance", "/finance/expenses", "/finance/income"].includes(pathname)) {
+                      const mode = current.get("mode");
+                      const dateKeys = mode === "year" ? ["mode", "year"] : mode === "month" ? ["mode", "month"]
+                        : current.has("from") && current.has("to") ? ["from", "to"] : [];
+                      if (!mode && dateKeys.length) context.set("mode", "custom");
+                      for (const key of [...dateKeys, "account", "category", "dataset", "currency"]) {
+                        const value = current.get(key);
+                        if (value && /^[a-zA-Z0-9-]{1,12}$/.test(value)) context.set(key, value);
+                      }
+                    }
+                    if (context.size) {
+                      event.preventDefault();
+                      router.push(`/assistant?page=${encodeURIComponent(`${pathname}?${context}`)}`);
+                    }
+                  }}
                 >
                   <Icon className="w-5 h-5" />
                   <span>{item.name}</span>

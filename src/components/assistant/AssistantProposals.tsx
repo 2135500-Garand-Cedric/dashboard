@@ -34,6 +34,11 @@ const titles: Record<AssistantProposalKind, string> = {
   "knowledge-create": "Draft Knowledge article",
   "knowledge-update": "Revise Knowledge article",
   "notepad-create": "Capture Notepad note",
+  "notepad-edit": "Edit Notepad note",
+  "finance-expense": "Record manual expense",
+  "finance-update": "Edit Finance transaction",
+  "japanese-add": "Add Japanese vocabulary",
+  "japanese-meaning": "Edit saved meaning",
 };
 const labels: Record<string, string> = {
   name: "Name",
@@ -43,6 +48,20 @@ const labels: Record<string, string> = {
   targetDate: "Target date",
   activityType: "Calendar activity type",
   title: "Title",
+  account: "Account",
+  accountId: "Account ID",
+  category: "Category",
+  categoryId: "Category ID",
+  amount: "Amount",
+  currency: "Currency",
+  counterparty: "Merchant or counterparty",
+  transactionType: "Transaction type",
+  reimbursement: "Reimbursement tracking",
+  japanese: "Japanese spelling",
+  hiragana: "Reading",
+  english: "Saved meaning",
+  mode: "Note change",
+  length: "Note length",
   description: "Description",
   status: "Status",
   priorityLevel: "Priority",
@@ -334,6 +353,8 @@ function ProposalCard({
                   value={value ?? ""}
                   type={
                     [
+                      "accountId",
+                      "categoryId",
                       "projectId",
                       "stageId",
                       "linkedTaskId",
@@ -350,6 +371,8 @@ function ProposalCard({
                   }
                   min={
                     [
+                      "accountId",
+                      "categoryId",
                       "projectId",
                       "stageId",
                       "linkedTaskId",
@@ -368,6 +391,8 @@ function ProposalCard({
                   onChange={(event) => {
                     const value = event.target.value;
                     const next = [
+                      "accountId",
+                      "categoryId",
                       "projectId",
                       "stageId",
                       "linkedTaskId",

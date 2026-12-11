@@ -5,7 +5,7 @@ import { createOpenAIProvider } from "@/lib/ai/openai";
 import type { AssistantReadSource } from "./read-tools";
 import { assistantEvaluationFingerprint } from "./evaluation-fingerprint.mjs";
 
-const available = ["tasks", "projects", "calendar", "notepad", "knowledge"] as const;
+const available = ["tasks", "projects", "calendar", "notepad", "knowledge", "finance", "japanese", "files"] as const;
 
 function configuredAssistantSources() {
   return [

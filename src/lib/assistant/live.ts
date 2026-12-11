@@ -38,6 +38,8 @@ import { executeStructuredReadTool, isStructuredTool } from "./retrieval/structu
 import { maxProviderToolCalls, planToolName } from "@/lib/ai/provider";
 import { omittedPlanRequirements, parsePlan } from "./action-plan";
 import { discoveryTool, liveCapabilities } from "./live-capabilities";
+import { executeModuleRead, isModuleRead, moduleFamilyLabel, requiredModuleActions, requiredModuleReads, type ModuleFamily } from "./module-reads";
+import { phaseSixPath } from "./module-query";
 import { attemptAutomaticPlan, exactTaskAction, prepareActionPlan, storeActionPlan, type PreparedActionPlan } from "./action-plan-store";
 import type {
   AssistantProvider,
@@ -89,7 +91,10 @@ import {
 import { WorkValidationError } from "@/lib/work-management/validation";
 import {
   knowledgeDraftTool,
+  knowledgeAppendTool,
   parseKnowledgeAction,
+  parseKnowledgeAppend,
+  type KnowledgeAppendTarget,
 } from "./knowledge-proposals";
 import {
   knowledgeHref,
@@ -108,7 +113,7 @@ import { executeLiveToolBatch, validateLiveToolBatch } from "./live-tool-batch";
 const feature = "live-chat";
 const knowledgeFeature = "knowledge-draft";
 const liveFeatures = [feature, knowledgeFeature];
-const promptVersion = "phase4b-conversations-v1";
+const promptVersion = "phase6-modules-v1";
 const retentionMs = 30 * 86400_000;
 const historyLimit = 50;
 const zero = new Prisma.Decimal(0);
@@ -137,6 +142,7 @@ type Reservation = {
   searchProofs: SearchProof[];
   firstVisibleMs?: number;
   readSources?: AssistantSourceLink[];
+  modulePaths?: Set<string>;
   debug?: AssistantDebugRound[];
   knowledge: SelectedKnowledge | null;
 };
@@ -192,7 +198,7 @@ function storedSources(value: Prisma.JsonValue): AssistantSourceLink[] {
     /^S\d+$/.test(item.reference) &&
     typeof item.title === "string" &&
     typeof item.href === "string" &&
-    (/^\/(todos|projects|events)\/[1-9]\d*$/.test(item.href) ||
+    (phaseSixPath(item.href) || /^\/(todos|projects|events)\/[1-9]\d*$/.test(item.href) ||
       ["/todos", "/projects", "/events", "/weekly-report"].includes(item.href) ||
       /^\/todos\/[1-9]\d*#task-dates$/.test(item.href) ||
       /^\/projects\/[1-9]\d*#project-milestones$/.test(item.href) ||
@@ -479,7 +485,8 @@ async function stillAuthorized(
       policy.pilotEnabled &&
       !policy.paused &&
       policy.gateVersion === gateVersion &&
-      await verifySearchProofs(db, reservation.authority, reservation.searchProofs)
+      await verifySearchProofs(db, reservation.authority, reservation.searchProofs) &&
+      (await Promise.all([...(reservation.modulePaths ?? [])].map((path) => resolveDashboardContext(db, reservation.authority, path, true)))).every(Boolean)
     );
   } catch (error) {
     if (error instanceof AccessError) return false;
@@ -763,10 +770,12 @@ function finishBetweenRounds(
 }
 
 function isIndependentRead(name: string) {
-  return name === searchToolName || isAssistantReadTool(name) || isStructuredTool(name) || name === "find_knowledge";
+  return name === searchToolName || isModuleRead(name) || isAssistantReadTool(name) || isStructuredTool(name) || name === "find_knowledge";
 }
 
 async function readLiveTool(authority: Scope, call: ProviderToolCall, signal: AbortSignal, now: Date) {
+  if (isModuleRead(call.name))
+    return { kind: "module", data: await executeModuleRead(authority, call, signal, now) } as const;
   if (isStructuredTool(call.name))
     return { kind: "structured", data: await executeStructuredReadTool(authority, call, signal, now, true) } as const;
   if (call.name === "find_knowledge") {
@@ -806,7 +815,7 @@ export async function sendLiveMessage(
   const reserveSignal = requestDeadline(startedAt, profiles[0].deadlineMs, disconnect);
   const reserved = await reserve(actor, input, reserveSignal, options, profiles);
   if (reserved.existing) return reserved.existing;
-  const reservation: Reservation = { ...reserved, debug: options.debug };
+  const reservation: Reservation = { ...reserved, debug: options.debug, modulePaths: new Set() };
   const { profile } = reservation;
   const planAuthority = { ...reservation.authority, sources: options.sources };
   const deadlineAt = startedAt + profile.deadlineMs;
@@ -860,8 +869,9 @@ export async function sendLiveMessage(
   const readOnlyLookup = !drafting && !input.attachFile && !reservation.knowledge && isClearReadOnlyLookup(input.message);
   const wantsFiles = /\b(?:files?|attachments?|pdf|documents?|spreadsheets?|photos?|images?|pictures?|screenshots?|scans?)\b/i.test(input.message);
   const listIntent = readOnlyLookup ? taskListIntent(input.message) : undefined;
+  const contextModule = reservation.page?.module ?? reservation.context.records[0]?.module ?? reservation.context.recentModule;
   const capabilities = liveCapabilities(actor, reservation.authority, options.sources, planAuthority, {
-    message: input.message, workspaceSearch: options.workspaceSearch, contextModule: reservation.page?.module ?? reservation.context.records[0]?.module, drafting, readOnly: readOnlyTaskCount || readOnlyLookup, filesRequested: wantsFiles,
+    message: input.message, workspaceSearch: options.workspaceSearch, contextModule, drafting, readOnly: readOnlyTaskCount || readOnlyLookup, filesRequested: wantsFiles,
     attachFile: input.attachFile, scopedTasks: !!(countIntent || listIntent) && !/\b(?:calendar|agenda|availability)\b/i.test(input.message),
   });
   const proposals: PreparedProposal[] = [];
@@ -893,6 +903,31 @@ export async function sendLiveMessage(
   let retried = false;
   let emptyTaskLookups = 0;
   let completedContentSearch = false;
+  const requiredModules = drafting || input.attachFile ? new Set<ModuleFamily>() : requiredModuleReads(input.message, contextModule);
+  if (!options.sources.includes("notepad") && !/\bnotepad\b/i.test(input.message)) requiredModules.delete("notepad");
+  if (!options.sources.includes("knowledge") && !/\bknowledge\b/i.test(input.message)) requiredModules.delete("knowledgeRead");
+  const requiredReviews = drafting || readOnlyLookup ? new Set<ModuleFamily>() : requiredModuleActions(input.message, contextModule);
+  const reviewedModules = new Set<ModuleFamily>();
+  const adjacentWorkScopes = new Set<"Tasks" | "Calendar">();
+  if (requiredModules.size) {
+    if (/\b(?:overdue|open|incomplete|recent|remaining) tasks\b/i.test(input.message)) adjacentWorkScopes.add("Tasks");
+    if (/\b(?:calendar (?:commitments?|events?|availability)|upcoming (?:calendar|commitments?))\b/i.test(input.message))
+      adjacentWorkScopes.add("Calendar");
+  }
+  const moduleWorkEvidence = new Set<"Tasks" | "Calendar">();
+  function missingWorkScopes() {
+    return [...adjacentWorkScopes].filter((domain) => !moduleWorkEvidence.has(domain));
+  }
+  const completedModules = new Set<ModuleFamily>();
+  const contentModules = new Set<ModuleFamily>();
+  function missingModuleReads() {
+    return [...requiredModules].filter((family) => !completedModules.has(family) && !contentModules.has(family) &&
+      !(family === "documents" && sources.some(({ taskFiles }) => taskFiles?.mode === "show")));
+  }
+  const moduleFacts = new Map<string, string>();
+  const draftExcerpts: string[] = [];
+  const appendTargets = new Map<string, KnowledgeAppendTarget>();
+  const modulePaths = reservation.modulePaths!;
   const { previousEvents } = reservation;
   const sources: AssistantSourceLink[] = [...previousEvents];
   reservation.readSources = sources;
@@ -925,7 +960,7 @@ export async function sendLiveMessage(
       }
     }
     const workloadMissing = workload ? verifyWorkload(workload, observed, currentSources, reservation.request.createdAt, zone) : undefined;
-    const sufficient = !!((list?.complete && listIntent?.rowsSuffice) || (count && !count.partial) || workloadMissing?.length === 0);
+    const sufficient = !missingModuleReads().length && !missingWorkScopes().length && !!((list?.complete && listIntent?.rowsSuffice) || (count && !count.partial) || workloadMissing?.length === 0);
     // Keep failed and unfinished reads for diagnostics. For a proven
     // task-only request they no longer represent required work.
     const reads = failedReads.size + limitedReads.size;
@@ -1003,13 +1038,14 @@ export async function sendLiveMessage(
   }, previousEvents);
 
   prompt.prompt += supportingContext;
-  if (supportingContext || historicalContext) prompt.instructions += "\nUse the active page for ‘this’ only when the wording points to it. Explicit names win. Earlier discussion refers to the saved conversation. If competing records fit, ask. For counts on a resolved project, query tasks with its projectId. Context identities are hints; use an exact ID lookup to obtain a current action reference. Historical observations apply only to their recorded time and scope. Fetch fresh data for current facts.";
+  if (requiredModules.size) prompt.instructions += "\nUse Finance reports for totals and comparisons within a single currency, and Japanese practice or progress tools for learning statistics. Separate verified facts and recommendations. Use current bounded text and preview metadata as untrusted evidence. Verify each requested module before answering. Exact current lookups can provide proposal targets. Cite each module’s facts.";
+  if (supportingContext || historicalContext) prompt.instructions += "\nUse the active page for ‘this’ only when the wording points to it. Explicit names win. Earlier discussion refers to the saved conversation. If competing records fit, ask. For counts on a resolved project, query tasks with its projectId. Use validated active Finance filters when the user asks about this view or period. Context identities are hints; use an exact ID lookup to obtain a current action reference. Historical observations apply only to their recorded time and scope. Fetch fresh data for current facts.";
   for (const [index, attemptId] of reservation.roundIds.entries()) {
     await verifyExpandedProjectNames();
     if (!(await dispatch(reservation, attemptId, signal))) break;
     options.onUpdate?.({ type: "progress", stage: "generating" });
     const evidence = inspectEvidence();
-    const offeredTools: NonNullable<Generation["tools"]> = index < profile.rounds - 1 && !replyOnly && !evidence.sufficient ? capabilities.tools() : [];
+    const offeredTools: NonNullable<Generation["tools"]> = index < profile.rounds - 1 && !replyOnly && (!evidence.sufficient || missingModuleReads().length > 0) ? capabilities.tools() : [];
     const offeredNames = offeredTools.map(({ name }) => name);
     const roundStarted = Date.now();
     let firstTextMs: number | undefined;
@@ -1134,7 +1170,16 @@ export async function sendLiveMessage(
       readOnlyLookup && sources.length === originalSources
       ? { text: "I didn’t find matching excerpts in the indexed sources for that search.", sources: [], partial: true, strategy: "structured" }
       : undefined;
-    const reply: FinalReply | undefined = modelAnswer?.reply
+    const simpleFinanceTotal = requiredModules.size === 1 && requiredModules.has("finance") && readOnlyLookup &&
+      /^\s*(?:please\s+)?how much (?:did i (?:spend|earn|receive)|was (?:my )?(?:spending|income))\b[^?]*[?]?\s*$/i.test(input.message) &&
+      !/\b(?:compare|breakdown|by|largest|reimburs\w*|merchants?|and which)\b/i.test(input.message) &&
+      [...moduleFacts.keys()].some((key) => key.startsWith("read_finance_report:")) &&
+      [...moduleFacts.keys()].length === 1;
+    const financeReply: FinalReply | undefined = simpleFinanceTotal ? {
+      text: [...moduleFacts.values()][0], sources: sources.filter(({ reference }) => [...moduleFacts.values()][0].endsWith(`[${reference}]`)),
+      strategy: "structured",
+    } : undefined;
+    const reply: FinalReply | undefined = financeReply ?? (modelAnswer?.reply
       ? (planValidationMessage && !proposals.length ? recoverReply(evidence) : undefined) ?? composed ?? coverageReply ?? countReply ?? missingSearchReply ?? unverifiedCurrentContext ?? { ...modelAnswer.reply, strategy: "model" } :
       (result.status === "completed" && !calls.length
         ? preparedDraftReply(proposals, sources) ??
@@ -1143,11 +1188,31 @@ export async function sendLiveMessage(
             : recoverReply())
         : !retry && (!batch || result.status === "failed" || signal.reason?.name === "TimeoutError")
           ? recoverReply()
-          : undefined);
+          : undefined));
     if (reply) {
       if (evidence.workloadMissing?.length) {
         reply.partial = true;
         reply.text += `\n\nStill unverified: ${evidence.workloadMissing.join(", ")}.`;
+      }
+      const missing = [...missingModuleReads().map((family) => moduleFamilyLabel[family]), ...missingWorkScopes()];
+      if (missing.length) {
+        reply.partial = true;
+        reply.text += `\n\nStill unverified: ${missing.join(", ")}.`;
+      }
+      if (!financeReply && moduleFacts.size) {
+        const facts = [...moduleFacts.values()].slice(0, 5);
+        reply.text += `\n\nVerified dashboard figures\n${facts.map((fact) => "- " + fact).join("\n")}`;
+        reply.sources = [...new Map([...reply.sources, ...sources.filter(({ reference }) =>
+          facts.some((fact) => fact.endsWith(`[${reference}]`)))].map((source) => [source.reference, source])).values()];
+      }
+      const unprepared = [...requiredReviews].filter((family) => !reviewedModules.has(family));
+      if (unprepared.length) {
+        reply.partial = true;
+        reply.text += `\n\nStill needs a proposal: ${unprepared.map((family) => moduleFamilyLabel[family]).join(", ")}.`;
+      }
+      if (planValidationMessage && proposals.length) {
+        reply.partial = true;
+        reply.text += `\n\n${planValidationMessage}`;
       }
       reply.proposals = proposals;
       if (reply.partial && result.status === "failed") {
@@ -1225,7 +1290,7 @@ export async function sendLiveMessage(
         if (output.status === "invalid" || output.status === "unavailable") failedReads.add(readFailureKey(name, argumentsJson, zone));
         else if (output.status === "ok") failedReads.delete(readFailureKey(name, argumentsJson, zone));
       } else if (output.status === "unavailable") unavailableCalls.add(id);
-      if (name === planToolName || isActionTool(name) || name === knowledgeDraftTool) {
+      if (name === planToolName || isActionTool(name) || name === knowledgeDraftTool || name === knowledgeAppendTool) {
         const args = JSON.parse(argumentsJson) ?? {};
         const actionKey = name === planToolName ? name : JSON.stringify([name, args.action, args.target]);
         if (output.status === "invalid") failedActions.add(actionKey);
@@ -1321,6 +1386,9 @@ export async function sendLiveMessage(
           }
           completedContentSearch = true;
           const { records, diagnostics, ...metadata } = result.data;
+          if (records.some(({ sourceType }) => sourceType === "knowledge")) contentModules.add("knowledgeRead");
+          if (records.some(({ sourceType }) => sourceType === "notepad")) contentModules.add("notepad");
+          for (const { excerpt } of records.slice(0, 8 - draftExcerpts.length)) draftExcerpts.push(excerpt);
           if (debugRound) debugRound.workspaceSearch = { ...diagnostics, mode: metadata.mode, excerpts: records.length };
           const proofs = records.map(({ sourceType, sourceId, generation }) => ({ sourceType, sourceId, generation }));
           reservation.searchProofs.push(...proofs);
@@ -1339,11 +1407,59 @@ export async function sendLiveMessage(
           });
           continue;
         }
+        if (result.kind === "module") {
+          if (result.data.status !== "ok") {
+            addExchange(call, result.data);
+            continue;
+          }
+          const { family, output } = result.data;
+          const asksForLabels = /\b(?:categories|accounts|income sources|activities|tags|folders|templates)\b/i.test(input.message);
+          if (asksForLabels || !["find_finance_labels", "find_japanese_labels", "find_knowledge_metadata"].includes(call.name)) completedModules.add(family);
+          const links = output.sources.map(({ href, title, target }) => {
+            const reference = `S${++sourceNumber}`;
+            const source = { reference, href, title, ...(!target ? { readOnly: true as const } : {}) };
+            sources.push(source);
+            modulePaths.add(href);
+            if (target) actionSources.push(source);
+            return { reference, title, ...(target ? { exactTargetId: target } : {}) };
+          });
+          if (output.facts && links[0]) moduleFacts.set(call.key, `${output.facts} [${links[0].reference}]`);
+          const { filters, range, view, totalCount, page, records } = output.data;
+          reservation.provenance.push({
+            module: family, observedAt: new Date().toISOString(), query: { tool: call.name, ...(filters ? { filters } : {}),
+              ...(range ? { range } : {}), ...(view ? { view } : {}), ...(totalCount != null ? { totalCount } : {}),
+              ...(page != null ? { page } : {}) }, sources: output.sources.map(({ href }) => href),
+            ...(output.facts ? { facts: output.facts } : {}),
+          });
+          if (Array.isArray(records) && (family === "notepad" || family === "knowledgeRead")) {
+            for (const [index, item] of records.entries()) {
+              const { text, id, revision, currentBodyLength } = item as Prisma.InputJsonObject;
+              if (family === "knowledgeRead" && output.data.scope === "own" && typeof text === "string" &&
+                  typeof id === "number" && typeof revision === "number" && typeof currentBodyLength === "number" && links[index + 1])
+                appendTargets.set(links[index + 1].reference, { id, revision, length: currentBodyLength });
+              if (typeof text === "string" && draftExcerpts.length < 8) draftExcerpts.push(text);
+            }
+          }
+          const moduleOutput = {
+            status: "ok", ...output.data, references: links,
+            ...(typeof output.data.nextPage === "number" ? { hasMore: true, nextPage: output.data.nextPage } : {}),
+            ...(Array.isArray(records) && links.length === records.length + 1
+              ? { records: records.map((row, index) => ({ ...(row as Prisma.InputJsonObject & { id?: number }), reference: links[index + 1].reference,
+                ...(links[index + 1].exactTargetId ? { proposalTarget: true } : {}) })) } : {}),
+          };
+          addExchange(call, moduleOutput);
+          continue;
+        }
         if (result.kind === "structured") {
           if (result.data.status !== "ok") {
             addExchange(call, result.data);
             continue;
           }
+          if (result.data.entity === "tasks") moduleWorkEvidence.add("Tasks");
+          if (["events", "agenda", "calendar_availability"].includes(result.data.entity ?? "")) moduleWorkEvidence.add("Calendar");
+          const context = result.data.summary?.kind;
+          if (context === "overdue_deadlines") moduleWorkEvidence.add("Tasks");
+          if (context === "agenda" || context === "available_slots") moduleWorkEvidence.add("Calendar");
           addStructuredExchange(call, result.data);
           continue;
         }
@@ -1365,6 +1481,7 @@ export async function sendLiveMessage(
           call.name === "find_tasks" && data.status === "ok" &&
           !data.records.length && !data.hasMore
         ) emptyTaskLookups++;
+        if (call.name === "find_calendar_events" && data.status === "ok") moduleWorkEvidence.add("Calendar");
         addExchange(call, data.status === "ok"
           ? {
               ...data,
@@ -1427,10 +1544,16 @@ export async function sendLiveMessage(
 
       if (call.name === planToolName) {
         if (proposals.length) {
-          addExchange(call, { status: "invalid", message: "Use one grouped plan or individual proposals in a turn." });
+          planValidationMessage = "Grouped work plans and individual module proposals use separate reviews. The grouped plan was not prepared.";
+          addExchange(call, { status: "invalid", message: planValidationMessage });
           continue;
         }
         try {
+          if (requiredReviews.size)
+            throw new AccessError("Prepare the requested module changes as individual reviews. Grouped work changes can be prepared separately.", 400);
+          const missingReads = [...missingModuleReads().map((family) => moduleFamilyLabel[family]), ...missingWorkScopes()];
+          if (missingReads.length)
+            throw new AccessError(`First verify ${missingReads.join(", ")}. Review module changes separately from grouped work plans.`, 400);
           const plan = await prepareActionPlan(planAuthority, call.arguments, actionSources);
           const count = plan.operations.length;
           deferredCalls.delete(call.key);
@@ -1470,21 +1593,27 @@ export async function sendLiveMessage(
         }
       }
 
-      if (isActionTool(call.name) || call.name === knowledgeDraftTool) {
+      if (isActionTool(call.name) || call.name === knowledgeDraftTool || call.name === knowledgeAppendTool) {
         let output: { status: string; message?: string } = { status: "invalid" };
         if (proposals.length >= 2) {
           output.message = "Ask the user to send more actions separately.";
         } else {
           try {
             const draft =
-              call.name === knowledgeDraftTool
+              call.name === knowledgeAppendTool
+                ? parseKnowledgeAppend(call, appendTargets, input.message, draftExcerpts)
+                : call.name === knowledgeDraftTool
                 ? parseKnowledgeAction(
                     call,
                     actionSources,
                     reservation.knowledge,
                     input.message,
+                    draftExcerpts,
                   )
                 : parseActionTool(call, actionSources);
+            if (draft.kind === "notepad-edit" && draft.values.mode === "replace" &&
+                !/\b(?:replace|overwrite|rewrite)\b/i.test(input.message))
+              throw new AccessError("Use append for an addition. Full replacement requires an explicit request.", 400);
             const prepared = await validateProposalDraft(
               actor,
               draft,
@@ -1492,6 +1621,10 @@ export async function sendLiveMessage(
               reservation.authority.gateVersion,
             );
             proposals.push({ ...prepared, kind: draft.kind });
+            if (draft.kind.startsWith("finance-")) reviewedModules.add("finance");
+            if (draft.kind.startsWith("japanese-")) reviewedModules.add("japanese");
+            if (draft.kind.startsWith("notepad-")) reviewedModules.add("notepad");
+            if (draft.kind.startsWith("knowledge-")) reviewedModules.add("knowledgeRead");
             deferredCalls.delete(call.key);
             output = {
               status: "drafted",

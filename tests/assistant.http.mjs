@@ -790,3 +790,60 @@ test("search index HTTP management and streamed retrieval require owner access a
     await db.$disconnect();
   }
 });
+
+test("Finance report and reviewed expense work through streamed HTTP without sending private rows", {
+  skip: process.env.RUN_ASSISTANT_STREAM_HTTP_TEST !== "1" || !process.env.ASSISTANT_LIVE_SOURCES?.split(",").includes("finance"),
+  timeout: 120_000,
+}, async () => {
+  assertAssistantTestDatabase();
+  const { PrismaClient } = await import("../src/generated/prisma/index.js");
+  const { seedPhaseSix } = await import("./helpers/assistant-phase-six-fixtures.mjs");
+  const db = new PrismaClient();
+  const fixture = await assistantFixture(db);
+  const actor = await fixture.createActor({ owner: true });
+  const member = await fixture.createActor();
+  const seeded = await seedPhaseSix(db, actor.id);
+  const key = randomUUID();
+  const expenseKey = randomUUID();
+  const base = process.env.AUTH_TEST_URL || "http://localhost:3000";
+  function http(actor, path, body, method = body ? "POST" : "GET", stream = false) {
+    return fetch(base + "/api/assistant" + path, {
+      method, body: body && JSON.stringify(body), signal: AbortSignal.timeout(60_000),
+      headers: { origin: base, cookie: "next-auth.session-token=" + actor.token, ...(body && { "content-type": "application/json" }),
+        ...(stream && { accept: "application/x-ndjson" }) },
+    });
+  }
+  try {
+    await db.assistantPolicy.update({ where: { id: 1 }, data: {
+      pilotEnabled: true, paused: false, approvalMode: "ADVANCED", monthlyGlobalUsd: "2", monthlyUserUsd: "2", maxRequestUsd: "0.20",
+    } });
+    const prompt = "How much did I spend in CAD in January 2026 for the Cedar HTTP fixture?";
+    assert.equal((await http(member, "/live", { key, message: prompt })).status, 403);
+    const report = await http(actor, "/live?debug=1", { key, message: prompt }, "POST", true);
+    const events = (await report.text()).trim().split("\n").map(JSON.parse);
+    assert.equal(events.at(-1).result.status, "SUCCEEDED");
+    assert.match(events.at(-1).result.message, /125\.1250/);
+    assert.equal(events.at(-1).result.sources[0].href, "/finance");
+    const debug = await (await http(actor, "/live?debug=1&key=" + key)).json();
+    assert.ok(debug.rounds.some(({ request }) => request?.includes("[dashboard module result omitted]")));
+
+    const action = await http(actor, "/live", { key: expenseKey,
+      message: `Record a new Finance expense for Cedar HTTP. Use account #${seeded.cad.id} and category #${seeded.grocery.id}.` }, "POST", true);
+    const actionEvents = (await action.text()).trim().split("\n").map(JSON.parse);
+    assert.equal(actionEvents.at(-1).result.status, "SUCCEEDED");
+    const queued = await (await http(actor, "/proposals")).json();
+    const pending = queued.proposals.find(({ kind, status }) => kind === "finance-expense" && status === "PENDING");
+    assert.ok(pending);
+    assert.equal(pending.after.amount, "12.3400");
+    assert.equal(await db.financialTransaction.count({ where: { description: "Cedar HTTP expense" } }), 0);
+    const approved = await http(actor, "/proposals/" + pending.id, { action: "approve", version: pending.version }, "POST");
+    assert.equal(approved.status, 200, await approved.clone().text());
+    assert.equal((await approved.json()).status, "APPLIED");
+    assert.equal(await db.financialTransaction.count({ where: { userId: actor.id, accountId: seeded.cad.id, description: "Cedar HTTP expense" } }), 1);
+  } finally {
+    await db.assistantRequest.deleteMany({ where: { userId: actor.id, requestKey: { in: [key, expenseKey] } } });
+    await seeded.cleanup();
+    await fixture.cleanup();
+    await db.$disconnect();
+  }
+});
