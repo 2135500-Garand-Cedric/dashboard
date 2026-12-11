@@ -167,6 +167,7 @@ test(
       );
       assert.equal(before.result.summary.vocabularyCount, 3400);
       assert.equal(before.result.summary.average, 0);
+      assert.equal(before.result.lastPracticed.all.undated, totalLinks);
       const targets = await db.activityVocab.findMany({
         where: { userId: user.id, activityId: 1 },
         take: 1000,
@@ -256,6 +257,11 @@ test(
       );
       assert.ok(Math.abs(after.result.summary.average - expected) < 1e-10);
       assert.equal(after.result.summary.practiced, 1000);
+      const recency = after.result.lastPracticed;
+      assert.equal(recency.all.withinPeriod, 1000);
+      assert.equal(recency.all.undated, totalLinks - 1000);
+      assert.equal(recency.activities.find(({ id }) => id === 1).withinPeriod, 1000);
+      assert.ok(recency.activities.filter(({ id }) => id !== 1).every(({ withinPeriod }) => withinPeriod === 0));
       console.log(
         JSON.stringify({
           vocabulary: words.length,

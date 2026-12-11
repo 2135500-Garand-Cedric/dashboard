@@ -96,6 +96,7 @@ export async function readJapaneseVocabulary(
         id: true,
         activityId: true,
         status: true,
+        lastPracticed: true,
         vocabId: true,
         verbFormId: true,
       },
