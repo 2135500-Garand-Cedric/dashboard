@@ -1,4 +1,6 @@
 import "server-only";
+import { modelTime } from "../temporal";
+import { deadlineState } from "@/lib/work-management/planning-rules";
 import type { Prisma } from "@/generated/prisma";
 import { runAsActor } from "@/lib/accounts/context.mjs";
 import { AccessError, allowedFields } from "@/lib/accounts/policy";
@@ -24,14 +26,14 @@ export const contexts = {
 export type ContextName = keyof typeof contexts;
 
 type DB = Prisma.TransactionClient;
-export const contextKeys = ["kind", "from", "through", "projectId", "week", "page", "startTime", "endTime", "durationMinutes"] as const;
+export const contextKeys = ["kind", "from", "through", "projectId", "projectIds", "week", "page", "startTime", "endTime", "durationMinutes"] as const;
 
 export const upcomingDeadlineBounds = { defaultDays: 7, maxDays: 31 } as const;
 export const contextFields = {
   agenda: ["from", "through", "page"],
   available_slots: ["from", "through", "page", "startTime", "endTime", "durationMinutes"],
-  overdue_deadlines: ["page"],
-  upcoming_deadlines: ["from", "through", "page"],
+  overdue_deadlines: ["projectIds", "page"],
+  upcoming_deadlines: ["projectIds", "from", "through", "page"],
   project_summary: ["projectId"],
   weekly_work: ["week"],
 } as const satisfies Record<ContextName, readonly string[]>;
@@ -53,6 +55,7 @@ async function deadlinePage(
   pageValue: unknown,
   timeZone: string,
   canReadProjects: boolean,
+  now: Date,
 ) {
   const page = queryNumber(pageValue, maxQueryPage, "page", 1);
   const limit = defaultQueryPageSize;
@@ -83,7 +86,14 @@ async function deadlinePage(
   return {
     status: "ok", entity: "tasks", totalCount,
     ...pageMetadata(page, limit, totalCount > skip + limit),
-    records: sorted.slice(skip, skip + limit).map(({ row }) => recordView(entities.tasks, fields, row)),
+    records: sorted.slice(skip, skip + limit).map(({ row }) => {
+      const result = recordView(entities.tasks, fields, row);
+      return {
+        ...result,
+        fields: { ...result.fields, ...(row.deadlineAt && { deadlineLocal: modelTime(row.deadlineAt, timeZone).local }) },
+        deadline: deadlineState({ date: row.deadlineDate, at: row.deadlineAt, status: row.status, archived: false }, now, timeZone),
+      };
+    }),
   } as const;
 }
 
@@ -115,13 +125,13 @@ export async function workContext(
       hasMore: result.hasMore,
       nextPage: result.nextPage,
       summary: { from, through, timeZone, scope: "Calendar dashboard feed" },
-      records: result.records.map(({ id, title, href, kind, status, startLocal, endLocal, allDayStart, allDayEndExclusive }) => ({
+      records: result.records.map(({ id, title, href, kind, status, startAt, endAt, startLocal, endLocal, allDayStart, allDayEndExclusive }) => ({
         id, title, href,
         fields: {
-          kind: kind ?? null, status,
-          startLocal: startLocal ?? allDayStart ?? null,
-          endLocal: endLocal ?? allDayEndExclusive ?? null,
+          kind: kind ?? null, status, timeZone,
           allDay: !!allDayStart,
+          ...(allDayStart ? { allDayStart, allDayEndExclusive: allDayEndExclusive ?? null } :
+            { startAt: startAt ?? null, endAt: endAt ?? null, startLocal: startLocal ?? null, endLocal: endLocal ?? null }),
         },
       })),
       ...(result.records.length ? {} : { provenance: { title: "Calendar agenda", href: "/events" } }),
@@ -171,10 +181,19 @@ export async function workContext(
     params.set("deadlineTo", through);
   }
   const where = workQueryWhere(parseWorkQuery(params), actor.id, now, timeZone);
-  const result = await deadlinePage(db, where, input.page, timeZone, canReadProjects);
+  let projectIds: number[] | undefined;
+  if (input.projectIds != null) {
+    if (!Array.isArray(input.projectIds) || !input.projectIds.length || input.projectIds.length > 10)
+      throw new AccessError("Use 1 to 10 project IDs for scoped deadlines, or null for all accessible tasks.", 400);
+    projectIds = [...new Set(input.projectIds.map((id) => queryNumber(id, maxRecordId, "project ID")))].sort((a, b) => a - b);
+    if (!canReadProjects || await db.workProject.count({ where: { userId: actor.id, id: { in: projectIds } } }) !== projectIds.length)
+      return { status: "unavailable" };
+  }
+  const result = await deadlinePage(db, { AND: [where, ...(projectIds ? [{ projectId: { in: projectIds } }] : [])] },
+    input.page, timeZone, canReadProjects, now);
   return {
     ...result,
-    summary: { timeZone, kind: input.kind, from: params.get("deadlineFrom"), through: params.get("deadlineTo") },
+    summary: { timeZone, kind: input.kind, projectIds, from: params.get("deadlineFrom"), through: params.get("deadlineTo") },
     provenance: { title: "Task deadlines", href: entities.tasks.href },
   };
 }

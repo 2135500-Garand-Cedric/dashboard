@@ -2,7 +2,7 @@ import {
   assistantStreamType, type AssistantLiveEvent, type AssistantLiveUpdate, type AssistantRequestView,
 } from "@/lib/assistant/contracts";
 
-async function assistantResponse(
+export async function assistantResponse(
   path: string,
   init?: RequestInit,
 ) {
@@ -22,7 +22,7 @@ async function assistantResponse(
   }
 }
 
-async function parseAssistantResponse<T>(response: Response) {
+export async function parseAssistantResponse<T>(response: Response) {
   const body = await response.json().catch(() => null);
   if (!response.ok)
     throw new AssistantFetchError(
@@ -100,7 +100,4 @@ export class AssistantFetchError extends Error {
   }
 }
 
-export function assistantDebugFilename({ key, createdAt }: { key: string; createdAt: string }) {
-  const timestamp = new Date(createdAt).toISOString().replaceAll(":", "-");
-  return `assistant-debug-${timestamp}-${key}.json`;
-}
+export { assistantDebugFilename } from "@/lib/assistant/debug-filename";

@@ -30,16 +30,20 @@ export type ProviderToolExchange = {
   outputJson: string;
 };
 
+export type ProviderReasoning = { id: string; encryptedContent: string };
+
 export type ProviderUsage = {
   inputTokens: number;
   outputTokens: number;
   cachedInputTokens?: number;
   cacheWriteInputTokens?: number;
+  reasoningTokens?: number;
   requestId?: string;
 };
 
 export type Generation = {
   model: string;
+  reasoning?: "none" | "low" | "medium";
   limits?: {
     maxInput: number;
     maxBilledInput: number;
@@ -48,6 +52,7 @@ export type Generation = {
     timeoutMs: number;
   };
   prompt: string;
+  optionalContext?: string;
   signal: AbortSignal;
   onTextDelta?: (text: string) => void;
   instructions?: string;
@@ -55,6 +60,7 @@ export type Generation = {
   tools?: readonly ProviderTool[];
   parallelToolCalls?: boolean;
   exchanges?: readonly ProviderToolExchange[];
+  reasoningByRound?: ReadonlyMap<number, readonly ProviderReasoning[]>;
   allowReplyOnly?: boolean;
   onDebug?: (details: AssistantDebugRound) => void;
 };
@@ -65,6 +71,7 @@ export type ProviderResult =
       model: string;
       text: string;
       toolCalls?: readonly ProviderToolCall[];
+      reasoningItems?: readonly ProviderReasoning[];
     })
   | {
       status: "failed";

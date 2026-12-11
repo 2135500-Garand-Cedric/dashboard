@@ -1,10 +1,7 @@
 import "server-only";
 import { estimateTextTokens } from "@/lib/ai/context-budget";
 
-const common = { provider: "openai", model: "gpt-6-luna" } as const;
-
-export const routineOpenAIProfile = {
-  ...common,
+export const routineExecutionProfile = {
   maxInput: 16_000,
   maxBilledInput: 32_000,
   maxOutput: 1024,
@@ -14,8 +11,7 @@ export const routineOpenAIProfile = {
   deadlineMs: 45_000,
 };
 
-export const extendedOpenAIProfile = {
-  ...common,
+export const extendedExecutionProfile = {
   maxInput: 24_000,
   maxBilledInput: 64_000,
   maxOutput: 2048,
@@ -25,11 +21,11 @@ export const extendedOpenAIProfile = {
   deadlineMs: 75_000,
 };
 
-export type LiveProfile = typeof routineOpenAIProfile;
+export type LiveProfile = typeof routineExecutionProfile;
 export const liveLeaseMs = 90_000;
 
 export function executionProfiles(message: string, drafting: boolean, allowExtended: boolean) {
   return allowExtended && (drafting || estimateTextTokens(message) >= 220)
-    ? [extendedOpenAIProfile, routineOpenAIProfile]
-    : [routineOpenAIProfile];
+    ? [extendedExecutionProfile, routineExecutionProfile]
+    : [routineExecutionProfile];
 }

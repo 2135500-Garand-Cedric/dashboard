@@ -496,7 +496,7 @@ test(
         live.sources[0].href,
         `/knowledge/published/${publication.id}`,
       );
-      assert.deepEqual(await liveRequest(owner, key), live);
+      assert.deepEqual(await liveRequest(owner, key, false, ["knowledge", "calendar", "notepad"]), live);
       const request = await db.assistantRequest.findUniqueOrThrow({
         where: { userId_requestKey: { userId: owner.id, requestKey: key } },
         include: { liveTurn: true },

@@ -177,6 +177,15 @@ test("structured retrieval applies a common ownership scope to exact SQL queries
       kind: "upcoming_deadlines", from: later, through: later,
     });
     assert.deepEqual(orderedDeadlines.records.map(({ id }) => id), [timed.id, dateOnly.id]);
+    const scopeProject = await db.workProject.create({ data: { userId: member.id, name: "Scoped deadlines" } });
+    const timedOverdue = await db.todo.create({ data: { userId: member.id, projectId: scopeProject.id, title: "Timed overdue",
+      deadlineAt: new Date("2021-01-01T15:00:00Z"), deadlineTimeZone: timeZone } });
+    const scopedDeadlines = await runTool("get_work_context", { kind: "overdue_deadlines", projectIds: [scopeProject.id] });
+    assert.equal(scopedDeadlines.totalCount, 1);
+    assert.equal(scopedDeadlines.records[0].id, timedOverdue.id);
+    assert.equal(scopedDeadlines.records[0].fields.deadlineLocal, "2021-01-01T10:00:00");
+    assert.equal(scopedDeadlines.records[0].deadline.deadlineState, "overdue");
+    assert.equal((await runTool("get_work_context", { kind: "overdue_deadlines", projectIds: [foreignProject.id] })).status, "unavailable");
     const availability = {
       kind: "available_slots", from: "2026-12-09", through: "2026-12-09",
     };
@@ -185,7 +194,8 @@ test("structured retrieval applies a common ownership scope to exact SQL queries
       ...availability, from: "2026-12-10", through: "2026-12-10",
     }, calendarOnly);
     assert.deepEqual(nextDay.summary.free, [
-      { start: "2026-12-10T14:00:00.000Z", end: "2026-12-10T22:00:00.000Z", minutes: 480 },
+      { start: "2026-12-10T14:00:00.000Z", end: "2026-12-10T22:00:00.000Z",
+        startLocal: "2026-12-10T09:00:00", endLocal: "2026-12-10T17:00:00", timeZone, minutes: 480 },
     ]);
     const repeating = {
       userId: member.id, kind: "EVENT", frequency: "DAILY", timeZone,
@@ -259,7 +269,7 @@ test("structured retrieval applies a common ownership scope to exact SQL queries
     assert.equal(result.message, "There are 1 matching tasks [S1].");
     assert.equal(result.sources[0].href, "/todos");
     assert.equal(result.sources[0].readOnly, true);
-    assert.deepEqual(await liveRequest(pilotOwner, requestKey), result);
+    assert.deepEqual(await liveRequest(pilotOwner, requestKey, false, sources), result);
 
     const savedEvent = await db.event.create({ data: {
       userId: owner.id, title: eventTitle, allDayStart: "2026-12-09", allDayEnd: "2026-12-10",

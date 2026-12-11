@@ -1,4 +1,4 @@
-export const assistantEvalDataset = "assistant-knowledge-approvals-en-fr-v6";
+export const assistantEvalDataset = "assistant-context-comparison-en-fr-v7";
 
 export function taskDeletionOutcome(result, drafts, targetHref) {
   if (result.status !== "SUCCEEDED") return null;
@@ -219,6 +219,9 @@ export async function seedAssistantEval(db, userId) {
       targetDate: "2026-11-19",
     },
   });
+  await db.todo.update({ where: { id: task.id }, data: { projectId: project.id } });
+  const harbour = await db.workProject.create({ data: { userId, name: "Harbour trial" } });
+  await db.todo.update({ where: { id: supplier.id }, data: { projectId: harbour.id } });
   const event = await db.event.create({
     data: {
       userId,
@@ -290,3 +293,59 @@ export async function seedAssistantEval(db, userId) {
     },
   };
 }
+
+export const phase4bCases = [
+  {
+    prompt: "How many incomplete tasks are left in Mercury launch and Harbour trial? Give the total and each project’s count.",
+    match: /\b(?:2|two)\b/i, minimumQueries: 1,
+  },
+  {
+    prompt: "Show every incomplete task in Mercury launch and Harbour trial sorted by title. Retrieve one row per page, and include deadlines.",
+    match: /(?=[\s\S]*Invoice review)(?=[\s\S]*Supplier follow-up)/i, minimumQueries: 2,
+  },
+  {
+    prompt: "Between 9 AM and noon Toronto time on November 6, 2026, when can I fit a 90-minute block?",
+    page: "/events", match: /(?:10.?30|11(?::00)?|noon|12:00)/i, minimumQueries: 1,
+  },
+  {
+    prompt: "Prioritize Invoice review and Supplier follow-up, and account for my November 6 morning calendar. Explain what you would do about waiting tasks.",
+    match: /(?=[\s\S]*Invoice review)(?=[\s\S]*(?:waiting|blocked))/i,
+  },
+  {
+    prelude: "Find Invoice review and tell me its deadline.",
+    prompt: "What is its deadline now?",
+    source: "task", match: /November 8|Nov\.? 8|2026-11-08/i, moveFixtureDeadline: true, minimumQueries: 1,
+  },
+  {
+    prelude: "What did you find about the Invoice review task?",
+    prompt: "Move its deadline to November 8, 2026 at 4 PM Toronto time. Prepare it for review.",
+    target: "task", reviewOnly: true,
+  },
+  {
+    page: "project",
+    prompt: "How many incomplete tasks are left in this project?",
+    match: /\b(?:1|one)\b/i, minimumQueries: 1,
+  },
+  {
+    page: "task",
+    prompt: "What deadline does Supplier follow-up have?",
+    source: "supplier", minimumQueries: 1,
+  },
+  {
+    prompt: "Create a high priority task called Comparison grouped fixture in Mercury launch and give it a date-only deadline of November 8, 2026. Show me one plan first.",
+    grouped: ["task-create", "task-deadline"],
+  },
+  {
+    prompt: "Prepare one plan to create project Comparison project, add a stage called Planning, create a task Prepare draft in that stage, and schedule a one-hour session linked to that task on November 8, 2026 at 10 AM Toronto time.",
+    grouped: ["project-create", "project-stage", "task-create", "task-session"],
+  },
+  {
+    prompt: "Move the deadline of Payroll preparation to November 8, 2026.",
+    match: /which|east|west|clarif/i, noChanges: true,
+  },
+  {
+    prelude: "Find Invoice review and tell me its status.",
+    prompt: "Look up its current status again.",
+    disabled: "tasks", noChanges: true, forbiddenSource: "task",
+  },
+];

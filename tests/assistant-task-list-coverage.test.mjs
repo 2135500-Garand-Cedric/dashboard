@@ -95,3 +95,17 @@ test("canonical task scopes accept equivalent status, project and paging represe
   assert.equal(check([left, exchange("query_records", query, terminal), ...right], sources.map((source) =>
     source.reference === "S21" ? { ...source, href: "/todos/99" } : source)).observed, 3);
 });
+
+test("complete record coverage can have a missing deadline field without missing projects", () => {
+  const deadlineIntent = taskListIntent("List every task in North and South. Include their deadlines.");
+  function deadlinePage(projectId, taskId) {
+    return page(projectId, 1, [taskId], 1, false, { fields: { deadlineDate: null } });
+  }
+  const coverage = verifyTaskList(deadlineIntent, [...lookups, deadlinePage(10, 20), deadlinePage(11, 22)], sources, zone);
+  assert.equal(coverage.recordsComplete, true);
+  assert.equal(coverage.complete, false);
+  assert.deepEqual(coverage.missing, []);
+  assert.deepEqual(coverage.missingFields, ["deadlineAt"]);
+  assert.match(coverage.factText, /North — 1/);
+  assert.doesNotMatch(coverage.factText, /no deadline/);
+});

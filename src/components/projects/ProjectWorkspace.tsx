@@ -241,7 +241,7 @@ export default function ProjectWorkspace({ id }: { id: number }) {
                 </summary>
                 <div className="absolute right-0 z-20 mt-1 flex w-52 flex-col gap-1 rounded-lg border border-card-border bg-card-bg p-2 shadow-xl">
                   {assistant && (
-                    <Link href={`/assistant?project=${id}`} className={button}>
+                    <Link href={`/assistant?page=/projects/${id}`} className={button}>
                       <SparklesIcon className="size-4" aria-hidden="true" />{" "}
                       Assistant
                     </Link>

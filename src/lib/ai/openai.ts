@@ -1,6 +1,7 @@
 import "server-only";
 import OpenAI from "openai";
-import { routineOpenAIProfile } from "@/lib/assistant/live-profile";
+import { enabledModelProfiles } from "@/lib/assistant/model-profiles";
+import { routineExecutionProfile } from "@/lib/assistant/live-profile";
 import type {
   ResponseCreateParamsNonStreaming,
   ResponseInput,
@@ -15,7 +16,7 @@ import type {
 import { maxProviderToolCalls, toolArgumentLimit, toolCallIdPattern } from "./provider";
 import { assessModelInput } from "./context-budget";
 
-export { routineOpenAIProfile } from "@/lib/assistant/live-profile";
+export { routineExecutionProfile } from "@/lib/assistant/live-profile";
 
 const knownRejections = new Set([400, 401, 403, 404, 422, 429]);
 const debugResponseLimit = 32_000;
@@ -25,13 +26,19 @@ function boundedRequest(
   input: Generation,
   limits: NonNullable<Generation["limits"]>,
 ): { body: ResponseCreateParamsNonStreaming; admission: ReturnType<typeof assessModelInput> } {
+  let prompt = input.prompt + (input.optionalContext ?? "");
   const messages: ResponseInput = [
     ...(input.history ?? []),
-    { role: "user", content: input.prompt },
+    { role: "user", content: prompt },
   ];
   const exchanges = input.exchanges ?? [];
   const toolOutputs: ResponseInput = [];
   for (const [index, exchange] of exchanges.entries()) {
+    if (exchange.round !== undefined && exchange.round !== exchanges[index - 1]?.round) {
+      for (const { id, encryptedContent } of input.reasoningByRound?.get(exchange.round) ?? []) {
+        messages.push({ type: "reasoning", id, encrypted_content: encryptedContent, summary: [] });
+      }
+    }
     messages.push({
       type: "function_call",
       call_id: exchange.id,
@@ -49,7 +56,7 @@ function boundedRequest(
     }
   }
   const body: ResponseCreateParamsNonStreaming = {
-    model: routineOpenAIProfile.model,
+    model: input.model,
     input: messages,
     instructions: input.instructions,
     tools: input.tools?.map((tool) => ({
@@ -59,7 +66,8 @@ function boundedRequest(
     })),
     parallel_tool_calls: !!input.parallelToolCalls && !!input.tools?.length,
     max_output_tokens: limits.maxOutput,
-    reasoning: { effort: "none" },
+    reasoning: { effort: input.reasoning ?? "none" },
+    ...(input.reasoning && input.reasoning !== "none" && { include: ["reasoning.encrypted_content"] }),
     service_tier: "default",
     truncation: "disabled",
     store: false,
@@ -69,10 +77,17 @@ function boundedRequest(
   let removed = 0;
   while (true) {
     const admission = assessModelInput({ ...body, stream: !!input.onTextDelta }, limits, {
-      instructions: input.instructions, prompt: input.prompt, history: history.slice(removed),
+      instructions: input.instructions, prompt, history: history.slice(removed),
       exchanges, tools: body.tools ?? [], discardedHistory: removed,
     });
-    if (admission.fits || removed === history.length) return { body, admission };
+    if (admission.fits) return { body, admission };
+    if (removed === history.length) {
+      if (prompt === input.prompt) return { body, admission };
+      prompt = input.prompt;
+      messages[history.length] = { role: "user", content: prompt };
+      body.input = messages.slice(removed);
+      continue;
+    }
     removed = Math.min(removed + 2, history.length);
     body.input = messages.slice(removed);
   }
@@ -81,10 +96,12 @@ function boundedRequest(
 function usageFrom(
   response: OpenAI.Responses.Response,
   requestId: string | null | undefined,
+  model: string,
   limits: NonNullable<Generation["limits"]>,
 ): ProviderUsage | null {
   const usage = response.usage;
-  if (!usage || response.model !== routineOpenAIProfile.model) return null;
+  if (!usage || response.model !== model) return null;
+  const reasoningTokens = usage.output_tokens_details?.reasoning_tokens ?? 0;
   const inputTokens = usage.input_tokens;
   const outputTokens = usage.output_tokens;
   const cachedInputTokens = usage.input_tokens_details?.cached_tokens ?? 0;
@@ -94,11 +111,12 @@ function usageFrom(
     ![
       inputTokens,
       outputTokens,
+      reasoningTokens,
       cachedInputTokens,
       cacheWriteInputTokens,
     ].every((value) => Number.isSafeInteger(value) && value >= 0) ||
     inputTokens > limits.maxBilledInput ||
-    outputTokens > limits.maxOutput ||
+    outputTokens > limits.maxOutput || reasoningTokens > outputTokens ||
     cachedInputTokens + cacheWriteInputTokens > inputTokens
   )
     return null;
@@ -107,6 +125,7 @@ function usageFrom(
     outputTokens,
     cachedInputTokens,
     cacheWriteInputTokens,
+    ...(usage.output_tokens_details && { reasoningTokens }),
     requestId:
       requestId && /^[A-Za-z0-9_-]{1,128}$/.test(requestId)
         ? requestId
@@ -213,15 +232,17 @@ export function createOpenAIProvider(
     apiKey,
     baseURL: "https://api.openai.com/v1",
     maxRetries: 0,
-    timeout: routineOpenAIProfile.timeoutMs,
+    timeout: routineExecutionProfile.timeoutMs,
     logLevel: "off",
     fetch: transport,
   });
   return {
     async generate(input) {
       if (input.signal.aborted) return { status: "canceled" };
-      const limits = input.limits ?? routineOpenAIProfile;
-      if (input.model !== routineOpenAIProfile.model ||
+      const limits = input.limits ?? routineExecutionProfile;
+      const model = enabledModelProfiles().find(({ model }) => model === input.model);
+      if (!model || model.reasoning !== (input.reasoning ?? "none") ||
+          limits.maxOutput > model.maxOutput || limits.maxBilledInput + limits.maxOutput > model.contextWindow ||
           (input.exchanges?.length ?? 0) > (limits.rounds - 1) * maxProviderToolCalls)
         return { status: "failed", reason: "failure" };
       let checked = boundedRequest(input, limits);
@@ -249,7 +270,7 @@ export function createOpenAIProvider(
       if (input.onDebug) {
         const wire = { ...body, stream: !!input.onTextDelta };
         input.onDebug({
-          request: JSON.stringify(wire, null, 2),
+          request: JSON.stringify(wire, (key, value) => key === "encrypted_content" ? "[redacted]" : value, 2),
           admission,
           estimatedInputTokens: admission.estimatedTokens,
         });
@@ -263,7 +284,7 @@ export function createOpenAIProvider(
         if (!completed) return { status: "unknown", reason: "interrupted" };
         const { data: response, requestId } = completed;
         if (input.onDebug) {
-          const output = JSON.stringify(response.output ?? [], null, 2);
+          const output = JSON.stringify((response.output ?? []).filter(({ type }) => type !== "reasoning"), null, 2);
           input.onDebug({
             response: output.slice(0, debugResponseLimit),
             responseTruncated: output.length > debugResponseLimit,
@@ -272,10 +293,16 @@ export function createOpenAIProvider(
             detail: `${replyOnly ? "Omitted tool definitions to fit the confirmation within the input limit. " : ""}OpenAI response status: ${response.status ?? "missing"}.`,
           });
         }
-        const usage = usageFrom(response, requestId, limits);
-        return usage
-          ? readOutput(response, usage, body.parallel_tool_calls === true)
-          : { status: "unknown" };
+        const usage = usageFrom(response, requestId, input.model, limits);
+        if (!usage) return { status: "unknown" };
+        const result = readOutput(response, usage, body.parallel_tool_calls === true);
+        if (result.status !== "completed" || !result.toolCalls?.length || !input.reasoning || input.reasoning === "none") return result;
+        const reasoningItems = response.output.flatMap((item) =>
+          item.type === "reasoning" && toolCallIdPattern.test(item.id) && typeof item.encrypted_content === "string" &&
+            item.encrypted_content.length <= limits.maxBilledInput
+            ? [{ id: item.id, encryptedContent: item.encrypted_content }]
+            : []);
+        return reasoningItems.length ? { ...result, reasoningItems } : result;
       } catch (error) {
         input.onDebug?.({
           detail: error instanceof OpenAI.APIError && error.status

@@ -11,6 +11,11 @@ function normalizedWords(value: string) {
   return value.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
+export function projectNameContains(title: string, name: string) {
+  const alias = normalizedWords(name.trim().toLowerCase());
+  return !!alias && ` ${normalizedWords(title.trim().toLowerCase())} `.includes(` ${alias} `);
+}
+
 const statuses = entities.tasks.fields.status.values!;
 const incompleteStatuses = statuses.filter((status) => !closedTaskStatuses.some((closed) => closed === status));
 
@@ -30,12 +35,11 @@ export function resolvedProjectEvidence(
     const name = args.query.trim().toLowerCase();
     if (!wanted.has(name)) continue;
     const candidates = matches.get(name) ?? new Map<number, Project>();
-    const alias = normalizedWords(name);
     for (const project of data.records) {
       const title = project.title.trim().toLowerCase();
       // An exact name wins. A shorthand is usable only when that search
       // returned one untruncated candidate containing the whole name.
-      const shorthand = data.records.length === 1 && alias && ` ${normalizedWords(title)} `.includes(` ${alias} `);
+      const shorthand = data.records.length === 1 && projectNameContains(title, name);
       if ((title === name || shorthand) && authorized.get(project.reference)?.href === `/projects/${project.id}`)
         candidates.set(project.id, project);
     }
@@ -47,6 +51,14 @@ export function resolvedProjectEvidence(
   }));
 }
 
+type ScalarPredicate = { equals?: unknown; not?: unknown; in?: unknown[] };
+
+export function enumMembers(values: readonly string[], predicate: ScalarPredicate) {
+  const inclusions = predicate.in ?? (predicate.equals !== undefined ? [predicate.equals] : undefined);
+  if (inclusions) return values.filter((value) => inclusions.includes(value));
+  if (typeof predicate.not === "string") return values.filter((value) => predicate.not !== value);
+}
+
 // Prove only a bounded conjunction over the registered status enum and a
 // finite set of authorized project IDs. Other predicates may change scope.
 export function taskQueryEvidence(name: string, args: Record<string, unknown>, zone: string, incomplete: boolean) {
@@ -55,7 +67,7 @@ export function taskQueryEvidence(name: string, args: Record<string, unknown>, z
     typeof args.id !== "number" || !Number.isSafeInteger(args.id) || args.id < 1
     : name !== "query_records" || args.entity !== "tasks") return;
   const parsed = parseStructuredQuery(related ? args.query ?? {} : args, zone, entities.tasks);
-  const predicates = (parsed.filters.OR ?? parsed.filters.AND ?? []) as Record<string, { equals?: unknown; not?: unknown; in?: unknown[] }>[];
+  const predicates = (parsed.filters.OR ?? parsed.filters.AND ?? []) as Record<string, ScalarPredicate>[];
   if (parsed.archive !== "active" || (parsed.filters.OR && predicates.length > 1)) return;
   let ids: number[] | undefined = related ? [args.id as number] : undefined;
   let allowedStatuses = [...statuses];
@@ -68,7 +80,7 @@ export function taskQueryEvidence(name: string, args: Record<string, unknown>, z
     }
     const includes = condition.in ?? (condition.equals !== undefined ? [condition.equals] : undefined);
     if (field === "status" && (includes || typeof condition.not === "string")) {
-      allowedStatuses = allowedStatuses.filter((status) => includes ? includes.includes(status) : status !== condition.not);
+      allowedStatuses = enumMembers(allowedStatuses, condition)!;
     } else if (field === "projectId" && includes?.every((id) => typeof id === "number")) {
       const candidates = includes as number[];
       ids = ids ? ids.filter((id) => candidates.includes(id)) : candidates;

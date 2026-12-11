@@ -164,7 +164,7 @@ const definitions = {
     kinds: ["task-deadline", "task-followup"],
     source: "calendar",
     description:
-      "Draft a deadline or follow-up for a looked-up task. Use date for date-only or start for an exact time. SNOOZE reschedules an active follow-up. Confirm recurring deadline scope.",
+      "Draft a deadline or follow-up for a looked-up task. Use date for date-only or start for an exact time. Reason and followUpMode are for follow-ups only. Confirm recurring deadline scope.",
     properties: {
       action: target,
       target,
@@ -236,7 +236,7 @@ export function registeredActionFields(kind: string, legacy = false) {
     (legacy || ((kind !== "task-session" || !["timingKind", "linkedTask", "completion", "scope"].includes(key)) &&
     (kind !== "event-create" || !["completion", "scope", "durationMinutes"].includes(key)) &&
     (kind !== "event-update" || !["linkedTask", "durationMinutes"].includes(key)) &&
-    (kind !== "task-deadline" || key !== "followUpMode")))));
+    (kind !== "task-deadline" || !["followUpMode", "reason"].includes(key))))));
 }
 
 export function parseRegisteredAction(

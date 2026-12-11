@@ -88,7 +88,8 @@ test("availability merges overlapping commitments and excludes windows shorter t
 });
 
 test("the full structured and legacy catalog fits routine admission after two project lookups", async () => {
-  const { createOpenAIProvider, routineOpenAIProfile } = modules.load("src/lib/ai/openai.ts");
+  const { createOpenAIProvider } = modules.load("src/lib/ai/openai.ts");
+  const { defaultModelProfile } = modules.load("src/lib/assistant/model-profiles.ts");
   const { assistantReadTools } = modules.load("src/lib/assistant/read-tools.ts");
   const { actionPlanTool } = modules.load("src/lib/assistant/action-plan.ts");
   const { assistantActionTools } = modules.load("src/lib/assistant/action-tools.ts");
@@ -122,19 +123,19 @@ test("the full structured and legacy catalog fits routine admission after two pr
   const debug = {};
   const provider = createOpenAIProvider("fixture", async () => {
     calls++;
-    return Response.json({ status: "completed", model: routineOpenAIProfile.model, output: [
+    return Response.json({ status: "completed", model: defaultModelProfile.model, output: [
       { type: "message", role: "assistant", content: [{ type: "output_text", text: "Fixture" }] },
     ], usage: { input_tokens: 200, output_tokens: 8 } });
   });
   const result = await provider.generate({
-    model: routineOpenAIProfile.model,
+    model: defaultModelProfile.model,
     ...livePrompt(actor, new Date("2026-12-06T15:00:00Z"), {
       message: prompt, drafting: false, knowledge: null,
     }, []),
     tools, exchanges, onDebug: (round) => Object.assign(debug, round),
     signal: new AbortController().signal,
   });
-  assert.equal(result.status, "completed");
+  assert.equal(result.status, "completed", JSON.stringify(debug.admission));
   assert.equal(calls, 1);
   assert.ok(debug.admission.exchangeTokens > 0);
   assert.equal(debug.admission.catalog.tools, 18);
@@ -151,7 +152,8 @@ test("direct and related queries share the same bounds and advertise authorized 
   const relation = tools.find(({ name }) => name === "get_related_records");
   const direct = { ...query.parameters.properties };
   delete direct.entity;
-  assert.deepEqual(direct, relation.parameters.properties.query.anyOf[0].properties);
+  const structural = Object.fromEntries(Object.entries(direct).map(([name, schema]) => [name, Object.fromEntries(Object.entries(schema).filter(([field]) => field !== "description"))]));
+  assert.deepEqual(structural, relation.parameters.properties.query.anyOf[0].properties);
   assert.deepEqual([direct.limit.minimum, direct.limit.maximum, direct.page.maximum], [1, 20, 200]);
   assert.match(direct.limit.description, /null.*8.*pageSize/);
   assert.equal(direct.filters.items.properties.value.anyOf.at(-1).maxItems, 10);
@@ -204,4 +206,53 @@ test("read corrections share intent only when defaults and predicates preserve s
   const context = (through) => readFailureKey("get_work_context",
     JSON.stringify({ kind: "upcoming_deadlines", from: "2026-12-10", through }), zone);
   assert.notEqual(context("2027-01-10"), context("2027-01-09"));
+});
+
+test("completed pages tolerate an empty extra page but retain drift and gaps", () => {
+  const { LookupCoverage } = modules.load("src/lib/assistant/live-result-coverage.ts");
+  const coverage = new LookupCoverage();
+  function page(number, totalCount, records, hasMore) {
+    const args = JSON.stringify({ entity: "tasks", page: number, limit: 4 });
+    updateLookupCoverage(coverage, "query_records", args, { totalCount, records, hasMore, pageSize: 4, nextPage: number + 1 }, zone);
+  }
+  page(1, 4, [1, 2, 3, 4].map((id) => ({ id })), false);
+  page(2, 4, [], false);
+  assert.equal(coverage.size, 0);
+  page(2, 5, [{ id: 5 }], false);
+  assert.equal(coverage.size, 1);
+  const open = ["NEW", "BACKLOG", "WAITING", "TODO", "IN_PROGRESS"];
+  const queryKey = (filters) => readFailureKey("query_records", JSON.stringify({ entity: "tasks", filters }), zone);
+  assert.equal(queryKey([{ field: "status", op: "in", value: open }]), queryKey([
+    { field: "status", op: "ne", value: "DONE" }, { field: "status", op: "ne", value: "CANCELLED" },
+  ]));
+});
+
+test("non-nullable not_null is redundant only in a conjunction with a null argument", () => {
+  const notNull = { field: "status", op: "not_null", value: null };
+  const project = { field: "projectId", op: "eq", value: 4 };
+  const statuses = { field: "status", op: "in", value: ["TODO", "WAITING"] };
+  const query = (match, filters) => parseStructuredQuery({ entity: "tasks", match, filters }, zone);
+  assert.deepEqual(query("all", [project, statuses, notNull]).filters, query("all", [project, statuses]).filters);
+  assert.throws(() => query("any", [project, notNull]), /status.*non-nullable.*not_null/);
+  assert.throws(() => query("all", [{ ...notNull, op: "is_null" }]), /status.*non-nullable.*is_null/);
+  assert.throws(() => query("all", [{ ...notNull, value: "TODO" }]), /status.*not_null.*null value/);
+  assert.throws(() => query("all", [{ ...notNull, op: "gt", value: "TODO" }]), /status.*gt/);
+});
+
+test("final continuation requires an exact missing project scope and its pending page window", () => {
+  const { LookupCoverage, pendingTaskPages } = modules.load("src/lib/assistant/live-result-coverage.ts");
+  const coverage = new LookupCoverage();
+  const args = { entity: "projects", id: 4, relation: "tasks", query: { limit: 100, sort: [{ field: "title", direction: "asc" }] } };
+  const name = "get_related_records";
+  const result = { status: "ok", page: 1, nextPage: 2, pageSize: 20, hasMore: true, totalCount: 21, records: [] };
+  const exchange = { name, argumentsJson: JSON.stringify(args), outputJson: JSON.stringify(result) };
+  updateLookupCoverage(coverage, name, exchange.argumentsJson, result, zone);
+  assert.deepEqual(pendingTaskPages([exchange], coverage, new Set([4]), false, zone), [{
+    name, arguments: { ...args, query: { ...args.query, limit: 20, page: 2 } }, expectedTotal: 21,
+  }]);
+  assert.deepEqual(pendingTaskPages([exchange], coverage, new Set([5]), false, zone), []);
+  assert.deepEqual(pendingTaskPages([exchange], coverage, new Set([4]), true, zone), []);
+  const page2 = { ...result, page: 2, hasMore: false };
+  updateLookupCoverage(coverage, name, JSON.stringify({ ...args, query: { ...args.query, page: 2, limit: 20 } }), page2, zone);
+  assert.deepEqual(pendingTaskPages([exchange], coverage, new Set([4]), false, zone), []);
 });

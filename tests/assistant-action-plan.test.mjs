@@ -6,7 +6,7 @@ const { load } = accountModules({}, { "server-only": {} });
 const { actionPlanTool, parsePlan, planCommandKey } = load("src/lib/assistant/action-plan.ts");
 const { approvalForText, selectedOperations } = load("src/lib/assistant/action-plan-store.ts");
 const { liveReservationFor } = load("src/lib/assistant/live-metering.ts");
-const { routineOpenAIProfile, extendedOpenAIProfile } = load("src/lib/assistant/live-profile.ts");
+const { routineExecutionProfile, extendedExecutionProfile } = load("src/lib/assistant/live-profile.ts");
 const { toolArgumentLimit } = load("src/lib/ai/provider.ts");
 
 function operation(id, type, fields, target = null, after = []) {
@@ -25,6 +25,18 @@ test("temporary references produce a deterministic topological plan and constrai
   assert.throws(() => selectedOperations(plan, ["p", "p"]), /at least one/);
   assert.equal(planCommandKey("fixture", "p"), planCommandKey("fixture", "p"));
   assert.notEqual(planCommandKey("fixture", "p"), planCommandKey("fixture", "t"));
+});
+
+test("session link aliases resolve to the exact task and reject conflicting targets", () => {
+  const task = operation("t", "task-create", { title: "Write notes" });
+  const session = operation("s", "task-session", { linkedTask: "@t" });
+  const parsed = parsePlan({ operations: [session, task] })[1];
+  assert.equal(parsed.target, "@t");
+  assert.deepEqual(parsed.after, ["t"]);
+  assert.deepEqual(parsed.fields, []);
+  assert.throws(() => parsePlan({ operations: [{ ...session, target: "S1" }, task] }), /conflicting linkedTask/);
+  assert.throws(() => parsePlan({ operations: [session] }), /missing operation/);
+  assert.throws(() => parsePlan({ operations: [operation("s", "task-session", { linkedTask: "a task title" })] }), /invalid or conflicting/);
 });
 
 test("plan shape rejects cycles, unresolved keys, unsafe fields and excessive rows", () => {
@@ -58,6 +70,6 @@ test("the grouped tool is permission scoped and keeps the established reserve ce
   assert.deepEqual(actionPlanTool({ actor: member, sources: ["projects"] }), []);
   assert.equal(toolArgumentLimit("propose_action_plan"), 4600);
   assert.equal(toolArgumentLimit("propose_task_create"), 1024);
-  assert.equal(liveReservationFor(routineOpenAIProfile).mul(routineOpenAIProfile.rounds).toFixed(6), "0.018048");
-  assert.equal(liveReservationFor(extendedOpenAIProfile).mul(extendedOpenAIProfile.rounds).toFixed(6), "0.063168");
+  assert.equal(liveReservationFor(routineExecutionProfile).mul(routineExecutionProfile.rounds).toFixed(6), "0.018048");
+  assert.equal(liveReservationFor(extendedExecutionProfile).mul(extendedExecutionProfile.rounds).toFixed(6), "0.063168");
 });

@@ -138,7 +138,7 @@ export default function AssistantSettingsPanel({
           {setupMessage ?? "OpenAI is configured."}
         </p>
         <p className="mt-1 text-sm text-foreground/65">
-          Model <span className="font-mono">{liveModel}</span>
+          Default model <span className="font-mono">{liveModel}</span>
         </p>
       </header>
       {error && (

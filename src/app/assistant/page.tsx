@@ -4,7 +4,12 @@ import { findAssistantPolicy, isAssistantOwner } from "@/lib/assistant/ledger";
 import { liveChatConfiguration } from "@/lib/assistant/live-config";
 import AssistantWorkspace from "@/components/assistant/AssistantWorkspace";
 
-export default async function AssistantPage() {
+export default async function AssistantPage({ searchParams }: {
+  searchParams: Promise<{ page?: string; task?: string; project?: string }>;
+}) {
+  const { page, task, project } = await searchParams;
+  const pagePath = typeof page === "string" ? page : typeof task === "string" ? `/todos/${task}`
+    : typeof project === "string" ? `/projects/${project}` : undefined;
   const actor = await requirePagePermission("assistant.use");
   const policy = await findAssistantPolicy();
   const config = liveChatConfiguration();
@@ -22,6 +27,7 @@ export default async function AssistantPage() {
             : null);
   return (
     <AssistantWorkspace
+      pagePath={pagePath}
       canReadUsage={hasPermission(actor, "assistant.usage.read")}
       owner={owner}
       unavailable={unavailable}

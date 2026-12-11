@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { accountModules } from "./helpers/accounts.mjs";
 
-const { createOpenAIProvider, routineOpenAIProfile } = accountModules(
-  {},
-  { "server-only": {} },
-).load("src/lib/ai/openai.ts");
+const { load } = accountModules({}, { "server-only": {} });
+const { createOpenAIProvider, routineExecutionProfile } = load("src/lib/ai/openai.ts");
+const { defaultModelProfile } = load("src/lib/assistant/model-profiles.ts");
 const signal = new AbortController().signal;
 const input = {
-  model: routineOpenAIProfile.model,
+  model: defaultModelProfile.model,
   prompt: "Quel est le statut?",
   signal,
 };
@@ -25,7 +24,7 @@ function mockResponse(overrides = {}) {
     {
       id: "resp_test",
       object: "response",
-      model: routineOpenAIProfile.model,
+      model: defaultModelProfile.model,
       status: "completed",
       output: [],
       usage,
@@ -114,13 +113,14 @@ test("the Responses adapter uses bounded, stateless calls with strict custom too
   });
   assert.deepEqual(result, {
     status: "completed",
-    model: routineOpenAIProfile.model,
+    model: defaultModelProfile.model,
     text: "",
     toolCalls: [{ id: "call_test", name, arguments: { id: 7 } }],
     inputTokens: 240,
     outputTokens: 80,
     cachedInputTokens: 64,
     cacheWriteInputTokens: 20,
+    reasoningTokens: 15,
     requestId: "req_test",
   });
   assert.deepEqual(JSON.parse(debug.request), sent);
@@ -180,7 +180,7 @@ test("input admission removes an entire old turn while preserving the prompt and
     ] });
   });
   const result = await provider.generate({
-    ...input, limits: { ...routineOpenAIProfile, maxBilledInput: 5_000 },
+    ...input, limits: { ...routineExecutionProfile, maxBilledInput: 5_000 },
     history: [
       { role: "user", content: "Old question ".repeat(300) }, { role: "assistant", content: "Old answer" },
       { role: "user", content: "Recent question" }, { role: "assistant", content: "Recent answer" },
@@ -344,7 +344,7 @@ test("streams only visible text and validates the complete response and its usag
       { type: "response.output_text.delta", delta: "Bonjour" },
       { type: "response.function_call_arguments.delta", delta: '{"private":' },
       { type: "response.completed", response: {
-        model: routineOpenAIProfile.model,
+        model: defaultModelProfile.model,
         status: "completed",
         output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Bonjour!" }] }],
         usage,
@@ -444,4 +444,42 @@ test("a standard SDK response exposes final text for server-verified citations",
   const result = await provider.generate(input);
   assert.equal(result.status, "completed");
   assert.equal(result.text, "The test task is due Friday. [S1]");
+});
+
+test("only an enabled profile can request its supported reasoning and replay encrypted tool-round state", async (t) => {
+  const previous = process.env.ASSISTANT_MODEL_PROFILES;
+  process.env.ASSISTANT_MODEL_PROFILES = "luna-56";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ASSISTANT_MODEL_PROFILES;
+    else process.env.ASSISTANT_MODEL_PROFILES = previous;
+  });
+  const model = "gpt-5.6-luna";
+  let calls = 0;
+  const debug = {};
+  const provider = createOpenAIProvider("mock-credential", async (_url, options) => {
+    const body = JSON.parse(options.body);
+    assert.equal(body.model, model);
+    assert.equal(body.store, false);
+    assert.deepEqual(body.reasoning, { effort: "low" });
+    assert.deepEqual(body.include, ["reasoning.encrypted_content"]);
+    if (++calls === 1) return mockResponse({ model, output: [
+      { type: "reasoning", id: "rs_test", summary: [], encrypted_content: "opaque-test-value" },
+      { type: "function_call", call_id: "call_followup", name: "find_tasks", arguments: "{}" },
+    ] });
+    assert.deepEqual(body.input.slice(-3).map(({ type }) => type), ["reasoning", "function_call", "function_call_output"]);
+    assert.equal(body.input.at(-3).encrypted_content, "opaque-test-value");
+    return mockResponse({ model, output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Done" }] }] });
+  });
+  assert.equal((await provider.generate({ ...input, model, reasoning: "medium" })).status, "failed");
+  assert.equal(calls, 0);
+  const first = await provider.generate({ ...input, model, reasoning: "low", onDebug: (details) => Object.assign(debug, details) });
+  assert.doesNotMatch(debug.response, /opaque-test-value/);
+  assert.equal(first.reasoningTokens, 15);
+  const second = await provider.generate({ ...input, model, reasoning: "low",
+    exchanges: [{ round: 0, id: "call_followup", name: "find_tasks", argumentsJson: "{}", outputJson: "{}" }],
+    reasoningByRound: new Map([[0, first.reasoningItems]]),
+    onDebug: (details) => Object.assign(debug, details),
+  });
+  assert.equal(second.status, "completed");
+  assert.doesNotMatch(debug.request, /opaque-test-value/);
 });

@@ -255,7 +255,7 @@ export default function AssistantUsageSummary({
                     {row.attempts === 1 ? "attempt" : "attempts"} ·{" "}
                     {row.inputTokens.toLocaleString()} input /{" "}
                     {row.outputTokens.toLocaleString()} output tokens
-                    {` · ${row.cachedInputTokens ?? 0} cached / ${row.cacheWriteInputTokens ?? 0} cache writes`}
+                    {` · ${row.cachedInputTokens ?? 0} cached / ${row.cacheWriteInputTokens ?? 0} cache writes / ${row.reasoningTokens ?? 0} reasoning`}
                   </p>
                 </div>
                 <p className="font-mono text-sm tabular-nums">

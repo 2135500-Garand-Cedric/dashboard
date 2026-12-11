@@ -57,6 +57,26 @@
       "scope": "own"
     }
   },
+  "/api/assistant/conversations/[id]": {
+    "PATCH": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    },
+    "DELETE": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    }
+  },
+  "/api/assistant/conversations": {
+    "GET": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    },
+    "POST": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    }
+  },
   "/api/assistant/knowledge-sources": {
     "GET": {
       "guard": "requirePermission",

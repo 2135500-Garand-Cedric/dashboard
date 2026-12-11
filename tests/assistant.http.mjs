@@ -1,7 +1,9 @@
+import { DateTime } from "luxon";
+import { strFromU8, unzipSync } from "fflate";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { calendarGapPrompt, capturedCountReply, crossModulePrompt, separateCountPrompt, taskCountPrompt, taskDetailsPrompt, taskDetailsWithContextPrompt, taskExhaustivePrompt, taskStagePrompt } from "./helpers/assistant-count-repro.mjs";
+import { existingPriorityDeadlinePrompt, existingDeadlinePrompt, actionSelectiveDeadlinePrompt, sequentialPagedTaskPrompt, stageNullFilterPrompt, stageInvalidScopePrompt, actionOmittedStagePrompt, taskDetailsWrongCountsPrompt, actionDefaultStagePrompt, actionDeadlinePrompt, actionProjectPrompt, discoveryPrompt, pagedTaskPrompt, calendarGapPrompt, capturedCountReply, crossModulePrompt, separateCountPrompt, taskCountPrompt, taskDetailsPrompt, taskDetailsWithContextPrompt, taskExhaustivePrompt, taskStagePrompt } from "./helpers/assistant-count-repro.mjs";
 import {
   assertAssistantTestDatabase,
   assistantFixture,
@@ -117,7 +119,17 @@ test(
     const projectCountKey = randomUUID();
     const fallbackKey = randomUUID();
     const separateKey = randomUUID();
+    const pagedKey = randomUUID();
+    const sequentialPageKey = randomUUID();
+    const existingActionKeys = [randomUUID(), randomUUID()];
+    const stageRecoveryKey = randomUUID();
+    const stageFailureKey = randomUUID();
+    const selectivePlanKey = randomUUID();
+    const discoveryKey = randomUUID();
+    const realActionKeys = [randomUUID(), randomUUID(), randomUUID()];
     const optionalReadKey = randomUUID();
+    const combinedWrongCountsKey = randomUUID();
+    const omittedPlanKey = randomUUID();
     const relatedKey = randomUUID();
     const failedRelatedKey = randomUUID();
     const omittedScopeKey = randomUUID();
@@ -129,10 +141,31 @@ test(
     const actionKey = randomUUID();
     const projectNames = ["AI Test Alpha", "AI Test Beta"];
     const fixtureTitle = "Structured phase 2 HTTP fixture";
+    const trialProjectNames = ["Phase 3 fixture project", "AI Test - Website Redesign", "AI Test - Website Redesign Default Stage", ...projectNames];
+    async function cleanProjects() {
+      const projects = await db.workProject.findMany({
+        where: { userId: 1, name: { in: trialProjectNames } }, select: { id: true },
+      });
+      const projectIds = projects.map(({ id }) => id);
+      const events = await db.event.findMany({
+        where: { userId: 1, taskLinks: { some: { todo: { userId: 1, projectId: { in: projectIds } } } } },
+        select: { id: true },
+      });
+      const eventIds = events.map(({ id }) => id);
+      await db.$transaction([
+        db.eventTaskLink.deleteMany({ where: { eventId: { in: eventIds } } }),
+        db.event.deleteMany({ where: { userId: 1, id: { in: eventIds } } }),
+      ]);
+      await db.todo.deleteMany({ where: { userId: 1, projectId: { in: projectIds } } });
+      await db.workActivity.deleteMany({ where: { userId: 1, projectId: { in: projectIds } } });
+      await db.workProjectStage.deleteMany({ where: { projectId: { in: projectIds } } });
+      await db.workProject.deleteMany({ where: { id: { in: projectIds } } });
+    }
     let ownerTimeZone;
     let memberId;
     const base = process.env.AUTH_TEST_URL || "http://localhost:3000";
     try {
+      await cleanProjects();
       const owner = await fixture.createActor({ owner: true });
       const member = await fixture.createActor();
       memberId = member.id;
@@ -289,15 +322,17 @@ test(
           })) }));
           if (partial) assert.match(reply.message, /could not verify the requested task lists/);
           else {
-            assert.equal((reply.message.match(/^- Open fixture /gm) ?? []).length, 8);
+            const listing = relatedRequestKey === optionalReadKey ? reply.message.split("Verified task list").at(-1) : reply.message;
+            assert.equal((listing.match(/^- Open fixture /gm) ?? []).length, 8);
+            if (relatedRequestKey === optionalReadKey) assert.equal(snapshot.debugRounds.at(-1).finalResponse.strategy, "composed");
             assert.match(reply.message, /Open fixture 1-1 · URGENT · 2020-12-01/);
-            assert.match(reply.message, /Work on these first/);
+            assert.match(reply.message, /Recommendations/);
           }
           assert.equal(snapshot.attempts.length, relatedRequestKey === optionalReadKey ? 4 : 3);
           if (relatedRequestKey === optionalReadKey) {
             assert.equal(snapshot.debugRounds.at(-1).unresolved.optionalReads, 1);
             assert.equal(snapshot.debugRounds.at(-1).unresolved.reads, 0);
-            assert.deepEqual(snapshot.debugRounds.at(-1).listCoverage, { missing: [], observed: 8 });
+            assert.deepEqual(snapshot.debugRounds.at(-1).listCoverage, { missing: [], observed: 8, modelOmittedItems: true });
           }
           assert.equal(snapshot.debugRounds.at(-1).modelValidation.status, "accepted");
           assert.ok(snapshot.debugRounds.every(({ admission }) => admission.fits));
@@ -307,6 +342,21 @@ test(
           });
           assert.deepEqual(await reloaded.json(), reply);
         }
+
+        const wrong = await post(owner, { key: combinedWrongCountsKey, message: taskDetailsWrongCountsPrompt }, true);
+        const wrongEvents = (await wrong.text()).trim().split("\n").map((line) => JSON.parse(line));
+        assert.ok(wrongEvents.every(({ type }) => type !== "delta"));
+        const corrected = wrongEvents.at(-1).result;
+        assert.equal(corrected.partial, undefined, corrected.message);
+        assert.match(corrected.message, /AI Test Alpha — 5/);
+        assert.match(corrected.message, /AI Test Beta — 3/);
+        assert.doesNotMatch(corrected.message, /has 4|remains incomplete/);
+        assert.equal((corrected.message.match(/^\d+\. Consider /gm) ?? []).length, 3);
+        const combined = await db.assistantRequest.findUniqueOrThrow({
+          where: { userId_requestKey: { userId: owner.id, requestKey: combinedWrongCountsKey } },
+        });
+        assert.deepEqual(combined.debugRounds.at(-1).listCoverage, { missing: [], observed: 8, modelOmittedItems: true });
+        assert.deepEqual(combined.debugRounds.at(-1).finalResponse, { strategy: "composed", outcome: "complete" });
 
         for (const [requestKey, message, partial] of [
           [omittedScopeKey, taskExhaustivePrompt, true], [completeScopeKey, taskExhaustivePrompt.toLowerCase(), false],
@@ -346,10 +396,50 @@ test(
           assert.deepEqual(saved.debugRounds.at(-1).finalResponse, { outcome: "complete", strategy });
         }
 
+        for (const [key, message, partial] of [
+          [stageRecoveryKey, stageNullFilterPrompt, false], [stageFailureKey, stageInvalidScopePrompt, true],
+        ]) {
+          const response = await post(owner, { key, message }, true);
+          const reply = JSON.parse((await response.text()).trim().split("\n").at(-1)).result;
+          assert.equal(reply.status, "SUCCEEDED", reply.message);
+          assert.equal(!!reply.partial, partial, reply.message);
+          if (partial) {
+            assert.match(reply.message, /could not verify the requested task lists for AI Test Alpha/);
+            assert.ok(!reply.sources?.length, JSON.stringify(reply.sources));
+          } else {
+            assert.equal(reply.sources.length, 5);
+            assert.ok(reply.sources.every(({ title }) => title.startsWith("Open fixture 1-")));
+          }
+        }
+
+        const alpha = await db.workProject.findFirstOrThrow({ where: { userId: owner.id, name: projectNames[0], archivedAt: null } });
+        const extra = await db.todo.create({ data: { userId: owner.id, projectId: alpha.id, title: "Thirteenth paging fixture" } });
+        const sequential = await post(owner, { key: sequentialPageKey, message: sequentialPagedTaskPrompt }, true);
+        const sequentialReply = JSON.parse((await sequential.text()).trim().split("\n").at(-1)).result;
+        assert.equal(sequentialReply.status, "SUCCEEDED", sequentialReply.message);
+        assert.equal(sequentialReply.partial, undefined, sequentialReply.message);
+        assert.equal((sequentialReply.message.match(/^- /gm) ?? []).length, 13);
+        const continuation = await db.assistantRequest.findUniqueOrThrow({
+          where: { userId_requestKey: { userId: owner.id, requestKey: sequentialPageKey } }, include: { attempts: true },
+        });
+        assert.equal(continuation.attempts.length, 4);
+        assert.deepEqual(continuation.debugRounds[2].automaticPages, { attempted: 3, accepted: 3 });
+        assert.deepEqual(continuation.debugRounds.at(-1).listCoverage, { missing: [], observed: 13 });
+        await db.todo.delete({ where: { id: extra.id } });
+        const paged = await post(owner, { key: pagedKey, message: pagedTaskPrompt }, true);
+        const pagedReply = JSON.parse((await paged.text()).trim().split("\n").at(-1)).result;
+        assert.equal(pagedReply.partial, undefined, pagedReply.message);
+        assert.equal((pagedReply.message.match(/^- /gm) ?? []).length, 12);
+        assert.doesNotMatch(pagedReply.message, /could not be completed|part of the matching/);
+
         if (process.env.ASSISTANT_LIVE_SOURCES?.split(",").includes("calendar")) {
-          await db.event.createMany({ data: [["14", "15"], ["17", "18"], ["20", "22"]].map(([from, through], index) => ({
+          const tomorrow = DateTime.now().setZone("America/Toronto").plus({ days: 1 }).startOf("day");
+          await db.event.createMany({ data: [[9, 10], [12, 13], [15, 17]].map(([from, through], index) => ({
             userId: owner.id, title: `Acceptance Calendar commitment${index ? ` ${index}` : ""}`,
-            date: new Date(`2026-12-11T${from}:00:00Z`), endDate: new Date(`2026-12-11T${through}:00:00Z`), timeZone: "America/Toronto",
+            date: tomorrow.set({ hour: from }).toJSDate(), endDate: tomorrow.set({ hour: through }).toJSDate(), timeZone: "America/Toronto",
+          })) });
+          await db.todo.createMany({ data: Array.from({ length: 9 }, (_, index) => ({
+            userId: owner.id, title: `Global deadline fixture ${index}`, status: "TODO", deadlineDate: "2020-01-01",
           })) });
           const overflow = await post(owner, { key: overflowKey, message: crossModulePrompt }, true);
           const result = JSON.parse((await overflow.text()).trim().split("\n").at(-1)).result;
@@ -362,12 +452,137 @@ test(
           assert.equal(saved.attempts.length, 3);
           assert.equal(saved.debugRounds[0].retrieval.succeeded, 3);
           assert.equal(saved.debugRounds[1].previousToolResults.length, 4);
+          assert.deepEqual(saved.debugRounds.at(-1).workloadCoverage, { missing: [] });
+          assert.equal(saved.debugRounds.at(-1).unresolved.optionalReads, 1);
           const gap = await post(owner, { key: gapKey, message: calendarGapPrompt }, true);
           const gapReply = JSON.parse((await gap.text()).trim().split("\n").at(-1)).result;
           const gapCapture = await db.assistantRequest.findUniqueOrThrow({ where: { userId_requestKey: { userId: owner.id, requestKey: gapKey } } });
           assert.equal(gapReply.status, "SUCCEEDED", JSON.stringify(gapCapture.debugRounds.map(({ previousToolResult }) => previousToolResult?.outputJson)));
           assert.match(gapReply.message, /earliest two-hour gap is 10 AM–noon/);
+          const discoveryResponse = await post(owner, { key: discoveryKey, message: discoveryPrompt }, true);
+          const discoveryReply = JSON.parse((await discoveryResponse.text()).trim().split("\n").at(-1)).result;
+          assert.equal(discoveryReply.status, "SUCCEEDED", discoveryReply.message);
+          assert.equal(discoveryReply.partial, undefined);
+          const capturedDiscovery = await db.assistantRequest.findUniqueOrThrow({ where: { userId_requestKey: { userId: owner.id, requestKey: discoveryKey } } });
+          assert.ok(capturedDiscovery.debugRounds[1].catalog.added.includes("find_projects"));
+
         }
+
+        const omitted = await post(owner, { key: omittedPlanKey, message: actionOmittedStagePrompt }, true);
+        const reduced = JSON.parse((await omitted.text()).trim().split("\n").at(-1)).result;
+        assert.equal(reduced.status, "SUCCEEDED", reduced.message);
+        assert.equal(reduced.partial, true);
+        assert.match(reduced.message, /does not create the requested stage “Planning”/);
+        const omittedRequest = await db.assistantRequest.findUniqueOrThrow({
+          where: { userId_requestKey: { userId: owner.id, requestKey: omittedPlanKey } },
+        });
+        const reducedPlans = await (await fetch(`${base}/api/assistant/action-plans`, {
+          headers: { cookie: `next-auth.session-token=${owner.token}` },
+        })).json();
+        assert.deepEqual(reducedPlans.plans.find(({ requestKey }) => requestKey === omittedPlanKey).omissions,
+          ["create the requested stage “Planning”"]);
+        assert.equal(omittedRequest.debugRounds.at(-1).preparedOperations, 4);
+        assert.equal(omittedRequest.debugRounds.at(-1).unresolved.actions, 1);
+        assert.deepEqual(omittedRequest.debugRounds.at(-1).finalResponse, { strategy: "draft", outcome: "partial" });
+        assert.equal(await db.workProject.count({ where: { userId: owner.id, name: "AI Test - Website Redesign" } }), 0);
+
+        for (const [index, message] of [actionDeadlinePrompt, actionProjectPrompt, actionDefaultStagePrompt].entries()) {
+          const acceptance = await post(owner, { key: realActionKeys[index], message }, true);
+          const result = JSON.parse((await acceptance.text()).trim().split("\n").at(-1)).result;
+          assert.equal(result.status, "SUCCEEDED", result.message);
+          assert.equal(result.partial, undefined, result.message);
+          const pending = await db.assistantActionPlan.findFirstOrThrow({
+            where: { request: { requestKey: realActionKeys[index] }, userId: owner.id },
+          });
+          assert.equal(pending.status, "PENDING");
+          const title = index ? "Define website requirements" : "AI Test - Review server backups";
+          const projectName = ["AI Test Alpha", "AI Test - Website Redesign", "AI Test - Website Redesign Default Stage"][index];
+          const taskScope = { title, userId: owner.id, project: { name: projectName } };
+          assert.equal(await db.todo.count({ where: taskScope }), 0);
+          const attemptScope = { requestId: pending.requestId };
+          const attemptsBefore = await db.assistantAttempt.count({ where: attemptScope });
+          const review = await fetch(`${base}/api/assistant/action-plans/${pending.id}`, {
+            method: "POST", headers: { origin: base, "content-type": "application/json", cookie: `next-auth.session-token=${owner.token}` },
+            body: JSON.stringify({ action: "approve", version: pending.version }),
+          });
+          const applied = await review.json();
+          assert.equal(applied.status, "APPLIED", JSON.stringify(applied));
+          assert.equal(applied.outcomes.length, [2, 5, 4][index]);
+          assert.equal(await db.assistantAttempt.count({ where: attemptScope }), attemptsBefore);
+          const task = await db.todo.findFirstOrThrow({ where: taskScope, include: { project: true, stage: true } });
+          if (index) {
+            assert.equal(task.project.name, projectName);
+            assert.equal(task.stage?.name ?? null, index === 1 ? "Planning" : null);
+            assert.ok(task.deadlineDate);
+            const event = await db.event.findFirstOrThrow({ where: { userId: owner.id, kind: "WORK_SESSION", taskLinks: { some: { todoId: task.id } } } });
+            assert.equal((event.endDate - event.date) / 60_000, 60);
+            await db.$transaction([
+              db.eventTaskLink.deleteMany({ where: { eventId: event.id } }),
+              db.event.delete({ where: { id: event.id } }),
+            ]);
+          } else {
+            assert.equal(task.project.name, "AI Test Alpha");
+            assert.equal(DateTime.fromJSDate(task.deadlineAt).setZone("America/Toronto").hour, 17);
+          }
+        }
+
+        for (const [index, message] of [existingPriorityDeadlinePrompt, existingDeadlinePrompt].entries()) {
+          const response = await post(owner, { key: existingActionKeys[index], message }, true);
+          const reply = JSON.parse((await response.text()).trim().split("\n").at(-1)).result;
+          assert.equal(reply.status, "SUCCEEDED", reply.message);
+          assert.equal(reply.partial, undefined, reply.message);
+          const captured = await db.assistantRequest.findUniqueOrThrow({
+            where: { userId_requestKey: { userId: owner.id, requestKey: existingActionKeys[index] } },
+            include: { proposals: true },
+          });
+          assert.equal(captured.debugRounds[0].catalog.reason, index ? "task-deadline" : "dependent-action");
+          assert.ok(captured.debugRounds.every(({ admission }) => admission.fits));
+          if (index) {
+            assert.equal(captured.proposals[0].status, "PENDING");
+            assert.equal(captured.proposals[0].kind, "task-deadline");
+          } else {
+            const prepared = await db.assistantActionPlan.findUniqueOrThrow({ where: { userId_requestId: { userId: owner.id, requestId: captured.id } } });
+            assert.equal(prepared.status, "PENDING");
+            assert.deepEqual(prepared.operations.map(({ type }) => type), ["task-update", "task-deadline"]);
+          }
+        }
+
+        const selective = await post(owner, { key: selectivePlanKey, message: actionSelectiveDeadlinePrompt }, true);
+        const selectiveResult = JSON.parse((await selective.text()).trim().split("\n").at(-1)).result;
+        assert.equal(selectiveResult.status, "SUCCEEDED", selectiveResult.message);
+        assert.equal(selectiveResult.partial, undefined, selectiveResult.message);
+        const selectivePlan = await db.assistantActionPlan.findFirstOrThrow({
+          where: { request: { requestKey: selectivePlanKey }, userId: owner.id },
+        });
+        const operations = selectivePlan.operations.map(({ id, type, target, after, fields }) => ({
+          id, type, target, after,
+          fields: id === "a" ? fields.map((field) => field.name === "priorityLevel" ? { ...field, value: "HIGH" } : field) : fields,
+        }));
+        assert.equal(operations.length, 6);
+        assert.deepEqual(operations.find(({ id }) => id === "deadline-b").after, ["b"]);
+        const selectivePath = `${base}/api/assistant/action-plans/${selectivePlan.id}`;
+        async function reviewSelective(body) {
+          return fetch(selectivePath, {
+            method: "POST", headers: { origin: base, "content-type": "application/json", cookie: `next-auth.session-token=${owner.token}` },
+            body: JSON.stringify(body),
+          });
+        }
+        const edited = await (await reviewSelective({ action: "edit", version: selectivePlan.version, operations })).json();
+        assert.equal(edited.version, selectivePlan.version + 1, JSON.stringify(edited));
+        const orphan = await reviewSelective({ action: "approve", version: edited.version, selected: ["a", "deadline-a", "deadline-b", "c", "deadline-c"] });
+        assert.equal(orphan.status, 400);
+        const chosen = await (await reviewSelective({ action: "approve", version: edited.version, selected: ["a", "deadline-a", "c", "deadline-c"] })).json();
+        assert.equal(chosen.status, "APPLIED", JSON.stringify(chosen));
+        assert.deepEqual(chosen.outcomes.map(({ operation }) => operation), ["a", "deadline-a", "c", "deadline-c"]);
+        const selectedTasks = await db.todo.findMany({
+          where: { userId: owner.id, title: { in: ["Phase 4A Task A", "Phase 4A Task B", "Phase 4A Task C"] } },
+          orderBy: { title: "asc" }, select: { title: true, priorityLevel: true, deadlineDate: true },
+        });
+        const tomorrowIso = DateTime.now().setZone("America/Toronto").plus({ days: 1 }).toISODate();
+        assert.deepEqual(selectedTasks, [
+          { title: "Phase 4A Task A", priorityLevel: "HIGH", deadlineDate: tomorrowIso },
+          { title: "Phase 4A Task C", priorityLevel: "NORMAL", deadlineDate: tomorrowIso },
+        ]);
 
         const action = await post(owner, { key: actionKey, message: "Create the Phase 3 fixture project and two tasks." });
         const frames = (await action.text()).trim().split("\n").map((line) => JSON.parse(line));
@@ -389,24 +604,132 @@ test(
         const applied = await approve.json();
         assert.equal(applied.status, "APPLIED", JSON.stringify(applied));
         assert.equal(applied.outcomes.length, 3);
+        const debugHeaders = { cookie: `next-auth.session-token=${owner.token}` };
+        const downloadPath = "/api/assistant/live?debug=1&download=zip";
+        const denied = await fetch(base + downloadPath, { headers: { cookie: `next-auth.session-token=${member.token}` } });
+        assert.equal(denied.status, 403);
+        const archive = await fetch(base + downloadPath, { headers: debugHeaders });
+        assert.equal(archive.status, 200);
+        assert.equal(archive.headers.get("content-type"), "application/zip");
+        assert.match(archive.headers.get("cache-control"), /private, no-store/);
+        assert.match(archive.headers.get("content-disposition"), /^attachment; filename="assistant-debug-.*Z\.zip"$/);
+        const files = unzipSync(new Uint8Array(await archive.arrayBuffer()));
+        const { captures } = await (await fetch(`${base}/api/assistant/live?debug=1`, { headers: debugHeaders })).json();
+        assert.equal(Object.keys(files).length, captures.length);
+        const filename = Object.keys(files).find((name) => name.endsWith(`-${combinedWrongCountsKey}.json`));
+        assert.ok(filename);
+        const exported = JSON.parse(strFromU8(files[filename]));
+        const { rounds } = await (await fetch(`${base}/api/assistant/live?debug=1&key=${combinedWrongCountsKey}`, { headers: debugHeaders })).json();
+        assert.deepEqual(exported, { ...captures.find(({ key }) => key === combinedWrongCountsKey), rounds });
       }
     } finally {
       await db.assistantRequest.deleteMany({ where: { userId: 1, requestKey: { in: [
         key, structuredKey, projectCountKey, fallbackKey, relatedKey, failedRelatedKey, actionKey, omittedScopeKey, completeScopeKey, overflowKey,
-        tableKey, tableFallbackKey, gapKey, separateKey, optionalReadKey,
+        tableKey, tableFallbackKey, gapKey, separateKey, optionalReadKey, combinedWrongCountsKey, omittedPlanKey, sequentialPageKey, stageRecoveryKey, stageFailureKey, selectivePlanKey, ...existingActionKeys, pagedKey, discoveryKey, ...realActionKeys,
       ] } } });
       await db.event.deleteMany({ where: { userId: 1, title: { startsWith: "Acceptance Calendar commitment" } } });
+      await db.todo.deleteMany({ where: { userId: 1, title: { startsWith: "Global deadline fixture" } } });
       if (ownerTimeZone !== undefined) await db.user.update({ where: { id: 1 }, data: { timeZone: ownerTimeZone } });
       await db.todo.deleteMany({ where: { title: fixtureTitle, userId: { in: memberId === undefined ? [1] : [1, memberId] } } });
-      const projects = await db.workProject.findMany({
-        where: { userId: 1, name: { in: ["Phase 3 fixture project", ...projectNames] } }, select: { id: true },
-      });
-      const projectIds = projects.map(({ id }) => id);
-      await db.todo.deleteMany({ where: { userId: 1, projectId: { in: projectIds } } });
-      await db.workActivity.deleteMany({ where: { userId: 1, projectId: { in: projectIds } } });
-      await db.workProjectStage.deleteMany({ where: { projectId: { in: projectIds } } });
-      await db.workProject.deleteMany({ where: { id: { in: projectIds } } });
+      const standaloneTasks = { userId: 1, title: { in: ["Phase 4A Task A", "Phase 4A Task B", "Phase 4A Task C"] } };
+      const standaloneEvents = (await db.event.findMany({
+        where: { userId: 1, taskLinks: { some: { todo: standaloneTasks } } }, select: { id: true },
+      })).map(({ id }) => id);
+      await db.$transaction([
+        db.eventTaskLink.deleteMany({ where: { eventId: { in: standaloneEvents } } }),
+        db.event.deleteMany({ where: { id: { in: standaloneEvents }, userId: 1 } }),
+        db.todo.deleteMany({ where: standaloneTasks }),
+      ]);
+      await cleanProjects();
       await fixture.cleanup();
     }
   },
 );
+
+test("conversation HTTP routes isolate active streams, page records and model preferences", {
+  skip: process.env.RUN_ASSISTANT_STREAM_HTTP_TEST !== "1" || !process.env.ASSISTANT_MODEL_PROFILES?.includes("luna-56"),
+  timeout: 180_000,
+}, async () => {
+  assertAssistantTestDatabase();
+  const { PrismaClient } = await import("../src/generated/prisma/index.js");
+  const db = new PrismaClient();
+  const fixture = await assistantFixture(db);
+  const owner = await fixture.createActor({ owner: true });
+  const member = await fixture.createActor();
+  const project = await db.workProject.create({ data: { userId: owner.id, name: "Phase 4B HTTP project" } });
+  const ownedTask = await db.todo.create({ data: { userId: owner.id, title: "Conversation HTTP task", projectId: project.id } });
+  const foreignTask = await db.todo.create({ data: { userId: member.id, title: "Do not expose foreign HTTP task" } });
+  const conversations = [];
+  const key = randomUUID();
+  const countKey = randomUUID();
+  const base = process.env.AUTH_TEST_URL || "http://localhost:3000";
+  function call(path, { actor = owner, method = "GET", body, stream = false } = {}) {
+    return fetch(`${base}/api/assistant${path}`, {
+      method,
+      headers: {
+        origin: base, cookie: `next-auth.session-token=${actor.token}`,
+        ...(body && { "content-type": "application/json" }),
+        ...(stream && { accept: "application/x-ndjson" }),
+      },
+      signal: AbortSignal.timeout(30_000),
+      body: body && JSON.stringify(body),
+    });
+  }
+  try {
+    await db.assistantPolicy.update({ where: { id: 1 }, data: {
+      pilotEnabled: true, paused: false, monthlyGlobalUsd: 5, monthlyUserUsd: 1, maxRequestUsd: "0.10",
+    } });
+    assert.equal((await call("/conversations", { actor: member })).status, 403);
+    for (let index = 0; index < 2; index++) {
+      const created = await call("/conversations", { method: "POST" });
+      assert.equal(created.status, 200);
+      conversations.push((await created.json()).id);
+    }
+    const [first, second] = conversations;
+    const renamed = await call(`/conversations/${first}`, {
+      method: "PATCH", body: { title: "Alternate model", modelProfile: "luna-56" },
+    });
+    assert.equal(renamed.status, 200);
+    assert.equal((await renamed.json()).title, "Alternate model");
+    assert.equal((await (await call(`/live?pageContext=/todos/${ownedTask.id}`)).json()).page.title, ownedTask.title);
+    assert.equal((await (await call(`/live?pageContext=/todos/${foreignTask.id}`)).json()).page, null);
+    const stream = await call("/live", { method: "POST", stream: true, body: {
+      key, message: "Please stream this test reply.", conversationId: first, page: `/todos/${ownedTask.id}`,
+    } });
+    assert.equal(stream.status, 200);
+    const history = await call(`/live?conversation=${second}`);
+    assert.deepEqual((await history.json()).turns, []);
+    const events = (await stream.text()).trim().split("\n").map(JSON.parse);
+    assert.ok(events.some(({ type }) => type === "delta"));
+    assert.equal(events.at(-1).result?.status, "SUCCEEDED");
+    const middle = await (await call(`/live?conversation=${first}`)).json();
+    assert.deepEqual(middle.turns.map(({ key }) => key), [key]);
+    assert.equal((await db.assistantRequest.findUniqueOrThrow({
+      where: { userId_requestKey: { userId: owner.id, requestKey: key } },
+    })).modelConfig.model, "gpt-5.6-luna");
+    assert.equal((await call(`/conversations/${first}`, {
+      method: "PATCH", body: { modelProfile: "luna" },
+    })).status, 200);
+    const count = await call("/live", { method: "POST", stream: true, body: {
+      key: countKey, conversationId: first, page: `/projects/${project.id}`,
+      message: "How many incomplete tasks are left in this project?",
+    } });
+    const countEvents = (await count.text()).trim().split("\n").map(JSON.parse);
+    assert.equal(countEvents.at(-1).result?.status, "SUCCEEDED");
+    assert.match(countEvents.at(-1).result.message, /1 incomplete task/);
+    assert.equal((await db.assistantRequest.findUniqueOrThrow({
+      where: { userId_requestKey: { userId: owner.id, requestKey: countKey } },
+    })).modelConfig.model, "gpt-6-luna");
+    assert.equal((await call(`/conversations/${first}`, { method: "DELETE" })).status, 200);
+    assert.equal((await call(`/live?conversation=${first}`)).status, 404);
+    assert.doesNotMatch((await (await call(`/live/${key}`)).json()).message, /Streamed dashboard fixture reply/);
+    assert.deepEqual((await (await call(`/live?conversation=${second}`)).json()).turns, []);
+  } finally {
+    await db.assistantRequest.deleteMany({ where: { userId: owner.id, requestKey: { in: [key, countKey] } } });
+    await db.assistantConversation.deleteMany({ where: { id: { in: conversations } } });
+    await db.todo.deleteMany({ where: { id: { in: [ownedTask.id, foreignTask.id] } } });
+    await db.workProject.delete({ where: { id: project.id } });
+    await fixture.cleanup();
+    await db.$disconnect();
+  }
+});

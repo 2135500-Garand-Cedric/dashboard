@@ -1,3 +1,4 @@
+import { enabledAssistantSourcesForActions } from "@/lib/assistant/live-config";
 import { requirePermission } from "@/lib/accounts/access";
 import { assistantResponse } from "@/lib/assistant/http";
 import { listAssistantProposals } from "@/lib/assistant/proposals";
@@ -9,7 +10,7 @@ export async function GET(request: Request) {
   if (denied) return denied;
   return assistantResponse(
     async (actor) => {
-      const { proposals } = await listAssistantProposals(actor);
+      const { proposals } = await listAssistantProposals(actor, new URL(request.url).searchParams.get("conversation"), enabledAssistantSourcesForActions());
       const rows = await prisma.assistantProposal.findMany({
         where: { userId: actor.id, id: { in: proposals.map(({ id }) => id) } },
         select: { id: true, request: { select: { requestKey: true } } },

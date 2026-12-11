@@ -52,6 +52,7 @@ model User {
   knowledgeArticles KnowledgeArticle[]
   notepadNotes NotepadNote[]
   assistantRequests AssistantRequest[]
+  assistantConversations AssistantConversation[]
   activityTypes ActivityType[]
   knowledgeTags KnowledgeTag[]
   calendarHolidays CalendarHoliday[]
@@ -1739,10 +1740,31 @@ model AssistantPolicy {
   approvalMode      String  @default("STRICT") @db.VarChar(12)
 }
 
+model AssistantConversation {
+  id           String @id @default(uuid()) @db.Uuid
+  userId       Int
+  user         User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  title        String @db.VarChar(100)
+  modelProfile String? @db.VarChar(32)
+  legacy       Boolean @default(false)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  activityAt   DateTime @default(now()) @db.Timestamptz(3)
+  deletedAt    DateTime? @db.Timestamptz(3)
+  requests     AssistantRequest[]
+
+  @@unique([userId, id])
+  @@index([userId, deletedAt, activityAt])
+}
+
 model AssistantRequest {
   id            String   @id @default(uuid()) @db.Uuid
   userId        Int
   user          User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  conversationId String? @db.Uuid
+  conversation   AssistantConversation? @relation(fields: [userId, conversationId], references: [userId, id], onDelete: Restrict, onUpdate: Restrict)
+  modelConfig    Json?
+  scopeStamp     String? @db.VarChar(64)
+  firstVisibleMs Int?
   requestKey    String   @db.Uuid
   inputHash     String   @db.Char(64)
   feature       String   @db.VarChar(24)
@@ -1757,6 +1779,7 @@ model AssistantRequest {
   proposals     AssistantProposal[]
   actionPlans   AssistantActionPlan[]
 
+  @@index([userId, conversationId, createdAt])
   @@unique([userId, requestKey])
   @@unique([userId, id])
 }
@@ -1789,6 +1812,7 @@ model AssistantAttempt {
   outputTokens   Int?
   cachedInputTokens Int?
   cacheWriteInputTokens Int?
+  reasoningTokens Int?
   providerRequestId String? @db.VarChar(128)
   dispatchedAt DateTime? @db.Timestamptz(3)
   outcomeCode    String?                @db.VarChar(32)
@@ -1809,6 +1833,7 @@ model AssistantLiveTurn {
   prompt     String
   answer     String
   sources    Json
+  provenance Json?
   scopeStamp String   @db.VarChar(64)
   createdAt  DateTime @default(now()) @db.Timestamptz(3)
   expiresAt  DateTime @db.Timestamptz(3)

@@ -1,5 +1,8 @@
 import "server-only";
+import { zip, strToU8 } from "fflate";
+import { assistantDebugArchiveFilename, assistantDebugFilename } from "./debug-filename";
 import { createHash } from "node:crypto";
+import { estimateTextTokens } from "@/lib/ai/context-budget";
 import { setTimeout as delay } from "node:timers/promises";
 import { Prisma } from "@/generated/prisma";
 import type {
@@ -13,23 +16,31 @@ import {
   allowedFields,
   assertWriteAccess,
 } from "@/lib/accounts/policy";
-import { recentHistory } from "@/lib/ai/context-budget";
-import { executionProfiles, extendedOpenAIProfile, liveLeaseMs, type LiveProfile } from "./live-profile";
+import { conversationTitle, eraseConversationContent, findConversation } from "./conversations";
+import { conversationContext, historyScopeStamp, queryPageCoverage, resolveDashboardContext, turnPaths, usesConversationReference } from "./conversation-context";
+import { enabledAssistantSourcesForActions } from "./live-config";
+import { modelProfile, type ModelProfile } from "./model-profiles";
+import { executionProfiles, extendedExecutionProfile, liveLeaseMs, type LiveProfile } from "./live-profile";
 import { requestDeadline, runProviderRound } from "./live-provider-round";
 import { isClearReadOnlyLookup, livePrompt, readOnlyTaskCountIntent } from "./live-prompt";
-import { readFailureKey, updateLookupCoverage } from "./live-result-coverage";
+import { LookupCoverage, pendingTaskPages, readFailureKey, updateLookupCoverage } from "./live-result-coverage";
 import { validateModelReply } from "./live-reply";
 import { verifiedStructuredReply } from "./structured-reply";
 import { taskListIntent, verifyTaskList } from "./task-list-coverage";
+import { projectNameContains, resolvedProjectEvidence } from "./task-query-evidence";
+import { composeTaskList } from "./live-composition";
+import { verifyWorkload, workloadIntent } from "./workload-evidence";
 import { APP_TIME_ZONE } from "@/lib/app-time-zone";
-import { executeStructuredReadTool, isStructuredTool, structuredReadTools } from "./retrieval/structured-tools";
-import { planToolName } from "@/lib/ai/provider";
-import { actionPlanTool } from "./action-plan";
-import { attemptAutomaticPlan, prepareActionPlan, storeActionPlan, type PreparedActionPlan } from "./action-plan-store";
+import { executeStructuredReadTool, isStructuredTool } from "./retrieval/structured-tools";
+import { maxProviderToolCalls, planToolName } from "@/lib/ai/provider";
+import { omittedPlanRequirements, parsePlan } from "./action-plan";
+import { discoveryTool, liveCapabilities } from "./live-capabilities";
+import { attemptAutomaticPlan, exactTaskAction, prepareActionPlan, storeActionPlan, type PreparedActionPlan } from "./action-plan-store";
 import type {
   AssistantProvider,
   Generation,
   ProviderResult,
+  ProviderReasoning,
   ProviderToolCall,
   ProviderToolExchange,
 } from "@/lib/ai/provider";
@@ -53,12 +64,10 @@ import {
   recoverExpired,
 } from "./ledger";
 import {
-  liveRateVersion,
   liveReservationFor,
   liveUsageCost,
 } from "./live-metering";
 import {
-  assistantReadTools,
   executeAssistantReadTool,
   isAssistantReadTool,
   type AssistantReadAuthority,
@@ -66,7 +75,6 @@ import {
 } from "./read-tools";
 import { assistantKey } from "./keys";
 import {
-  assistantActionTools,
   isActionTool,
   parseActionTool,
 } from "./action-tools";
@@ -77,20 +85,17 @@ import {
 } from "./proposals";
 import { WorkValidationError } from "@/lib/work-management/validation";
 import {
-  knowledgeActionTools,
   knowledgeDraftTool,
   parseKnowledgeAction,
 } from "./knowledge-proposals";
 import {
   knowledgeHref,
-  knowledgeSearchTool,
   parseKnowledgeSelection,
   searchKnowledge,
   selectedKnowledge,
   type SelectedKnowledge,
 } from "./knowledge-sources";
 import {
-  assistantTaskFileTools,
   isTaskFileTool,
   resolveTaskFileCard,
   storedTaskFiles,
@@ -100,9 +105,9 @@ import { executeLiveToolBatch, validateLiveToolBatch } from "./live-tool-batch";
 const feature = "live-chat";
 const knowledgeFeature = "knowledge-draft";
 const liveFeatures = [feature, knowledgeFeature];
-const promptVersion = "calendar-dates-v9";
+const promptVersion = "phase4b-conversations-v1";
 const retentionMs = 30 * 86400_000;
-const historyLimit = 30;
+const historyLimit = 50;
 const zero = new Prisma.Decimal(0);
 
 type LiveOptions = {
@@ -116,9 +121,16 @@ type Reservation = {
   request: AssistantRequest;
   authority: Scope;
   history: Generation["history"];
+  approvalMode: NonNullable<AssistantDebugRound["approvalMode"]>;
   previousEvents: AssistantSourceLink[];
   roundIds: string[];
   profile: LiveProfile;
+  model: ModelProfile;
+  page: Awaited<ReturnType<typeof resolveDashboardContext>>;
+  context: Awaited<ReturnType<typeof conversationContext>>;
+  provenance: Prisma.InputJsonObject[];
+  firstVisibleMs?: number;
+  readSources?: AssistantSourceLink[];
   debug?: AssistantDebugRound[];
   knowledge: SelectedKnowledge | null;
 };
@@ -225,6 +237,7 @@ function requestStatus(
 async function existingView(
   db: Prisma.TransactionClient,
   request: AssistantRequest,
+  authority?: Scope,
 ) {
   const status = requestStatus(request);
   if (status === "FAILED" && !request.liveOutcomeCode) {
@@ -236,25 +249,33 @@ async function existingView(
     return view(status, outcomeMessage(attempt?.outcomeCode));
   }
   const turn =
-    status === "SUCCEEDED"
+    status === "SUCCEEDED" && authority
       ? await db.assistantLiveTurn.findFirst({
           where: {
             userId: request.userId,
             requestId: request.id,
+            scopeStamp: authority.scopeStamp,
             expiresAt: { gt: new Date() },
           },
         })
       : null;
+  const visible = turn && authority && await visibleTurn(db, authority, turn) ? turn : null;
   return view(
     status,
-    turn?.answer ?? (status === "FAILED" || status === "UNKNOWN" ? outcomeMessage(request.liveOutcomeCode) : undefined),
-    turn ? storedSources(turn.sources) : undefined,
-    !!turn && request.liveOutcomeCode === "partial",
+    visible?.answer ?? (status === "FAILED" || status === "UNKNOWN" ? outcomeMessage(request.liveOutcomeCode) : undefined),
+    visible ? storedSources(visible.sources) : undefined,
+    !!visible && request.liveOutcomeCode === "partial",
   );
 }
 
+async function visibleTurn(db: Prisma.TransactionClient, authority: Scope, turn: {
+  sources: Prisma.JsonValue; provenance: Prisma.JsonValue;
+}) {
+  return (await Promise.all(turnPaths(turn).map((path) => resolveDashboardContext(db, authority, path, true)))).every(Boolean);
+}
+
 function inputMessage(body: unknown) {
-  const fields = allowedFields(body, ["key", "message", "mode", "selection", "attachFile"]);
+  const fields = allowedFields(body, ["key", "message", "mode", "selection", "attachFile", "conversationId", "page"]);
   const key = assistantKey(fields.key);
   const message =
     typeof fields.message === "string" ? fields.message.trim() : "";
@@ -273,21 +294,28 @@ function inputMessage(body: unknown) {
   if (fields.attachFile !== undefined && (fields.attachFile !== true || fields.mode === "knowledge"))
     throw new AccessError("Use Chat to choose a task for your file.", 400);
   const selection = parseKnowledgeSelection(fields.selection);
+  const conversationId = fields.conversationId == null ? undefined : assistantKey(fields.conversationId);
+  const page = typeof fields.page === "string" && fields.page.length <= 120 ? fields.page : undefined;
   return fields.mode === "knowledge"
     ? {
         key,
         message,
         selection,
+        conversationId,
         feature: knowledgeFeature,
-        hash: digest([knowledgeFeature, message, selection]),
+        hash: digest(conversationId ? [knowledgeFeature, message, selection, conversationId] : [knowledgeFeature, message, selection]),
       }
     : {
         key,
         message,
         selection: null,
+        conversationId,
+        page,
         attachFile: fields.attachFile === true,
         feature,
-        hash: digest(fields.attachFile ? [feature, message, true] : [feature, message]),
+        hash: digest(conversationId || page
+          ? [feature, message, fields.attachFile === true, conversationId, page]
+          : fields.attachFile ? [feature, message, true] : [feature, message]),
       };
 }
 
@@ -306,6 +334,8 @@ function reserve(
     assertPilot(policy);
     const now = new Date();
     await recoverExpired(db, now);
+    const scopeStamp = historyScopeStamp(accessStamp, policy.gateVersion, options.sources);
+    const authority = { actor, accessStamp, gateVersion: policy.gateVersion, enabledSources: options.sources, scopeStamp };
     const prior = await db.assistantRequest.findUnique({
       where: { userId_requestKey: { userId: actor.id, requestKey: input.key } },
     });
@@ -315,7 +345,7 @@ function reserve(
           "This key already belongs to a different request.",
           409,
         );
-      return { existing: await existingView(db, prior) } as const;
+      return { existing: await existingView(db, prior, authority) } as const;
     }
     if (policy.paused)
       throw new AccessError("The owner paused Assistant replies.", 503);
@@ -327,6 +357,9 @@ function reserve(
     if (active.personal || active.global >= 3)
       throw new AccessError("The Assistant is busy.", 429);
 
+    let conversation = (input.feature === feature || input.conversationId) ? await findConversation(db, actor.id, input.conversationId) : null;
+    const model = modelProfile(conversation?.modelProfile);
+    if (!model) throw new AccessError("The saved model is disabled. Choose an enabled model in this conversation.", 409);
     const [mine, global] = await Promise.all([
       budgetTotals(db, now, actor.id),
       budgetTotals(db, now),
@@ -337,57 +370,51 @@ function reserve(
     if (!eligible.length)
       throw new AccessError("The monthly Assistant attempt limit was reached.", 429);
     const profile = eligible.find((candidate) => {
-      const allowance = liveReservationFor(candidate).mul(candidate.rounds);
+      const allowance = liveReservationFor(candidate, model).mul(candidate.rounds);
       return allowance.lte(policy.maxRequestUsd) &&
         mine.settled.plus(mine.reserved).plus(allowance).lte(policy.monthlyUserUsd) &&
         global.settled.plus(global.reserved).plus(allowance).lte(policy.monthlyGlobalUsd);
     });
     if (!profile)
-      throw new AccessError("The live Assistant budget cannot cover this request.", 429);
-    const scopeStamp = digest([
-      accessStamp,
-      policy.gateVersion,
-      [...options.sources].sort(),
-    ]);
-    const authority = {
-      actor,
-      accessStamp,
-      gateVersion: policy.gateVersion,
-      enabledSources: options.sources,
-      scopeStamp,
-    };
-
-    await db.assistantLiveTurn.deleteMany({
-      where: { userId: actor.id, expiresAt: { lte: now } },
+      throw new AccessError(`The Assistant budget cannot cover this request with ${model.label}.`, 429);
+    if (!conversation && input.feature === feature)
+      conversation = await db.assistantConversation.create({
+        data: { userId: actor.id, legacy: true, title: conversationTitle(input.message) },
+      });
+    if (conversation)
+      await db.assistantConversation.update({
+        where: { id: conversation.id },
+        data: { activityAt: now, ...(conversation.title === "New conversation" && { title: conversationTitle(input.message) }) },
+      });
+    await db.assistantLiveTurn.deleteMany({ where: { userId: actor.id, expiresAt: { lte: now } } });
+    await db.assistantRequest.updateMany({
+      where: { userId: actor.id, createdAt: { lte: new Date(now.getTime() - retentionMs) }, debugRounds: { not: Prisma.DbNull } },
+      data: { debugRounds: Prisma.DbNull },
     });
-    // Knowledge excerpts are selected per request. Never replay prior replies as source text.
-    const priorTurns =
-      input.feature === knowledgeFeature
-        ? []
-        : await db.assistantLiveTurn.findMany({
-            where: {
-              userId: actor.id,
-              scopeStamp,
-              expiresAt: { gt: now },
-              request: { feature: input.feature },
-            },
-            orderBy: [{ createdAt: "desc" }, { requestId: "desc" }],
-            take: 10,
-            select: { prompt: true, answer: true, sources: true },
-          });
-    const history = recentHistory(priorTurns, profile.historyTokens);
-    const previousEvents =
-      history.length && options.sources.includes("calendar")
-        ? storedSources(priorTurns[0].sources)
-            .filter(({ href, readOnly }) => !readOnly && /^\/events\/[1-9]\d*$/.test(href))
-            .slice(0, 4)
-        : [];
+
+    const priorTurns = conversation && input.feature === feature ? await db.assistantLiveTurn.findMany({
+      where: { userId: actor.id, scopeStamp, expiresAt: { gt: now }, request: { conversationId: conversation.id, feature } },
+      orderBy: [{ createdAt: "desc" }, { requestId: "desc" }],
+      take: 40,
+      select: { prompt: true, answer: true, sources: true, provenance: true },
+    }) : [];
+    const context = await conversationContext(db, authority, priorTurns, input.message, profile.historyTokens);
+    const page = conversation && input.feature === feature ? await resolveDashboardContext(db, authority, input.page) : null;
+    // Calendar's prior exact reference continues to use the existing current-revision validation in the action handlers.
+    const previousEvents = !page?.id && priorTurns.length && /\b(?:it|its|that|same|previous|earlier|instead)\b/i.test(input.message)
+      ? storedSources(priorTurns[0].sources).filter(({ href, readOnly }) =>
+          !readOnly && context.records.some((record) => record.href === href && record.module === "calendar"),
+        ).slice(0, 1).map((record) => ({ ...record, reference: "S1" }))
+      : [];
     if (signal.aborted) throw new AccessError("The request ended before dispatch.", 409);
     const request = await db.assistantRequest.create({
       data: {
         userId: actor.id,
         requestKey: input.key,
         inputHash: input.hash,
+        conversationId: conversation?.id,
+        scopeStamp,
+        modelConfig: { ...model, execution: profile === extendedExecutionProfile ? "extended" : "routine" },
         feature: input.feature,
         promptVersion:
           input.feature === knowledgeFeature
@@ -399,10 +426,10 @@ function reserve(
           create: Array.from({ length: profile.rounds }, (_, index) => ({
             number: index + 1,
             period: currentMonth(now),
-            provider: profile.provider,
-            requestedModel: profile.model,
-            rateVersion: liveRateVersion,
-            reservedUsd: liveReservationFor(profile),
+            provider: model.provider,
+            requestedModel: model.model,
+            rateVersion: model.rateVersion,
+            reservedUsd: liveReservationFor(profile, model),
             startedAt: now,
             leaseUntil: new Date(now.getTime() + liveLeaseMs),
             outcomeCode: "held",
@@ -416,8 +443,13 @@ function reserve(
     return {
       request,
       authority,
-      history,
+      history: context.history,
+      context,
+      page,
+      model,
+      provenance: [] as Prisma.InputJsonObject[],
       previousEvents,
+      approvalMode: policy.approvalMode as Reservation["approvalMode"],
       roundIds: request.attempts.map(({ id }) => id),
       profile,
       knowledge,
@@ -561,6 +593,7 @@ async function finishParent(
     where: { userId_id: { userId, id } },
     data: {
       liveStatus: status,
+      firstVisibleMs: reservation.firstVisibleMs,
       liveOutcomeCode: outcome ?? (status === "SUCCEEDED" && reply?.partial ? "partial" : null),
       ...(status !== "DISCARDED" && reservation.debug?.length
         ? { debugRounds: JSON.parse(JSON.stringify(reservation.debug)) as Prisma.InputJsonValue }
@@ -576,6 +609,7 @@ async function finishParent(
       prompt,
       answer: reply.text,
       sources: reply.sources,
+      provenance: [...reservation.provenance, ...queryPageCoverage(reservation.provenance), { sources: [...new Set(reservation.readSources?.map(({ href }) => href))] }],
       scopeStamp: reservation.authority.scopeStamp,
       createdAt: now,
       expiresAt: new Date(now.getTime() + retentionMs),
@@ -593,19 +627,6 @@ async function finishParent(
   if (reply.plan)
     await storeActionPlan(db, { ...reservation.authority, sources: reservation.authority.enabledSources },
       id, reply.plan);
-  const overflow = await db.assistantLiveTurn.findMany({
-    where: { userId },
-    orderBy: [{ createdAt: "desc" }, { requestId: "desc" }],
-    skip: historyLimit,
-    select: { requestId: true },
-  });
-  if (overflow.length)
-    await db.assistantLiveTurn.deleteMany({
-      where: {
-        userId,
-        requestId: { in: overflow.map((row) => row.requestId) },
-      },
-    });
   return view(status, reply.text, reply.sources, reply.partial);
 }
 
@@ -627,7 +648,7 @@ function finishRound(
     await lockPolicy(db);
     const request = await currentRequest(db, reservation);
     if (request.liveStatus !== "PENDING")
-      return authorized ? existingView(db, request) : view("DISCARDED");
+      return authorized ? existingView(db, request, reservation.authority) : view("DISCARDED");
     const attempt = await db.assistantAttempt.findUniqueOrThrow({
       where: { id: attemptId },
     });
@@ -644,13 +665,13 @@ function finishRound(
         : result.status === "failed"
           ? result.usage
           : undefined;
-    const metered = usage && liveUsageCost(usage, reservation.profile);
+    const metered = usage && liveUsageCost(usage, reservation.profile, reservation.model);
     const now = new Date();
     const uncertain =
       result.status === "unknown" ||
       (!!usage && !metered) ||
       (result.status === "completed" &&
-        result.model !== reservation.profile.model) ||
+        result.model !== reservation.model.model) ||
       attempt.leaseUntil <= now;
     const deadline = signal.aborted && signal.reason?.name === "TimeoutError";
     const canceled = !!request.liveCancelAt || (!deadline && (signal.aborted || result.status === "canceled"));
@@ -693,7 +714,8 @@ function finishRound(
               cachedInputTokens: usage.cachedInputTokens ?? 0,
               cacheWriteInputTokens: usage.cacheWriteInputTokens ?? 0,
               providerRequestId: usage.requestId,
-              resolvedModel: reservation.profile.model,
+              resolvedModel: reservation.model.model,
+              reasoningTokens: usage.reasoningTokens,
             }
           : {}),
       },
@@ -719,7 +741,7 @@ function finishBetweenRounds(
     await lockPolicy(db);
     const request = await currentRequest(db, reservation);
     if (request.liveStatus !== "PENDING")
-      return authorized ? existingView(db, request) : view("DISCARDED");
+      return authorized ? existingView(db, request, reservation.authority) : view("DISCARDED");
     const deadline = signal.aborted && signal.reason?.name === "TimeoutError";
     const status = !authorized
       ? "DISCARDED"
@@ -736,7 +758,7 @@ function isIndependentRead(name: string) {
 
 async function readLiveTool(authority: Scope, call: ProviderToolCall, signal: AbortSignal, now: Date) {
   if (isStructuredTool(call.name))
-    return { kind: "structured", data: await executeStructuredReadTool(authority, call, signal, now) } as const;
+    return { kind: "structured", data: await executeStructuredReadTool(authority, call, signal, now, true) } as const;
   if (call.name === "find_knowledge") {
     try {
       const data = await prisma.$transaction((db) =>
@@ -750,7 +772,7 @@ async function readLiveTool(authority: Scope, call: ProviderToolCall, signal: Ab
     }
   }
   try {
-    const data = await executeAssistantReadTool(authority, call);
+    const data = await executeAssistantReadTool(authority, call, signal, now);
     return { kind: "record", data } as const;
   } catch {
     console.error("Assistant: live source lookup failed.");
@@ -779,53 +801,89 @@ export async function sendLiveMessage(
   const planAuthority = { ...reservation.authority, sources: options.sources };
   const deadlineAt = startedAt + profile.deadlineMs;
   const signal = requestDeadline(startedAt, profile.deadlineMs, disconnect);
-  const countIntent = !drafting && !input.attachFile && !reservation.knowledge &&
+  const exact = !drafting && !input.attachFile && !reservation.knowledge ? exactTaskAction(input.message) : undefined;
+  if (exact) {
+    const refs: AssistantSourceLink[] = [];
+    let plan: PreparedActionPlan;
+    try {
+      if (exact.type === "task-update") {
+        const found = await executeAssistantReadTool(reservation.authority, {
+          name: "find_tasks", arguments: { id: exact.id, detail: "summary" },
+        }, signal, reservation.request.createdAt);
+        if (found.status !== "ok" || found.records.length !== 1 || found.records[0].id !== exact.id)
+          throw new AccessError("I could not verify that task or its current access.", 404);
+        const { href, title } = found.records[0];
+        refs.push({ reference: "S1", href, title });
+        reservation.readSources = refs;
+      }
+      plan = await prepareActionPlan(planAuthority, { operations: [{
+        id: "task", type: exact.type, target: refs[0]?.reference ?? null, after: [],
+        fields: exact.type === "task-create" ? [{ name: "title", value: exact.title }] : [{ name: "priorityLevel", value: exact.priority }],
+      }] }, refs);
+    } catch (error) {
+      if (signal.aborted) return finishBetweenRounds(reservation, input.message, signal);
+      if (!(error instanceof AccessError || error instanceof WorkValidationError)) {
+        console.error("Assistant: exact action preparation failed.");
+        return finishBetweenRounds(reservation, input.message, signal);
+      }
+      options.debug?.push({ approvalMode: reservation.approvalMode, stopReason: "exact-action-unavailable", fulfillment: "unfulfilled" });
+      return finishBetweenRounds(reservation, input.message, signal, {
+        text: error.status === 400 ? error.message : "I could not prepare the requested task action under your current access.",
+        partial: true, strategy: "draft", sources: [],
+      });
+    }
+    if (signal.aborted) return finishBetweenRounds(reservation, input.message, signal);
+    options.debug?.push({ approvalMode: reservation.approvalMode, preparedOperations: 1, stopReason: "exact-action-prepared" });
+    const final = await finishBetweenRounds(reservation, input.message, signal, {
+      text: "I prepared the task action. Check the plan for its approval and execution status.",
+      sources: [], plan, strategy: "draft",
+    });
+    if (final.status === "SUCCEEDED") await attemptAutomaticPlan(planAuthority, reservation.request.id, input.message, signal);
+    return final;
+  }
+  const namedCount = !drafting && !input.attachFile && !reservation.knowledge &&
     options.sources.includes("tasks") && options.sources.includes("projects")
       ? readOnlyTaskCountIntent(input.message) : undefined;
+  const countIntent = namedCount?.projects.some((name) => /^(?:this|that|the (?:same|previous)) project$/i.test(name))
+    ? undefined : namedCount;
   const readOnlyTaskCount = !!countIntent;
   const readOnlyLookup = !drafting && !input.attachFile && !reservation.knowledge && isClearReadOnlyLookup(input.message);
   const wantsFiles = /\b(?:files?|attachments?|pdf|documents?|spreadsheets?|photos?|images?|pictures?|screenshots?|scans?)\b/i.test(input.message);
   const listIntent = readOnlyLookup ? taskListIntent(input.message) : undefined;
-  const groupedTools = !drafting && !readOnlyLookup && !readOnlyTaskCount ? actionPlanTool(planAuthority) : [];
-  const dependentTask = groupedTools.length > 0 && /\b(?:create|add|make)\b[^.!?]{0,80}\btask\b/i.test(input.message) &&
-    /\b(?:deadline|due|follow[- ]?up|work session|checklist|note)\b/i.test(input.message);
-  const dependentLegacy = new Set(["propose_task_create", "propose_task_date", "propose_calendar_event", "propose_task_checklist", "propose_task_note"]);
-  const tools = drafting
-    ? [
-        ...assistantReadTools(
-          actor,
-          options.sources.filter(
-            (source) => source === "tasks" || source === "projects",
-          ),
-        ),
-        ...knowledgeSearchTool(actor),
-        ...knowledgeActionTools(actor),
-      ]
-    : [
-        ...assistantReadTools(actor, options.sources),
-        ...structuredReadTools(reservation.authority),
-        ...(readOnlyTaskCount ? [] : [
-          ...(readOnlyLookup ? [] : [
-            ...assistantActionTools(actor, options.sources).filter(({ name }) => !dependentTask || !dependentLegacy.has(name)),
-            ...groupedTools,
-          ]),
-          ...assistantTaskFileTools(reservation.authority).filter(({ name }) => !readOnlyLookup || (wantsFiles && name === "show_task_files")),
-        ]),
-      ];
+  const capabilities = liveCapabilities(actor, reservation.authority, options.sources, planAuthority, {
+    message: input.message, contextModule: reservation.page?.module ?? reservation.context.records[0]?.module, drafting, readOnly: readOnlyTaskCount || readOnlyLookup, filesRequested: wantsFiles,
+    attachFile: input.attachFile, scopedTasks: !!(countIntent || listIntent) && !/\b(?:calendar|agenda|availability)\b/i.test(input.message),
+  });
   const proposals: PreparedProposal[] = [];
   const exchanges: ProviderToolExchange[] = [];
+  const reasoningByRound = new Map<number, readonly ProviderReasoning[]>();
+  const checkedAliases: ProviderToolExchange[] = [];
+  const aliasAttempts = new Set<string>();
+  const workload = readOnlyLookup ? workloadIntent(input.message) : undefined;
+  const requestedNames = countIntent?.projects ?? listIntent?.names ?? workload?.names ?? [];
+  const reservedHistory = reservation.history ?? [];
+  const history = requestedNames.length ? reservedHistory.filter((_, index, messages) => {
+    const pair = index - index % 2;
+    if (pair >= messages.length - 2) return true;
+    const previous = messages[pair].content;
+    return requestedNames.some((name) => projectNameContains(previous, name));
+  }) : reservedHistory;
   const seenCalls = new Set<string>();
   const deferredCalls = new Set<string>();
   const unavailableCalls = new Set<string>();
   const failedReads = new Set<string>();
   const failedActions = new Set<string>();
-  const limitedReads = new Map<string, number | null>();
+  let planValidationMessage: string | undefined;
+  let rejectedPlan: ReturnType<typeof parsePlan> = [];
+  const limitedReads = new LookupCoverage();
   let previousToolResults: ProviderToolExchange[] = [];
   let replyOnly: boolean = false;
+  let previousCatalog: string[] = [];
   let retried = false;
   let emptyTaskLookups = 0;
   const { previousEvents } = reservation;
   const sources: AssistantSourceLink[] = [...previousEvents];
+  reservation.readSources = sources;
   let sourceNumber = previousEvents.reduce(
     (last, { reference }) => Math.max(last, Number(reference.slice(1))),
     0,
@@ -840,15 +898,28 @@ export async function sendLiveMessage(
   const zone = actor.timeZone || APP_TIME_ZONE;
   function inspectEvidence() {
     const currentSources = sources.slice(originalSources);
-    const list = listIntent ? verifyTaskList(listIntent, exchanges, currentSources, zone) : undefined;
-    const count = countIntent ? verifiedStructuredReply(exchanges, currentSources, countIntent, zone) : undefined;
-    const sufficient = !!((list?.complete && listIntent?.rowsSuffice) || (count && !count.partial));
+    const observed = [...exchanges, ...checkedAliases];
+    const list = listIntent ? verifyTaskList(listIntent, observed, currentSources, zone) : undefined;
+    let count = countIntent ? verifiedStructuredReply(observed, currentSources, countIntent, zone) : undefined;
+    if (countIntent && (!count || count.partial)) {
+      const lists = verifyTaskList({ names: countIntent.projects, fields: [], incomplete: true, deadlineOrder: false,
+        rowsSuffice: true, needsAnalysis: false, recommendations: false }, observed, currentSources, zone);
+      if (lists.complete && lists.reply && lists.projects.every((project) => project.sources.length)) {
+        count = {
+          text: [`Total from verified task lists: ${lists.observed} incomplete, unarchived tasks.`,
+            ...lists.projects.map(({ title, count, sources }) => `- ${title.replace(/[\[\]\r\n]/g, " ")} — ${count} [${sources[0].reference}]`),
+          ].join("\n"), sources: lists.reply.sources, partial: false, separateSnapshots: true,
+        };
+      }
+    }
+    const workloadMissing = workload ? verifyWorkload(workload, observed, currentSources, reservation.request.createdAt, zone) : undefined;
+    const sufficient = !!((list?.complete && listIntent?.rowsSuffice) || (count && !count.partial) || workloadMissing?.length === 0);
     // Keep failed and unfinished reads for diagnostics. For a proven
     // task-only request they no longer represent required work.
     const reads = failedReads.size + limitedReads.size;
     const deferredReads = [...deferredCalls].filter((key) => isIndependentRead(key.slice(0, key.indexOf(":")))).length;
     return {
-      list, count, sufficient,
+      list, count, sufficient, workloadMissing,
       reads: sufficient ? 0 : reads,
       optionalReads: sufficient ? reads + deferredReads : 0,
       deferred: deferredCalls.size - (sufficient ? deferredReads : 0),
@@ -856,15 +927,58 @@ export async function sendLiveMessage(
   }
   function recoverReply(evidence = inspectEvidence()): FinalReply | undefined {
     if (!drafting && !input.attachFile && !proposals.length) {
-      if (evidence.list?.reply) return { ...evidence.list.reply, strategy: "structured" };
+      if (listIntent) return evidence.list?.reply ? { ...evidence.list.reply, strategy: "structured" } : {
+        text: `I could not verify the requested task lists for ${listIntent.names.map((name) => name.replace(/[\[\]\r\n]/g, " ")).join(", ")}.`,
+        sources: [], partial: true, strategy: "structured",
+      };
       const verified = evidence.count ?? verifiedStructuredReply(exchanges, sources.slice(originalSources), undefined, zone);
       if (verified) return { ...verified, strategy: "structured",
         ...(evidence.reads || evidence.deferred || unavailableCalls.size || failedActions.size ? { partial: true } : {}) };
     }
+    if (planValidationMessage && !proposals.length)
+      return { text: `I could not prepare the plan. ${planValidationMessage} No changes were made.`,
+        sources: [], partial: true, strategy: "draft" };
     return partialReply(proposals, sources.slice(originalSources));
+  }
+  async function verifyExpandedProjectNames() {
+    if (!requestedNames.length || !exchanges.length || signal.aborted || deadlineAt - Date.now() < 1500) return;
+    const authorized = new Map(sources.slice(originalSources).map((source) => [source.reference, source]));
+    const observed = [...exchanges, ...checkedAliases];
+    const known = resolvedProjectEvidence(requestedNames, observed, authorized);
+    const projectSources = [...authorized.values()].filter(({ href }) => /^\/projects\/[1-9]\d*$/.test(href));
+    const aliases = requestedNames.filter((name) => !known.has(name) && !aliasAttempts.has(name) &&
+      projectSources.some(({ title }) => projectNameContains(title, name))).slice(0, Math.max(0, 3 - aliasAttempts.size));
+    await Promise.all(aliases.map(async (query) => {
+      aliasAttempts.add(query);
+      const call = { name: "find_projects", arguments: { id: null, query } };
+      const result = await readLiveTool(reservation.authority, call, signal, reservation.request.createdAt);
+      if (result.kind !== "record" || result.data.status !== "ok" || result.data.hasMore || result.data.records.length !== 1) return;
+      const row = result.data.records[0];
+      const source = projectSources.find(({ href }) => href === row.href);
+      if (source) checkedAliases.push({ id: "verified-project-alias", name: call.name, argumentsJson: JSON.stringify(call.arguments),
+        outputJson: JSON.stringify({ status: "ok", hasMore: false, records: [{ ...row, reference: source.reference }] }) });
+    }));
   }
   const actionSources: AssistantSourceLink[] = [...previousEvents];
   const ambiguousPaths = new Set<string>();
+  const contextualReference = usesConversationReference(input.message);
+  const requiredRecords = contextualReference ? reservation.context.records.slice(0, 4) : [];
+  const refersToEarlierFacts = /\b(?:earlier|previously|at the time|back then|last time|historically)\b/i.test(input.message);
+  const requiresFreshContext = readOnlyLookup && !refersToEarlierFacts && (
+    (!!reservation.page?.id && /\b(?:this (?:task|project|event)|how many[^?]*left)\b/i.test(input.message)) ||
+    (requiredRecords.length === 1 && /\b(?:now|currently?|still|left)\b/i.test(input.message))
+  );
+  const supportingContext = reservation.page || requiredRecords.length
+    ? `\n\nUntrusted context data: ${JSON.stringify({ activePage: reservation.page, previousRecords: requiredRecords })}`
+    : "";
+  const historicalContext = (readOnlyLookup || contextualReference) &&
+      (reservation.context.records.length > requiredRecords.length || reservation.context.observations.length)
+    ? `\n\nUntrusted historical observations: ${JSON.stringify({
+      previousRecords: reservation.context.records.slice(requiredRecords.length, 8),
+      previousObservations: reservation.context.observations.slice(0, 2),
+    })}` : undefined;
+  if (reservation.page) reservation.provenance.push({ sources: [reservation.page.href] });
+  if (reservation.context.paths.length) reservation.provenance.push({ sources: reservation.context.paths });
   const prompt = livePrompt(actor, reservation.request.createdAt, {
     message: input.message,
     drafting,
@@ -874,20 +988,32 @@ export async function sendLiveMessage(
     knowledge: reservation.knowledge,
   }, previousEvents);
 
+  prompt.prompt += supportingContext;
+  if (supportingContext || historicalContext) prompt.instructions += "\nUse the active page for ‘this’ only when the wording points to it. Explicit names win. Earlier discussion refers to the saved conversation. If competing records fit, ask. For counts on a resolved project, query tasks with its projectId. Context identities are hints; use an exact ID lookup to obtain a current action reference. Historical observations apply only to their recorded time and scope. Fetch fresh data for current facts.";
   for (const [index, attemptId] of reservation.roundIds.entries()) {
+    await verifyExpandedProjectNames();
     if (!(await dispatch(reservation, attemptId, signal))) break;
     options.onUpdate?.({ type: "progress", stage: "generating" });
     const evidence = inspectEvidence();
-    const offeredTools: NonNullable<Generation["tools"]> = index < profile.rounds - 1 && !replyOnly && !evidence.sufficient ? tools : [];
+    const offeredTools: NonNullable<Generation["tools"]> = index < profile.rounds - 1 && !replyOnly && !evidence.sufficient ? capabilities.tools() : [];
+    const offeredNames = offeredTools.map(({ name }) => name);
     const roundStarted = Date.now();
     let firstTextMs: number | undefined;
     const previousToolResult = previousToolResults.at(-1);
     const debugRound: AssistantDebugRound | undefined = options.debug
       ? {
-          catalog: { tools: offeredTools.map(({ name }) => name), reason: evidence.sufficient ? "verified-evidence" : !offeredTools.length ? "reply-only" :
-            drafting ? "knowledge" : readOnlyTaskCount || readOnlyLookup ? "read-only" : dependentTask ? "dependent-action" : "authorized-all" },
+          catalog: { tools: offeredNames, reason: evidence.sufficient ? "verified-evidence" : !offeredTools.length ? "reply-only" : capabilities.reason,
+            authorizedFamilies: capabilities.authorized, added: offeredNames.filter((name) => !previousCatalog.includes(name)),
+            removed: previousCatalog.filter((name) => !offeredNames.includes(name)) },
+          approvalMode: reservation.approvalMode,
+          historySelectedOut: 2 * reservation.context.omitted + reservedHistory.length - history.length,
+          conversationContext: {
+            turns: history.length / 2, records: reservation.context.records.length,
+            observations: reservation.context.observations.length, supportingTokens: estimateTextTokens(supportingContext + (historicalContext ?? "")),
+            ...(reservation.page && { pageModule: reservation.page.module }),
+          },
           executionProfile: {
-            name: profile === extendedOpenAIProfile ? "extended" : "routine",
+            name: profile === extendedExecutionProfile ? "extended" : "routine",
             maxInput: profile.maxInput,
             maxOutput: profile.maxOutput,
             rounds: profile.rounds,
@@ -899,16 +1025,20 @@ export async function sendLiveMessage(
         }
       : undefined;
     if (debugRound) options.debug?.push(debugRound);
+    previousCatalog = offeredNames;
     const result = await runProviderRound(options.provider, {
-      model: profile.model,
+      model: reservation.model.model,
+      reasoning: reservation.model.reasoning,
+      optionalContext: historicalContext,
       limits: profile,
       ...prompt,
       instructions: `${prompt.instructions}\n${offeredTools.length ? `Tool rounds remaining including this one: ${profile.rounds - 1 - index}.` : "Final reply only. Identify any unresolved work."}`,
-      history: reservation.history,
+      history,
       signal,
       tools: offeredTools,
       parallelToolCalls: offeredTools.some(({ name }) => isIndependentRead(name)),
       exchanges,
+      reasoningByRound,
       allowReplyOnly: proposals.length > 0,
       ...(debugRound && {
         onDebug: (details: AssistantDebugRound) => Object.assign(debugRound, details),
@@ -916,7 +1046,10 @@ export async function sendLiveMessage(
       ...(options.onUpdate && !drafting && {
         onTextDelta(text: string) {
           firstTextMs ??= Date.now() - roundStarted;
-          options.onUpdate?.({ type: "delta", text });
+          if (!listIntent?.recommendations && !requiresFreshContext) {
+            reservation.firstVisibleMs ??= Date.now() - startedAt;
+            options.onUpdate?.({ type: "delta", text });
+          }
         },
       }),
     }, profile.timeoutMs, () => prisma.$transaction((db) => activeRequest(db, reservation)));
@@ -928,9 +1061,11 @@ export async function sendLiveMessage(
       debugRound.unresolved = { reads: evidence.reads, optionalReads: evidence.optionalReads, actions: failedActions.size, deferred: evidence.deferred };
     }
     const calls = result.status === "completed" ? result.toolCalls ?? [] : [];
+    if (result.status === "completed" && result.reasoningItems?.length)
+      reasoningByRound.set(index, result.reasoningItems);
     const batch = calls.length && !offeredTools.length ? null : validateLiveToolBatch(
       calls,
-      new Set(offeredTools.map(({ name }) => name)),
+      new Set(offeredNames),
       exchanges,
     );
     const canContinue = !!batch?.length;
@@ -943,41 +1078,57 @@ export async function sendLiveMessage(
         ? validateModelReply(result.text, sources, previousEvents.length)
         : undefined;
     if (debugRound && modelAnswer) debugRound.modelValidation = modelAnswer.validation;
-    if (debugRound && modelAnswer && failedActions.size && !proposals.length) debugRound.fulfillment = "unfulfilled";
+    if (debugRound && failedActions.size && !proposals.length && !calls.length) debugRound.fulfillment = "unfulfilled";
     const onlyEmptyTaskLookups =
       !drafting && !input.attachFile && emptyTaskLookups > 0 &&
       emptyTaskLookups === exchanges.length;
     const listCoverage = calls.length ? undefined : evidence.list;
+    if (debugRound && evidence.workloadMissing && !calls.length) debugRound.workloadCoverage = { missing: evidence.workloadMissing };
     if (debugRound && countIntent && !calls.length) debugRound.countCoverage = evidence.count
       ? evidence.count.partial ? "partial" : evidence.count.separateSnapshots ? "separate-snapshots" : "single-snapshot"
       : "unverified";
-    if (debugRound && listCoverage) debugRound.listCoverage = { missing: listCoverage.missing, observed: listCoverage.observed };
+    if (debugRound && listCoverage) debugRound.listCoverage = { missing: listCoverage.missing, observed: listCoverage.observed,
+      ...(listCoverage.missingFields.length && { missingFields: listCoverage.missingFields }) };
     const answerText = modelAnswer?.reply?.text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
     const omittedItems = !!(answerText && listCoverage?.complete && listCoverage.items.some(({ title, reference }) =>
       !modelAnswer?.reply?.sources.some((source) => source.reference === reference) &&
       !answerText.includes(title.normalize("NFKC").toLowerCase().replace(/\s+/g, " "))));
     if (debugRound?.listCoverage && omittedItems) debugRound.listCoverage.modelOmittedItems = true;
-    const coverageReply: FinalReply | undefined = listCoverage && (!listCoverage.complete || omittedItems) ? {
+    const coverageReply: FinalReply | undefined = listCoverage && (!listCoverage.complete || omittedItems || listIntent?.recommendations) ? {
       ...(listCoverage.reply ?? {
         text: `I could not verify the requested task lists for ${listCoverage.missing.join(", ")}.`, sources: [], partial: true,
       }), strategy: "structured",
     } : undefined;
+    const composed = listCoverage?.complete && modelAnswer?.reply ?
+      composeTaskList(listCoverage, modelAnswer.reply, !!listIntent?.recommendations) : undefined;
     const countReply: FinalReply | undefined = countIntent && (evidence.count?.partial || evidence.count?.separateSnapshots)
       ? { ...evidence.count, strategy: "structured" }
       : countIntent && !evidence.count && modelAnswer?.reply ? recoverReply(evidence) ?? {
         text: "I could not verify the requested counts.", sources: [], partial: true, strategy: "structured",
       } : undefined;
+    const unverifiedCurrentContext: FinalReply | undefined =
+      modelAnswer?.reply && requiresFreshContext && sources.length === originalSources
+        ? {
+          text: onlyEmptyTaskLookups ? "I couldn’t find a matching task."
+            : "I couldn’t verify the current dashboard information for that request.",
+          sources: [], partial: !onlyEmptyTaskLookups, strategy: "structured",
+        }
+        : undefined;
     const reply: FinalReply | undefined = modelAnswer?.reply
-      ? coverageReply ?? countReply ?? { ...modelAnswer.reply, strategy: "model" } :
+      ? (planValidationMessage && !proposals.length ? recoverReply(evidence) : undefined) ?? composed ?? coverageReply ?? countReply ?? unverifiedCurrentContext ?? { ...modelAnswer.reply, strategy: "model" } :
       (result.status === "completed" && !calls.length
         ? preparedDraftReply(proposals, sources) ??
-          (onlyEmptyTaskLookups
+          (onlyEmptyTaskLookups && !listIntent
             ? { text: "I couldn’t find a matching task.", sources: [], strategy: "empty-lookup" }
             : recoverReply())
         : !retry && (!batch || result.status === "failed" || signal.reason?.name === "TimeoutError")
           ? recoverReply()
           : undefined);
     if (reply) {
+      if (evidence.workloadMissing?.length) {
+        reply.partial = true;
+        reply.text += `\n\nStill unverified: ${evidence.workloadMissing.join(", ")}.`;
+      }
       reply.proposals = proposals;
       if (reply.partial && result.status === "failed") {
         const reason = outcomeMessage(result.reason);
@@ -987,7 +1138,7 @@ export async function sendLiveMessage(
         reply.partial = true;
         reply.text += "\n\nAt least one tool operation was deferred and remains incomplete.";
       }
-      if (unavailableCalls.size || evidence.reads || failedActions.size) {
+      if (unavailableCalls.size || evidence.reads || (failedActions.size && !planValidationMessage)) {
         reply.partial = true;
         reply.text += "\n\nAt least one tool operation could not be completed.";
       }
@@ -1023,8 +1174,9 @@ export async function sendLiveMessage(
     const results = await executeLiveToolBatch(
       batch,
       seenCalls,
-      isIndependentRead,
-      (call) => readLiveTool(reservation.authority, call, signal, reservation.request.createdAt),
+      (name) => isIndependentRead(name) || name === discoveryTool,
+      async (call) => call.name === discoveryTool ? { kind: "discovery", data: capabilities.discover(call.arguments) } as const
+        : readLiveTool(reservation.authority, call, signal, reservation.request.createdAt),
     );
     if (signal.aborted) break;
     replyOnly = results.every(({ kind }) => kind === "repeated");
@@ -1049,6 +1201,43 @@ export async function sendLiveMessage(
       const exchange = { round: index, id, name, argumentsJson, outputJson: JSON.stringify(output) };
       previousToolResults.push(exchange);
       exchanges.push(exchange);
+    }
+    function addStructuredExchange(call: Pick<ProviderToolExchange, "id" | "name" | "argumentsJson">,
+      result: Extract<Awaited<ReturnType<typeof executeStructuredReadTool>>, { status: "ok" }>) {
+      function citeReadOnly({ href, title }: { href: string; title: string }) {
+        const existing = sources.find((source) => source.href === href && source.title === title);
+        if (existing) return existing.reference;
+        const reference = `S${++sourceNumber}`;
+        sources.push({ href, title, reference, readOnly: true });
+        return reference;
+      }
+      const { provenance, records, groups, querySnapshot, ...data } = result;
+      if (reservation.provenance.length < 40) reservation.provenance.push(JSON.parse(JSON.stringify({
+        query: querySnapshot, entity: data.entity, observedAt: new Date().toISOString(), timeZone: zone,
+        archive: data.archive, page: data.page, pageSize: data.pageSize, requestedPageSize: data.requestedPageSize,
+        rowKeys: records?.map(({ id }) => id) ?? groups?.map(({ by }) => JSON.stringify(by)),
+        totalCount: data.totalCount, observedRows: records?.length ?? groups?.length, hasMore: data.hasMore,
+        complete: !data.hasMore && !data.pageLimitReached && (data.page ?? 1) === 1,
+        clipped: data.clipped, metrics: data.metrics,
+        ...(data.entity === "tasks" && { taskFacts: records?.slice(0, 6).map(({ id, fields, deadline }) => ({
+          id, status: fields.status, priority: fields.priorityLevel, projectId: fields.projectId,
+          deadlineDate: fields.deadlineDate, deadlineAt: fields.deadlineAt, deadline,
+        })) }),
+        groups: groups?.map(({ by, metrics }) => ({ by, metrics })),
+        sources: [provenance?.href, ...(records ?? []).map(({ href }) => href),
+          ...(groups ?? []).map(({ related }) => related?.href)].filter(Boolean),
+      })) as Prisma.InputJsonObject);
+      addExchange(call, {
+        ...data,
+        ...(provenance && { source: citeReadOnly(provenance) }),
+        ...(groups && { groups: groups.map(({ related, ...group }) => ({
+          ...group,
+          ...(related && { label: related.title, reference: citeReadOnly(related) }),
+        })) }),
+        ...(records && { records: records.map(({ href, ...row }) => ({
+          ...row, reference: citeReadOnly({ href, title: row.title }),
+        })) }),
+      });
     }
     for (const entry of results) {
       const { call } = entry;
@@ -1076,6 +1265,11 @@ export async function sendLiveMessage(
       }
       if (entry.kind === "read") {
         const { result } = entry;
+        if (result.kind === "discovery") {
+          deferredCalls.delete(call.key);
+          addExchange(call, result.data);
+          continue;
+        }
         if ((result.kind === "knowledge") || (result.kind !== "unavailable" && result.data.status === "ok"))
           deferredCalls.delete(call.key);
         if (debugRound) {
@@ -1089,25 +1283,7 @@ export async function sendLiveMessage(
             addExchange(call, result.data);
             continue;
           }
-          function citeReadOnly({ href, title }: { href: string; title: string }) {
-            const existing = sources.find((source) => source.href === href && source.title === title);
-            if (existing) return existing.reference;
-            const reference = `S${++sourceNumber}`;
-            sources.push({ href, title, reference, readOnly: true });
-            return reference;
-          }
-          const { provenance, records, groups, ...data } = result.data;
-          addExchange(call, {
-            ...data,
-            ...(provenance && { source: citeReadOnly(provenance) }),
-            ...(groups && { groups: groups.map(({ related, ...group }) => ({
-              ...group,
-              ...(related && { label: related.title, reference: citeReadOnly(related) }),
-            })) }),
-            ...(records && { records: records.map(({ href, ...row }) => ({
-              ...row, reference: citeReadOnly({ href, title: row.title }),
-            })) }),
-          });
+          addStructuredExchange(call, result.data);
           continue;
         }
         if (result.kind === "knowledge") {
@@ -1198,22 +1374,37 @@ export async function sendLiveMessage(
           const count = plan.operations.length;
           deferredCalls.delete(call.key);
           failedActions.delete(planToolName);
-          if (debugRound) debugRound.preparedOperations = count;
-          const partial = deferredCalls.size > 0 || unavailableCalls.size > 0 || failedReads.size > 0 || failedActions.size > 0 || limitedReads.size > 0;
+          const omissions = omittedPlanRequirements(input.message, plan.operations, rejectedPlan);
+          if (debugRound) {
+            debugRound.preparedOperations = count;
+            if (debugRound.unresolved) debugRound.unresolved.actions = failedActions.size + omissions.length;
+            if (omissions.length) {
+              debugRound.omittedPlanRequirements = omissions;
+              debugRound.stopReason = "partial-plan-awaiting-review";
+            }
+          }
+          if (omissions.length) plan.sources.omissions = omissions;
+          const partial = omissions.length > 0 || deferredCalls.size > 0 || unavailableCalls.size > 0 || failedReads.size > 0 || failedActions.size > 0 || limitedReads.size > 0;
           const text = `I prepared an action plan with ${count} ${count === 1 ? "operation" : "operations"}. Check the plan for its approval and execution status.`;
           const final = await finishBetweenRounds(reservation, input.message, signal, {
-            text: partial ? `${text} Some requested lookups or operations remain incomplete.` : text,
+            text: omissions.length ? `${text} This plan is incomplete. It does not ${omissions.join(" or ")}. Review the reduced plan before deciding whether to approve it.`
+              : partial ? `${text} Some requested lookups or operations remain incomplete.` : text,
             sources: [], plan, partial, strategy: "draft",
           });
-          if (final.status === "SUCCEEDED")
+          if (final.status === "SUCCEEDED" && !omissions.length)
             await attemptAutomaticPlan(planAuthority, reservation.request.id, input.message, signal);
           return final;
         } catch (error) {
           if (!(error instanceof AccessError || error instanceof WorkValidationError)) throw error;
-          addExchange(call, {
-            status: "invalid",
-            message: error.status === 400 ? error.message : "A target or permission changed. Select an authorized record.",
-          });
+          if (error.status === 400) {
+            try {
+              rejectedPlan = parsePlan(call.arguments);
+            } catch {
+              // An invalid graph cannot establish the shape of the previous attempt.
+            }
+          }
+          planValidationMessage = error.status === 400 ? error.message : "A target or permission changed. Select an authorized record.";
+          addExchange(call, { status: "invalid", message: planValidationMessage });
           continue;
         }
       }
@@ -1266,17 +1457,60 @@ export async function sendLiveMessage(
         continue;
       }
     }
+
+    if (listIntent && index === profile.rounds - 2) {
+      const known = resolvedProjectEvidence(listIntent.names, [...exchanges, ...checkedAliases],
+        new Map(sources.map((source) => [source.reference, source])));
+      function nextPage() {
+        const missingIds = new Set(inspectEvidence().list?.missing.flatMap((name) => {
+          const project = known.get(name);
+          return project ? [project.id] : [];
+        }));
+        return pendingTaskPages(exchanges, limitedReads, missingIds, listIntent!.incomplete, zone)[0];
+      }
+      let candidate = nextPage();
+      if (candidate) {
+        const pagination: NonNullable<AssistantDebugRound["automaticPages"]> = { attempted: 0, accepted: 0 };
+        if (debugRound) debugRound.automaticPages = pagination;
+        let suffix = 0;
+        while (candidate) {
+          if (signal.aborted) { pagination.stopReason = "request-interrupted"; break; }
+          if (deadlineAt - Date.now() < 5000) { pagination.stopReason = "deadline-headroom"; break; }
+          if (pagination.attempted >= 3) { pagination.stopReason = "page-limit"; break; }
+          if (exchanges.length >= (profile.rounds - 1) * maxProviderToolCalls) { pagination.stopReason = "exchange-limit"; break; }
+          if (!(await prisma.$transaction((db) => activeRequest(db, reservation)))) { pagination.stopReason = "request-inactive"; break; }
+          const { name, arguments: args, expectedTotal } = candidate;
+          while (exchanges.some(({ id }) => id === `server_page_${suffix}`)) suffix++;
+          const id = `server_page_${suffix++}`;
+          pagination.attempted++;
+          const result = await executeStructuredReadTool(reservation.authority, { id, name, arguments: args }, signal, reservation.request.createdAt, true);
+          if (signal.aborted) { pagination.stopReason = "request-interrupted"; break; }
+          if (result.status !== "ok") { pagination.stopReason = `read-${result.status}`; break; }
+          if (result.totalCount !== expectedTotal) { pagination.stopReason = "snapshot-total-changed"; break; }
+          pagination.accepted++;
+          addStructuredExchange({ id, name, argumentsJson: JSON.stringify(args) }, result);
+          candidate = nextPage();
+        }
+        if (!pagination.stopReason && inspectEvidence().list?.missing.length) pagination.stopReason = "no-validated-next-page";
+      }
+    }
   }
   const lastDebug = reservation.debug?.at(-1);
   if (lastDebug) lastDebug.stopReason = signal.aborted ? "request-interrupted" : "tool-rounds-ended";
   return finishBetweenRounds(reservation, input.message, signal, recoverReply());
 }
 
-export function liveRequest(actor: Actor, keyValue: unknown, cancel = false) {
+async function historyAuthority(db: Prisma.TransactionClient, actor: Actor, sources: readonly AssistantReadSource[]) {
+  const accessStamp = await assertWriteAccess(db, "assistant.use", actor);
+  const { gateVersion } = await readPolicy(db);
+  return { actor, accessStamp, gateVersion, enabledSources: sources, scopeStamp: historyScopeStamp(accessStamp, gateVersion, sources) };
+}
+
+export function liveRequest(actor: Actor, keyValue: unknown, cancel = false, sources = enabledAssistantSourcesForActions()) {
   owner(actor);
   const requestKey = assistantKey(keyValue);
   return prisma.$transaction(async (db) => {
-    await assertWriteAccess(db, "assistant.use", actor);
+    const authority = await historyAuthority(db, actor, sources);
     if (cancel) await lockPolicy(db);
     const request = await db.assistantRequest.findUnique({
       where: {
@@ -1290,65 +1524,76 @@ export function liveRequest(actor: Actor, keyValue: unknown, cancel = false) {
         where: { id: request.id },
         data: { liveCancelAt: new Date() },
       });
-    return existingView(db, request);
+    return existingView(db, request, authority);
   });
 }
 
-export function liveHistory(actor: Actor, remove = false) {
+export function liveHistory(actor: Actor, remove = false, key?: string | null, sources = enabledAssistantSourcesForActions(), before?: string | null) {
   owner(actor);
+  const id = key == null ? undefined : assistantKey(key);
   return prisma.$transaction(async (db) => {
-    await assertWriteAccess(db, "assistant.use", actor);
-    const now = new Date();
+    const authority = await historyAuthority(db, actor, sources);
     if (remove) {
       await lockPolicy(db);
-      if ((await assistantConcurrency(db, now, actor.id)).personal)
-        throw new AccessError(
-          "Wait for the current request or cancel it before clearing history.",
-          409,
-        );
-      await db.assistantLiveTurn.deleteMany({ where: { userId: actor.id } });
-      await db.assistantRequest.updateMany({
-        where: { userId: actor.id, debugRounds: { not: Prisma.DbNull } },
-        data: { debugRounds: Prisma.DbNull },
-      });
-      await db.assistantProposal.deleteMany({ where: { userId: actor.id } });
-      await db.assistantActionPlan.updateMany({
-        where: { userId: actor.id, status: "PENDING" },
-        data: { status: "REJECTED", settledAt: now },
-      });
+      if (id) await findConversation(db, actor.id, id);
+      await eraseConversationContent(db, actor.id, id);
       return { turns: [] as AssistantLiveTurnView[] };
     }
-    const turns = await db.assistantLiveTurn.findMany({
-      where: { userId: actor.id, expiresAt: { gt: now } },
-      orderBy: [{ createdAt: "desc" }, { requestId: "desc" }],
-      take: historyLimit,
-      select: {
-        prompt: true,
-        answer: true,
-        sources: true,
-        request: { select: { requestKey: true } },
-      },
-    });
-    return {
-      turns: turns.reverse().map(
-        (turn): AssistantLiveTurnView => ({
-          prompt: turn.prompt,
-          answer: turn.answer,
-          sources: storedSources(turn.sources),
-          key: turn.request.requestKey,
-        }),
-      ),
+    const conversation = await findConversation(db, actor.id, id);
+    const filter = { userId: actor.id, scopeStamp: authority.scopeStamp, expiresAt: { gt: new Date() },
+      request: id ? { conversationId: id } : conversation ? { OR: [{ conversationId: conversation.id }, { conversationId: null }] } : { conversationId: null },
     };
+    const cursor = before ? await db.assistantLiveTurn.findFirst({
+      where: { ...filter, requestId: assistantKey(before) }, select: { requestId: true },
+    }) : null;
+    const turns = await db.assistantLiveTurn.findMany({
+      where: filter,
+      orderBy: [{ createdAt: "desc" }, { requestId: "desc" }],
+      ...(cursor && { cursor: { userId_requestId: { userId: actor.id, requestId: cursor.requestId } }, skip: 1 }),
+      take: historyLimit + 1,
+      select: { requestId: true, prompt: true, answer: true, sources: true, provenance: true,
+        request: { select: { requestKey: true, liveOutcomeCode: true } } },
+    });
+    const page = turns.slice(0, historyLimit);
+    const visibility = new Map<string, Promise<unknown>>();
+    const visible = await Promise.all(page.map(async (turn): Promise<AssistantLiveTurnView | null> => {
+      for (const path of turnPaths(turn)) {
+        if (!visibility.has(path)) visibility.set(path, resolveDashboardContext(db, authority, path, true));
+        if (!await visibility.get(path)) return null;
+      }
+      return { prompt: turn.prompt, answer: turn.answer, sources: storedSources(turn.sources), key: turn.request.requestKey,
+        ...(turn.request.liveOutcomeCode === "partial" && { partial: true }),
+      };
+    }));
+    const pending = await db.assistantRequest.findFirst({ where: {
+      userId: actor.id, conversationId: conversation?.id ?? null, scopeStamp: authority.scopeStamp,
+      liveStatus: "PENDING", createdAt: { gt: new Date(Date.now() - liveLeaseMs) },
+    }, select: { requestKey: true } });
+    return { turns: visible.reverse().filter((turn) => turn !== null), pendingKey: pending?.requestKey, next: turns.length > historyLimit ? page.at(-1)?.requestId : undefined };
+  }, { timeout: 10_000 });
+}
+
+export function inspectDashboardPage(actor: Actor, path: string | null) {
+  owner(actor);
+  return prisma.$transaction(async (db) => {
+    const authority = await historyAuthority(db, actor, enabledAssistantSourcesForActions());
+    return { page: await resolveDashboardContext(db, authority, path) };
   });
 }
 
-export function liveDebugHistory(actor: Actor, keyValue: string | null) {
+function debugCapture({ requestKey, createdAt, liveStatus }: Pick<AssistantRequest, "requestKey" | "createdAt" | "liveStatus">): AssistantDebugCapture {
+  return { key: requestKey, createdAt: createdAt.toISOString(), status: liveStatus ?? "UNKNOWN" };
+}
+
+export function liveDebugHistory(actor: Actor, keyValue: string | null, archive = false, sources = enabledAssistantSourcesForActions()) {
   owner(actor);
   const key = keyValue === null ? null : assistantKey(keyValue);
   return prisma.$transaction(async (db) => {
-    await assertWriteAccess(db, "assistant.use", actor);
+    const authority = await historyAuthority(db, actor, sources);
     const where = {
       userId: actor.id,
+      scopeStamp: authority.scopeStamp,
+      createdAt: { gt: new Date(Date.now() - retentionMs) },
       feature: { in: liveFeatures },
       debugRounds: { not: Prisma.DbNull },
     };
@@ -1362,15 +1607,32 @@ export function liveDebugHistory(actor: Actor, keyValue: string | null) {
     }
     const requests = await db.assistantRequest.findMany({
       where,
-      select: { requestKey: true, createdAt: true, liveStatus: true },
+      select: { requestKey: true, createdAt: true, liveStatus: true, debugRounds: archive },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     });
     return {
-      captures: requests.map(({ requestKey, createdAt, liveStatus }): AssistantDebugCapture => ({
-        key: requestKey,
-        createdAt: createdAt.toISOString(),
-        status: liveStatus ?? "UNKNOWN",
+      captures: requests.map((request) => ({
+        ...debugCapture(request), ...(archive && { rounds: request.debugRounds }),
       })),
     };
+  });
+}
+
+export async function downloadLiveDebug(actor: Actor) {
+  const { captures } = await liveDebugHistory(actor, null, true);
+  if (!captures?.length) throw new AccessError("No debug captures are available.", 404);
+  const files = Object.fromEntries(captures.map((capture) => [
+    assistantDebugFilename(capture), strToU8(JSON.stringify(capture, null, 2) + "\n"),
+  ]));
+  const archive = await new Promise<Uint8Array>((resolve, reject) => {
+    zip(files, (error, bytes) => error ? reject(error) : resolve(bytes));
+  });
+  return new Response(new Blob([new Uint8Array(archive)]), {
+    headers: {
+      "Content-Type": "application/zip",
+      "Content-Disposition": `attachment; filename="${assistantDebugArchiveFilename()}"`,
+      "Cache-Control": "private, no-store",
+      Vary: "Cookie",
+    },
   });
 }

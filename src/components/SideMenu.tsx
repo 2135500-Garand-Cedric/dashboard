@@ -5,6 +5,7 @@ import MobileQuickActions from "@/components/MobileQuickActions";
 import { memberCanVisit } from "@/lib/accounts/capabilities";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useCapability } from "@/context/AccessContext";
 import { useState } from "react";
 import {
@@ -35,6 +36,8 @@ export default function SideMenu({
 }) {
   const notifications = useCapability("notifications.read"),
     search = useCapability("search.read");
+  const pathname = usePathname();
+  const pageContext = /^\/(?:todos|my-work|projects|events|knowledge)(?:\/(?:published\/)?[1-9]\d*)?$/.test(pathname) ? pathname : null;
   const ownerNavigation = memberPermissions === undefined;
   const [isOpen, setIsOpen] = useState(false);
 
@@ -152,7 +155,7 @@ export default function SideMenu({
               return (
                 <Link
                   key={item.name}
-                  href={item.href}
+                  href={item.href === "/assistant" && pageContext ? `/assistant?page=${encodeURIComponent(pageContext)}` : item.href}
                   className="flex items-center p-2 rounded transition space-x-2"
                   style={{ color: "var(--color-foreground)" }}
                   onMouseOver={(e) =>

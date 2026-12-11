@@ -56,6 +56,7 @@ export async function assistantFixture(db, sources = []) {
 
   async function cleanup() {
     await db.assistantRequest.deleteMany({ where: { userId: { in: users } } });
+    await db.assistantConversation.deleteMany({ where: { userId: { in: users } } });
     await db.authSession.deleteMany({ where: { id: { in: sessions } } });
     await db.user.deleteMany({ where: { id: { in: users } } });
     await db.accessRole.delete({ where: { id: role.id } });

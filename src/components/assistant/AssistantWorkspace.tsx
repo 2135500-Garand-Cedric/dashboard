@@ -8,18 +8,20 @@ import {
 import { useViewState } from "@/context/ViewStateContext";
 import type { AssistantDebugCapture, AssistantDebugRound, AssistantUsage } from "@/lib/assistant/contracts";
 import AssistantUsageSummary from "./AssistantUsageSummary";
-import AssistantLiveChat from "./AssistantLiveChat";
-import { assistantDebugFilename, assistantFetch } from "./client";
+import AssistantConversations from "./AssistantConversations";
+import { assistantDebugFilename, assistantFetch, assistantResponse, parseAssistantResponse } from "./client";
 
 const debugPreference = "dashboard.assistant.captureRequests";
 
 export default function AssistantWorkspace({
+  pagePath,
   canReadUsage,
   owner,
   unavailable,
   knowledge,
   canAttachTaskFiles,
 }: {
+  pagePath?: string;
   canReadUsage: boolean;
   owner: boolean;
   unavailable: string | null;
@@ -85,7 +87,8 @@ export default function AssistantWorkspace({
       )}
       {owner && (
         <div hidden={activeTab !== "chat"}>
-          <AssistantLiveChat
+          <AssistantConversations
+            pagePath={pagePath}
             unavailable={unavailable}
             knowledge={knowledge}
             canAttachTaskFiles={canAttachTaskFiles}
@@ -117,6 +120,8 @@ function DebugPanel({ enabled, setEnabled, revision }: {
   const [detail, setDetail] = useState<{ key: string; rounds: AssistantDebugRound[] }>();
   const [listError, setListError] = useState("");
   const [detailError, setDetailError] = useState("");
+  const [downloadError, setDownloadError] = useState("");
+  const [downloading, setDownloading] = useState(false);
   const current = captures?.find(({ key }) => key === selected) ?? captures?.[0];
   const key = current?.key;
   const rounds = detail?.key === key ? detail?.rounds : undefined;
@@ -146,14 +151,31 @@ function DebugPanel({ enabled, setEnabled, revision }: {
     const file = new Blob([JSON.stringify({ ...current, rounds }, null, 2) + "\n"], {
       type: "application/json",
     });
+    saveDownload(file, assistantDebugFilename(current));
+  }
+  function saveDownload(file: Blob, filename: string) {
     const url = URL.createObjectURL(file);
     const link = document.createElement("a");
     link.href = url;
-    link.download = assistantDebugFilename(current);
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  async function downloadAll() {
+    setDownloadError("");
+    setDownloading(true);
+    try {
+      const response = await assistantResponse("/live?debug=1&download=zip");
+      if (!response.ok) await parseAssistantResponse(response);
+      const filename = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
+      saveDownload(await response.blob(), filename ?? "assistant-debug.zip");
+    } catch (error) {
+      setDownloadError(error instanceof Error ? error.message : "Could not download debug captures.");
+    } finally {
+      setDownloading(false);
+    }
   }
   return (
     <section aria-label="Assistant debug" className="card min-w-0 space-y-4">
@@ -162,7 +184,7 @@ function DebugPanel({ enabled, setEnabled, revision }: {
         Capture Chat requests
       </label>
       <p className="text-sm text-foreground/65">
-        Captures can contain conversation history and workspace data. Clear chat history to delete them.
+        Captures can contain conversation history and workspace data. Clear the associated conversation to delete its captures.
       </p>
       {listError && <p role="alert" className="text-sm">{listError}</p>}
       {!captures && !listError && <p role="status" className="text-sm">Loading captures…</p>}
@@ -191,8 +213,12 @@ function DebugPanel({ enabled, setEnabled, revision }: {
           >
             Download JSON
           </button>
+          <button type="button" className={secondaryButton} disabled={downloading} onClick={downloadAll}>
+            {downloading ? "Downloading…" : "Download all"}
+          </button>
         </div>
       )}
+      {downloadError && <p role="alert" className="text-sm">{downloadError}</p>}
       {detailError && <p role="alert" className="text-sm">{detailError}</p>}
       {current && !rounds && !detailError && <p role="status" className="text-sm">Loading request…</p>}
       {rounds?.map((round, index) => (
@@ -221,12 +247,18 @@ function DebugPanel({ enabled, setEnabled, revision }: {
           {round.catalog && <p className="mt-2 text-sm">Tool selection · {round.catalog.reason} · {round.catalog.tools.join(", ")}</p>}
           {round.timing && <p className="mt-2 text-sm">Provider · {round.timing.providerMs} ms · {round.timing.remainingMs} ms remaining{round.timing.firstTextMs !== undefined && ` · first text after ${round.timing.firstTextMs} ms`}</p>}
           {round.unresolved && <p className="mt-2 text-sm">Unresolved · {round.unresolved.reads} reads{round.unresolved.optionalReads ? ` · ${round.unresolved.optionalReads} optional reads` : ""} · {round.unresolved.actions} actions · {round.unresolved.deferred} deferred</p>}
+          {round.workloadCoverage && <p className="mt-2 text-sm">Workload coverage · {round.workloadCoverage.missing.join(", ") || "requested task and Calendar scopes verified"}</p>}
+          {!!round.historySelectedOut && <p className="mt-2 text-sm">History selection · {round.historySelectedOut} older messages omitted</p>}
           {round.countCoverage && <p className="mt-2 text-sm">Count coverage · {round.countCoverage.replaceAll("-", " ")}</p>}
           {round.listCoverage && <p className="mt-2 text-sm">Task coverage · {round.listCoverage.observed} verified · {round.listCoverage.missing.length ? `missing ${round.listCoverage.missing.join(", ")}` : "all requested projects"}{round.listCoverage.modelOmittedItems ? " · model reply omitted verified tasks" : ""}</p>}
+          {!!round.listCoverage?.missingFields?.length && <p className="mt-2 text-sm">Unverified task fields · {round.listCoverage.missingFields.join(", ")}</p>}
+          {!!round.omittedPlanRequirements?.length && <p className="mt-2 text-sm">Plan omissions · {round.omittedPlanRequirements.join(", ")}</p>}
+          {round.approvalMode && <p className="mt-2 text-sm">Approval policy at request start · {round.approvalMode.toLowerCase()}</p>}
           {round.preparedOperations && <p className="mt-2 text-sm">Prepared operations · {round.preparedOperations}</p>}
           {round.transportOutcome && <p className="mt-2 text-sm">Transport outcome · {round.transportOutcome}</p>}
           {round.stopReason && <p className="mt-2 text-sm">Stopped · {round.stopReason}</p>}
           {round.fulfillment && <p className="mt-2 text-sm">Fulfillment · {round.fulfillment.replaceAll("-", " ")}</p>}
+          {round.automaticPages && <p className="mt-2 text-sm">Automatic pages · {round.automaticPages.accepted} accepted of {round.automaticPages.attempted} attempted{round.automaticPages.stopReason && ` · ${round.automaticPages.stopReason.replaceAll("-", " ")}`}</p>}
           {round.retrieval && <p className="mt-2 text-sm">Tool retrieval · {round.retrieval.succeeded} succeeded · {round.retrieval.failed} failed</p>}
           {round.modelValidation && (
             <p className="mt-2 text-sm">

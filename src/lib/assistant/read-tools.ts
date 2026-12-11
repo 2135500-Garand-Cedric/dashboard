@@ -1,4 +1,5 @@
 import "server-only";
+import { deadlineState } from "@/lib/work-management/planning-rules";
 import type { Prisma } from "@/generated/prisma";
 import type { ProviderTool, ProviderToolCall } from "@/lib/ai/provider";
 import { runAsActor, type Actor } from "@/lib/accounts/context.mjs";
@@ -136,6 +137,8 @@ type SourceRecord = {
   href: string;
   status: string;
   kind?: string;
+  priorityLevel?: string | null;
+  deadline?: ReturnType<typeof deadlineState>;
   dueDate?: string | null;
   dueLocal?: string | null;
   dueAt?: string | null;
@@ -343,6 +346,7 @@ async function recordsFor(
   args: unknown,
   actor: Actor,
   timeZone: string,
+  now: Date,
 ): Promise<SourceRecord[]> {
   const userId = actor.id;
   const local = (instant: Date | null) =>
@@ -381,6 +385,7 @@ async function recordsFor(
         title: true,
         description: includeDescription,
         status: true,
+        priorityLevel: true,
         deadlineDate: true,
         deadlineAt: true,
         recurrenceId: true,
@@ -412,6 +417,8 @@ async function recordsFor(
       title: row.title.slice(0, titleLimit),
       href: `/todos/${row.id}`,
       status: row.status,
+      priorityLevel: row.priorityLevel,
+      deadline: deadlineState({ status: row.status, archived: false, date: row.deadlineDate, at: row.deadlineAt }, now, timeZone),
       dueDate: row.deadlineDate,
       dueLocal: local(row.deadlineAt),
       dueAt: row.deadlineAt?.toISOString() ?? null,
@@ -563,6 +570,8 @@ export async function calendarRecords(
         ...(item.allDay
           ? { allDayStart: start, allDayEndExclusive: item.end }
           : {
+              startAt: item.start,
+              endAt: item.end,
               startLocal: start,
               endLocal: item.end
                 ? localParts(new Date(item.end), timeZone)
@@ -626,6 +635,8 @@ export async function calendarRecords(
       kind: row.kind,
       allDayStart: row.allDayStart,
       allDayEndExclusive: row.allDayEnd,
+      startAt: row.date?.toISOString() ?? null,
+      endAt: row.endDate?.toISOString() ?? null,
       startLocal: row.date ? localParts(row.date, timeZone) : null,
       endLocal: row.endDate ? localParts(row.endDate, timeZone) : null,
       recurring: row.recurrenceId !== null,
@@ -651,8 +662,10 @@ export async function readAuthorityIsCurrent(
 export async function executeAssistantReadTool(
   authority: AssistantReadAuthority,
   call: ProviderToolCall,
+  signal?: AbortSignal,
+  now = new Date(),
 ): Promise<AssistantReadResult> {
-  if (!isAssistantReadTool(call.name)) return { status: "unavailable" };
+  if (signal?.aborted || !isAssistantReadTool(call.name)) return { status: "unavailable" };
   const name = call.name;
   const { source, capability } = registry[name];
   const { actor, enabledSources } = authority;
@@ -660,6 +673,8 @@ export async function executeAssistantReadTool(
     return { status: "unavailable" };
   try {
     return await prisma.$transaction(async (db) => {
+      if (signal?.aborted) return { status: "unavailable" };
+      if (signal) await db.$queryRaw`SELECT set_config('statement_timeout', '2400ms', true)`;
       if (!(await readAuthorityIsCurrent(db, authority, [capability])))
         return { status: "unavailable" };
       const timeZone = actor.timeZone || APP_TIME_ZONE;
@@ -671,6 +686,7 @@ export async function executeAssistantReadTool(
         call.arguments,
         actor,
         timeZone,
+        now,
       );
       return {
         status: "ok",
@@ -678,7 +694,7 @@ export async function executeAssistantReadTool(
         records: records.slice(0, resultLimit),
         hasMore: records.length > resultLimit,
       };
-    });
+    }, signal ? { maxWait: 1200, timeout: 4800 } : undefined);
   } catch (error) {
     if (error instanceof WorkValidationError) return { status: "invalid" };
     if (error instanceof AccessError)

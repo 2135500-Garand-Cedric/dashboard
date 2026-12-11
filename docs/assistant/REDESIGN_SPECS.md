@@ -1554,7 +1554,15 @@ Test the existing assistant functionality before continuing.
 - Add undo support where appropriate.
 - Expand task, project and calendar mutations.
 
-### Phase 4 — Conversations and model intelligence
+### Phase 4A — Architectural stabilization and intelligent tool selection
+
+- Compose domain registries into authorization-filtered capability families. Select relevant contracts, support bounded authorized discovery, and prefer domain-specific deterministic reads where applicable.
+- Normalize supported structured predicates and track resolved identities, query scope, pagination, sources, and remaining requirements within the request.
+- Compose verified factual results with compatible cited model analysis. Track provider completion, validated retrieval, proposal preparation, and user-facing fulfillment independently.
+- Reuse dashboard timezone and scheduling rules, normalize compatible action arguments, and give actionable validation feedback.
+- Preserve execution limits, budgets, authorization, approval, revision, transaction and idempotency guarantees. Compare catalog overhead and verify model execution variations offline before manual acceptance.
+
+### Phase 4B — Conversations and model profiles
 
 - Implement persistent conversations.
 - Implement token-aware conversation context.
@@ -1562,9 +1570,12 @@ Test the existing assistant functionality before continuing.
 - Preserve structured record references.
 - Preserve validated structured-query provenance and authorized source metadata across conversations.
 - Implement conversation compaction.
-- Add optional persistent preferences.
+- Keep manual model preferences on the conversation. Optional cross-conversation personal memory is a separate feature.
 - Implement configurable model profiles.
 - Extend cost tracking for multiple models.
+- Use the [Phase 4B design and smoke runbook](phase-4b-conversations.md) for migration, retention, model comparison, and focused verification.
+
+Phase 4B uses deterministic and mocked checks before focused smoke testing. The comprehensive real-model Phase 3 and 4A cases carry forward to the combined Phases 1–6 acceptance. Paid evaluations require separate spending authorization.
 
 ### Phase 5 — Hybrid RAG
 

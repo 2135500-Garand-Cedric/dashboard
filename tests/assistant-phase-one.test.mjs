@@ -8,7 +8,7 @@ const modules = accountModules({}, {
   "@/lib/accounts/access": {},
 });
 const { estimateTextTokens, assessModelInput, recentHistory } = modules.load("src/lib/ai/context-budget.ts");
-const { executionProfiles, routineOpenAIProfile, extendedOpenAIProfile } = modules.load("src/lib/assistant/live-profile.ts");
+const { executionProfiles, routineExecutionProfile, extendedExecutionProfile } = modules.load("src/lib/assistant/live-profile.ts");
 const { requestDeadline, runProviderRound } = modules.load("src/lib/assistant/live-provider-round.ts");
 const { assistantLiveStream } = modules.load("src/lib/assistant/http.ts");
 const { assistantDebugFilename, readAssistantLiveStream } = modules.load("src/components/assistant/client.ts");
@@ -35,10 +35,10 @@ test("estimates tokens separately from the billing ceiling and retains whole rec
 });
 
 test("profiles adapt to workload and the extended profile can be disabled", () => {
-  assert.deepEqual(executionProfiles("A short question", false, true), [routineOpenAIProfile]);
-  assert.deepEqual(executionProfiles("Draft an article", true, true), [extendedOpenAIProfile, routineOpenAIProfile]);
-  assert.deepEqual(executionProfiles("Detailed analysis ".repeat(65), false, true), [extendedOpenAIProfile, routineOpenAIProfile]);
-  assert.deepEqual(executionProfiles("Draft an article", true, false), [routineOpenAIProfile]);
+  assert.deepEqual(executionProfiles("A short question", false, true), [routineExecutionProfile]);
+  assert.deepEqual(executionProfiles("Draft an article", true, true), [extendedExecutionProfile, routineExecutionProfile]);
+  assert.deepEqual(executionProfiles("Detailed analysis ".repeat(65), false, true), [extendedExecutionProfile, routineExecutionProfile]);
+  assert.deepEqual(executionProfiles("Draft an article", true, false), [routineExecutionProfile]);
 });
 
 test("coverage clears answered pages and descriptions while keeping real gaps visible", () => {

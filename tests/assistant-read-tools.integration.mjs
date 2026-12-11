@@ -112,12 +112,16 @@ test(
       assert.equal(found.hasMore, true);
       assert.equal(found.records.length, 5);
       assert.ok(found.records.every(({ id }) => id !== foreignTask.id));
-      assert.deepEqual((await lookup("find_tasks", task.id)).records, [
+      const summary = await execute(authority, { name: "find_tasks", arguments: { id: task.id, detail: "summary" } },
+        undefined, new Date("2026-11-05T18:00:00Z"));
+      assert.deepEqual(summary.records, [
         {
           id: task.id,
           title: task.title,
           status: "NEW",
           href: `/todos/${task.id}`,
+          priorityLevel: "NORMAL",
+          deadline: { deadlineState: "overdue", daysOverdue: 3, incomplete: true, attention: "check dependencies" },
           dueDate: "2026-11-02",
           dueLocal: null,
           dueAt: null,

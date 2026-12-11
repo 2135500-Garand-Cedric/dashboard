@@ -1,39 +1,37 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma";
-import { routineOpenAIProfile, type LiveProfile } from "./live-profile";
+import { routineExecutionProfile, type LiveProfile } from "./live-profile";
 import type { ProviderUsage } from "@/lib/ai/provider";
 
-export const liveRateVersion = "luna-standard-20261202";
-const inputRate = new Prisma.Decimal("0.000000100");
-const cacheHitRate = new Prisma.Decimal("0.000000010");
-const cacheWriteRate = new Prisma.Decimal("0.000000125");
-const outputRate = new Prisma.Decimal("0.000000500");
+import { defaultModelProfile, type ModelProfile } from "./model-profiles";
 
-export function liveReservationFor(profile: LiveProfile) {
-  return cacheWriteRate.mul(profile.maxBilledInput).plus(outputRate.mul(profile.maxOutput));
+export function liveReservationFor(profile: LiveProfile, model: ModelProfile = defaultModelProfile) {
+  return new Prisma.Decimal(model.rates.write).mul(profile.maxBilledInput)
+    .plus(new Prisma.Decimal(model.rates.output).mul(profile.maxOutput)).div(1_000_000);
 }
 
-export const liveRoundReservation = liveReservationFor(routineOpenAIProfile);
+export const liveRoundReservation = liveReservationFor(routineExecutionProfile);
 
-export function liveUsageCost(usage: ProviderUsage, profile = routineOpenAIProfile) {
+export function liveUsageCost(usage: ProviderUsage, profile = routineExecutionProfile, model: ModelProfile = defaultModelProfile) {
   const {
     inputTokens,
     outputTokens,
     cachedInputTokens = 0,
     cacheWriteInputTokens = 0,
+    reasoningTokens = 0,
   } = usage;
   const uncached = inputTokens - cachedInputTokens - cacheWriteInputTokens;
   if (
-    ![uncached, cachedInputTokens, cacheWriteInputTokens, outputTokens].every(
+    ![uncached, cachedInputTokens, cacheWriteInputTokens, outputTokens, reasoningTokens].every(
       (count) => Number.isSafeInteger(count) && count >= 0,
     ) ||
     inputTokens > profile.maxBilledInput ||
-    outputTokens > profile.maxOutput
+    reasoningTokens > outputTokens || outputTokens > profile.maxOutput
   )
     return null;
-  return inputRate
-    .mul(uncached)
-    .plus(cacheHitRate.mul(cachedInputTokens))
-    .plus(cacheWriteRate.mul(cacheWriteInputTokens))
-    .plus(outputRate.mul(outputTokens));
+  return new Prisma.Decimal(model.rates.input).mul(uncached)
+    .plus(new Prisma.Decimal(model.rates.cached).mul(cachedInputTokens))
+    .plus(new Prisma.Decimal(model.rates.write).mul(cacheWriteInputTokens))
+    .plus(new Prisma.Decimal(model.rates.output).mul(outputTokens))
+    .div(1_000_000);
 }

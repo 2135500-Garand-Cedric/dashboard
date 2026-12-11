@@ -133,6 +133,7 @@ type UsageRow = BudgetTotals & {
   outputTokens: number;
   cachedInputTokens: number;
   cacheWriteInputTokens: number;
+  reasoningTokens: number;
   requests: number;
   pending: number;
 };
@@ -149,7 +150,7 @@ async function usageView(
   const groups = await db.$queryRaw<UsageRow[]>`
     WITH usage AS (
       SELECT a."status", a."leaseUntil", a."costUsd", a."reservedUsd",
-        a."inputTokens", a."outputTokens", a."cachedInputTokens", a."cacheWriteInputTokens",
+        a."inputTokens", a."outputTokens", a."cachedInputTokens", a."cacheWriteInputTokens", a."reasoningTokens",
         a."requestId", a."outcomeCode", r."feature",
         EXTRACT(DAY FROM a."startedAt" AT TIME ZONE 'UTC')::int AS day,
         COALESCE(a."resolvedModel", a."requestedModel") AS model
@@ -171,7 +172,8 @@ async function usageView(
       COALESCE(SUM("inputTokens"), 0)::int AS "inputTokens",
       COALESCE(SUM("outputTokens"), 0)::int AS "outputTokens",
       COALESCE(SUM("cachedInputTokens"), 0)::int AS "cachedInputTokens",
-      COALESCE(SUM("cacheWriteInputTokens"), 0)::int AS "cacheWriteInputTokens"
+      COALESCE(SUM("cacheWriteInputTokens"), 0)::int AS "cacheWriteInputTokens",
+      COALESCE(SUM("reasoningTokens"), 0)::int AS "reasoningTokens"
     FROM usage GROUP BY GROUPING SETS ((), (day), (model, "feature"))
     ORDER BY day, model, "feature"
   `;
@@ -217,6 +219,7 @@ async function usageView(
         outputTokens,
         cachedInputTokens,
         cacheWriteInputTokens,
+        reasoningTokens,
         settled,
       }) =>
         model && feature
@@ -229,6 +232,7 @@ async function usageView(
                 outputTokens,
                 cachedInputTokens,
                 cacheWriteInputTokens,
+                reasoningTokens,
                 settledUsd: settled.toFixed(digits),
               },
             ]

@@ -1,3 +1,4 @@
+import { normalizeWallTime } from "./temporal";
 import type { Prisma } from "@/generated/prisma";
 import type { Actor } from "@/lib/accounts/context.mjs";
 import {
@@ -85,7 +86,7 @@ function timedInput(
     throw new AccessError("Choose an exact local date and time.", 400);
   return {
     kind: "TIME",
-    local: value,
+    local: normalizeWallTime(value, zone, occurrence),
     timeZone: zone,
     ...(occurrence == null ? {} : { occurrence: String(occurrence) }),
   };
@@ -258,7 +259,7 @@ async function inspectTaskDate(
   if (deadline) {
     if (fields.followUpMode != null || fields.reason != null)
       throw new AccessError(
-        "Choose the dedicated follow-up action to schedule a follow-up.",
+        "Deadline changes do not accept reason or followUpMode. Use the dedicated follow-up action for follow-ups.",
         400,
       );
     const scope = scopeFor(fields.scope, Boolean(task.recurrence));

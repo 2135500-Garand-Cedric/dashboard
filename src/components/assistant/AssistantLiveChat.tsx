@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { taskReference } from "@/lib/work-management/types";
 import {
   fieldClass,
   primaryButton,
@@ -29,6 +28,8 @@ type Pending = {
   mode?: "knowledge";
   selection?: KnowledgeSelection;
   file?: File;
+  page?: string;
+  resumed?: boolean;
 };
 
 export default function AssistantLiveChat({
@@ -37,13 +38,23 @@ export default function AssistantLiveChat({
   canAttachTaskFiles,
   debugEnabled,
   onDebug,
+  conversationId,
+  pagePath,
+  visible = true,
+  onActivity,
 }: {
   unavailable: string | null;
   knowledge: boolean;
   canAttachTaskFiles: boolean;
   debugEnabled: boolean;
   onDebug: () => void;
+  conversationId?: string;
+  pagePath?: string;
+  visible?: boolean;
+  onActivity?: () => void;
 }) {
+  const historyPath = conversationId ? `/live?conversation=${conversationId}` : "/live";
+  const [nextHistory, setNextHistory] = useState<string>();
   const [turns, setTurns] = useState<AssistantLiveTurnView[]>([]);
   const [pending, setPending] = useState<Pending>();
   const [draft, setDraft] = useState("");
@@ -62,7 +73,7 @@ export default function AssistantLiveChat({
   const [confirmClear, setConfirmClear] = useState(false);
   const [proposalRevision, refreshProposals] = useState(0);
   const { rows, error: proposalError, update, reload, clear: clearProposals } =
-    useAssistantProposals(proposalRevision);
+    useAssistantProposals(proposalRevision, conversationId);
   const [appleMobile, setAppleMobile] = useState(false);
   const chatLog = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
@@ -84,29 +95,29 @@ export default function AssistantLiveChat({
       );
 
   useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    const task = query.get("task");
-    const project = query.get("project");
-    if (task && /^[1-9]\d{0,9}$/.test(task)) {
-      setDraft((current) => current || `For ${taskReference(Number(task))}, `);
-    } else if (project && /^[1-9]\d{0,9}$/.test(project)) {
-      setDraft((current) => current || `For PROJECT-${project.padStart(4, "0")}, `);
-    }
-  }, []);
-
-  useEffect(() => {
     setAppleMobile(
       /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
         (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
     );
   }, []);
 
+  useEffect(() => () => stream.current?.abort(), []);
   useEffect(() => {
+    if (!visible) return;
     let mounted = true;
-    assistantFetch<{ turns: AssistantLiveTurnView[] }>("/live").then(
+    setLoadingHistory(true);
+    assistantFetch<{ turns: AssistantLiveTurnView[]; next?: string; pendingKey?: string }>(historyPath).then(
       (history) => {
         if (mounted) {
-          setTurns(history.turns);
+          setTurns((current) => stream.current
+            ? [...history.turns, ...current.filter(({ key }) => !history.turns.some((turn) => turn.key === key))]
+            : history.turns);
+          setNextHistory(history.next);
+          refreshProposals((value) => value + 1);
+          if (history.pendingKey && !stream.current) {
+            const key = history.pendingKey;
+            setPending((current) => current ?? { key, prompt: "Request in progress", resumed: true });
+          }
           setLoadingHistory(false);
         }
       },
@@ -117,11 +128,22 @@ export default function AssistantLiveChat({
         }
       },
     );
-    return () => {
-      mounted = false;
-      stream.current?.abort();
-    };
-  }, []);
+    return () => { mounted = false; };
+  }, [historyPath, visible]);
+
+  async function loadOlder() {
+    if (!nextHistory) return;
+    try {
+      const history = await assistantFetch<{ turns: AssistantLiveTurnView[]; next?: string }>(
+        `${historyPath}${conversationId ? "&" : "?"}before=${encodeURIComponent(nextHistory)}`,
+      );
+      followLatest.current = false;
+      setTurns((current) => [...history.turns.filter(({ key }) => !current.some((turn) => turn.key === key)), ...current]);
+      setNextHistory(history.next);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not load earlier messages.");
+    }
+  }
 
   useEffect(() => {
     const container = chatLog.current;
@@ -131,12 +153,19 @@ export default function AssistantLiveChat({
 
   function remember(turn: Pending, result: AssistantRequestView) {
     if (result.status === "SUCCEEDED") {
+      if (turn.resumed) {
+        void assistantFetch<{ turns: AssistantLiveTurnView[] }>(historyPath).then(({ turns }) => setTurns(turns), () => {});
+        setPending(undefined);
+        refreshProposals((value) => value + 1);
+        return;
+      }
       if (turn.file && result.sources?.some(({ taskFiles }) => taskFiles?.mode === "attach")) {
         const file = turn.file;
         setTurnFiles((current) => Object.fromEntries([...Object.entries(current), [turn.key, file]].slice(-30)));
         setDraftFile((current) => current === file ? undefined : current);
       }
       refreshProposals((value) => value + 1);
+      onActivity?.();
       setTurns((current) => {
         if (current.some((item) => item.key === turn.key)) return current;
         return [
@@ -145,9 +174,10 @@ export default function AssistantLiveChat({
             key: turn.key,
             prompt: turn.prompt,
             answer: result.message,
+            partial: result.partial,
             sources: result.sources ?? [],
           },
-        ].slice(-30);
+        ];
       });
       setPending(undefined);
     } else {
@@ -175,6 +205,8 @@ export default function AssistantLiveChat({
           message: turn.prompt,
           mode: turn.mode,
           selection: turn.selection,
+          conversationId,
+          page: turn.page,
           ...(turn.file ? { attachFile: true } : {}),
         },
         controller.signal,
@@ -231,6 +263,7 @@ export default function AssistantLiveChat({
     const turn: Pending = {
       key: crypto.randomUUID(),
       prompt: draft.trim(),
+      page: pagePath,
       ...(knowledge && knowledgeMode ? { mode: "knowledge", selection } : {}),
       ...(canAttachTaskFiles && !knowledgeMode && draftFile ? { file: draftFile } : {}),
     };
@@ -291,7 +324,8 @@ export default function AssistantLiveChat({
     setChecking(true);
     setError(undefined);
     try {
-      await assistantFetch("/live", { method: "DELETE" });
+      await assistantFetch(historyPath, { method: "DELETE" });
+      setNextHistory(undefined);
       setTurns([]);
       setTurnFiles({});
       clearProposals();
@@ -312,7 +346,7 @@ export default function AssistantLiveChat({
     <section className="card min-w-0 space-y-4">
       <p className="text-sm text-foreground/65">
         Messages and limited records from enabled sources are sent to OpenAI.
-        This dashboard retains up to 30 replies for 30 days.
+        This dashboard retains replies for 30 days.
       </p>
       {unavailable && (
         <p role="status" className="rounded-lg border border-card-border p-3">
@@ -341,6 +375,7 @@ export default function AssistantLiveChat({
           followLatest.current = scrollHeight - clientHeight - scrollTop < 40;
         }}
       >
+        {nextHistory && <button type="button" className={secondaryButton} onClick={() => void loadOlder()}>Load earlier messages</button>}
         {olderProposals.length > 0 && (
           <div className="space-y-2">
             <p className="text-sm text-foreground/65">
@@ -354,6 +389,7 @@ export default function AssistantLiveChat({
             <p className="ml-auto max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-accent/10 px-3 py-2">
               {turn.prompt}
             </p>
+            {turn.partial && <p className="text-sm text-foreground/65">Partial result</p>}
             <p className="whitespace-pre-wrap break-words">{turn.answer}</p>
             {turn.sources.length > 0 && (
               <ul className="space-y-1 text-sm">
@@ -442,7 +478,7 @@ export default function AssistantLiveChat({
           )}
         </div>
       )}
-      <AssistantActionPlans revision={proposalRevision} requestKey={latestTurn?.key} />
+      <AssistantActionPlans revision={proposalRevision} requestKey={latestTurn?.key} conversationId={conversationId} />
       {knowledge && (
         <div className="space-y-2">
           <label className="flex items-center gap-2 text-sm">

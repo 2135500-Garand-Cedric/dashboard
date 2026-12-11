@@ -1,4 +1,5 @@
 import "server-only";
+import { modelTime } from "../temporal";
 import type { Prisma } from "@/generated/prisma";
 import type { Actor } from "@/lib/accounts/context.mjs";
 import { AccessError, allowedFields } from "@/lib/accounts/policy";
@@ -46,6 +47,7 @@ export type StructuredResult =
       metrics?: RecordRow;
       summary?: Record<string, unknown>;
       provenance?: StructuredSource;
+      querySnapshot?: Record<string, unknown>;
     };
 
 function supportsChoice<T extends string>(options: readonly T[], value: unknown): value is T {
@@ -113,12 +115,18 @@ function scalar(value: unknown, spec: Field, timeZone: string) {
   return invalid("Use YYYY-MM-DD for a local day or an ISO timestamp with a time zone offset for this filter.");
 }
 
-function predicate(entity: Entity, raw: unknown, timeZone: string): Where {
+function predicate(entity: Entity, raw: unknown, timeZone: string, conjunction: boolean): Where | undefined {
   const input = allowedFields(raw, ["field", "op", "value"]);
   const { key, spec } = field(entity, input.field);
   const { op, value } = input;
   if (op === "is_null" || op === "not_null") {
-    if (value != null || !spec.nullable) return invalid("Use a nullable field and leave its value null.");
+    if (value != null) return invalid(`Filter ${key} with ${op} requires a null value.`);
+    if (!spec.nullable) {
+      // An always-true AND term cannot narrow or broaden the other filters.
+      // Removing the same term from OR could change what the query returns.
+      if (op === "not_null" && conjunction) return;
+      return invalid(`Field ${key} is non-nullable. Remove the ${op} filter or use eq, ne, or in to match its values.`);
+    }
     return { [key]: op === "is_null" ? null : { not: null } };
   }
   if (op === "in") {
@@ -140,7 +148,7 @@ function predicate(entity: Entity, raw: unknown, timeZone: string): Where {
   if ((supportsChoice(["lt", "lte", "gt", "gte"], op)) &&
       ["id", "number", "date", "instant"].includes(spec.kind))
     return { [key]: { [op]: scalar(value, spec, timeZone) } };
-  return invalid("Use eq, ne, or in for query fields, contains or starts_with for text, lt/lte/gt/gte for ranges, or is_null/not_null on nullable fields with a null value.");
+  return invalid(`Field ${key} (${spec.kind}) does not support ${typeof op === "string" ? JSON.stringify(op.slice(0, 32)) : "that operator"}. Use eq, ne, or in; text also accepts contains and starts_with, ordered fields accept lt/lte/gt/gte.`);
 }
 
 export function parseStructuredQuery(value: unknown, timeZone: string, visibleEntity?: Entity) {
@@ -158,9 +166,11 @@ export function parseStructuredQuery(value: unknown, timeZone: string, visibleEn
     return invalid(`Use an integer from 1 to ${entity.maxRows} for limit, or null for the default of ${defaultQueryPageSize}.`);
   const requestedLimit = typeof args.limit === "number" ? args.limit : defaultQueryPageSize;
   const selections = array(args.select, queryBounds.select, "selected fields");
-  const filters = array(args.filters, queryBounds.filters, "filters").map((item) => predicate(entity, item, timeZone));
   if (args.match != null && !supportsChoice(filterMatches, args.match))
     return invalid("Choose whether all or any filters must match.");
+  const filters = array(args.filters, queryBounds.filters, "filters")
+    .map((item) => predicate(entity, item, timeZone, args.match !== "any"))
+    .filter((item): item is Where => item !== undefined);
   const group = [...new Set(array(args.groupBy, queryBounds.groupBy, "group fields").map((item) => field(entity, item, "group").key))];
   const metrics = array(args.metrics, queryBounds.metrics, "metrics").map((item): Metric => {
     const metric = allowedFields(item, ["fn", "field"]);
@@ -202,6 +212,13 @@ export function parseStructuredQuery(value: unknown, timeZone: string, visibleEn
   const selected = [...new Set((selections.length ? selections : entity.defaults)
     .map((item) => field(entity, item, "select").key)
     .filter((key) => key !== "id" && key !== entity.titleField))];
+  if (operation === "list" && entity.name === "tasks" && selected.length < queryBounds.select) {
+    const deadlinePair = ["deadlineDate", "deadlineAt"];
+    if (deadlinePair.some((key) => selected.includes(key))) {
+      for (const key of deadlinePair)
+        if (!selected.includes(key) && Object.hasOwn(entity.fields, key)) selected.push(key);
+    }
+  }
   const maxLimit = operation === "list" && selected.some((key) => entity.fields[key].selectOnly) ? excerptQueryPageSize : entity.maxRows;
   const limit = Math.min(requestedLimit, maxLimit);
   return {
@@ -279,19 +296,27 @@ export async function queryRecords(db: Prisma.TransactionClient, actor: Actor, q
       const counts: Record<string, number> = {};
       const priority: Record<string, number> = {};
       const statuses: Record<string, number> = {};
+      const projects = new Map<number | null, number>();
       let incomplete = 0;
       for (const [index, row] of rows.entries()) {
         const state = deadlineState({ status: String(row.status), archived: !!row.archivedAt,
           date: typeof row.deadlineDate === "string" ? row.deadlineDate : null,
           at: row.deadlineAt instanceof Date ? row.deadlineAt : null }, now, zone);
         records[index].deadline = state;
+        if (row.deadlineAt instanceof Date && selected.includes("deadlineAt"))
+          records[index].fields.deadlineLocal = modelTime(row.deadlineAt, zone).local;
         counts[state.deadlineState] = (counts[state.deadlineState] ?? 0) + 1;
         priority[String(row.priorityLevel)] = (priority[String(row.priorityLevel)] ?? 0) + 1;
         statuses[String(row.status)] = (statuses[String(row.status)] ?? 0) + 1;
+        if (selected.includes("projectId")) {
+          const id = typeof row.projectId === "number" ? row.projectId : null;
+          projects.set(id, (projects.get(id) ?? 0) + 1);
+        }
         if (state.incomplete) incomplete++;
       }
       summary = { scope: page === 1 && records.length === totalCount ? "matching-query" : "returned-page",
-        evaluatedAt: now.toISOString(), timeZone: zone, incomplete, deadlineCounts: counts, priorityCounts: priority, statusCounts: statuses };
+        evaluatedAt: now.toISOString(), timeZone: zone, incomplete, deadlineCounts: counts, priorityCounts: priority, statusCounts: statuses,
+        ...(selected.includes("projectId") && { projectCounts: [...projects].map(([projectId, count]) => ({ projectId, count })) }) };
     }
     return {
       ...common, ...pageMetadata(page, limit, totalCount > skip + records.length), ...reduction,

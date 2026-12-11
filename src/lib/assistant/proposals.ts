@@ -40,7 +40,10 @@ import type {
   AssistantSourceLink,
 } from "./contracts";
 import { assistantKey } from "./keys";
-import { assertPilot, readPolicy } from "./ledger";
+import { findConversation } from "./conversations";
+import { historyScopeStamp } from "./conversation-context";
+import type { AssistantReadSource } from "./read-tools";
+import { assertPilot, lockPolicy, readPolicy } from "./ledger";
 import {
   applyKnowledgeProposal,
   inspectKnowledgeDraft,
@@ -577,7 +580,7 @@ async function settleStatus(
   );
 }
 
-export function listAssistantProposals(actor: Actor) {
+export function listAssistantProposals(actor: Actor, key?: string | null, modules?: readonly AssistantReadSource[]) {
   return prisma.$transaction(async (db) => {
     const stamp = await assertWriteAccess(
       db,
@@ -586,8 +589,13 @@ export function listAssistantProposals(actor: Actor) {
     );
     if (actor.accessStamp && actor.accessStamp !== stamp)
       throw new AccessError("Assistant access changed. Reload the page.", 409);
+    const conversation = key ? await findConversation(db, actor.id, key === "legacy" ? undefined : assistantKey(key)) : null;
+    const policy = await readPolicy(db);
+    const scopeStamp = modules ? historyScopeStamp(stamp, policy.gateVersion, modules) : undefined;
     const rows = await db.assistantProposal.findMany({
-      where: { userId: actor.id, status: { not: "SUPERSEDED" } },
+      where: { userId: actor.id, status: { not: "SUPERSEDED" },
+        request: { ...(key && { conversationId: conversation?.id ?? null }), ...(scopeStamp && { scopeStamp }) },
+      },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 30,
     });
@@ -603,7 +611,7 @@ export function listAssistantProposals(actor: Actor) {
   });
 }
 
-export async function readKnowledgeProposal(actor: Actor, key: unknown) {
+export async function readKnowledgeProposal(actor: Actor, key: unknown, modules?: readonly AssistantReadSource[]) {
   const id = assistantKey(key);
   return prisma.$transaction(async (db) => {
     await assertWriteAccess(db, ["assistant.use", "assistant.actions"], actor);
@@ -619,7 +627,15 @@ export async function readKnowledgeProposal(actor: Actor, key: unknown) {
       where: { userId: actor.id, groupId: original.groupId },
       orderBy: { version: "desc" },
     });
-    await authorize(db, actor, latest.kind as AssistantProposalKind, latest);
+    const authority = await authorize(db, actor, latest.kind as AssistantProposalKind, latest);
+    if (modules) {
+      const request = await db.assistantRequest.findUniqueOrThrow({
+        where: { id: latest.requestId }, select: { scopeStamp: true, conversation: { select: { deletedAt: true } } },
+      });
+      if (!modules.includes("knowledge") || request.conversation?.deletedAt ||
+          (request.scopeStamp && request.scopeStamp !== historyScopeStamp(authority.accessStamp, authority.gateVersion, modules)))
+        throw new AccessError("Knowledge proposal is unavailable under the current Assistant sources.", 404);
+    }
     await assertWriteAccess(db, "knowledge.read", actor);
     return proposalView(latest, new Date(), true);
   });
@@ -630,6 +646,7 @@ export async function changeAssistantProposal(
   key: unknown,
   input: unknown,
   requiredAction?: "edit",
+  modules?: readonly AssistantReadSource[],
 ) {
   const id = assistantKey(key);
   const body = allowedFields(input, ["action", "version", "values", "transition"]);
@@ -651,6 +668,7 @@ export async function changeAssistantProposal(
           ["assistant.use", "assistant.actions"],
           actor,
         );
+        const policy = await lockPolicy(db);
         const row = await lockedProposal(db, actor, id);
         if (row.version !== body.version)
           throw new AccessError("Review the current proposal version.", 409);
@@ -658,6 +676,14 @@ export async function changeAssistantProposal(
         if (requiredAction && !isKnowledgeProposal(kind))
           throw new AccessError("Choose a Knowledge proposal.", 400);
         await authorize(db, actor, kind, row);
+        if (modules) {
+          const request = await db.assistantRequest.findUniqueOrThrow({
+            where: { id: row.requestId }, select: { scopeStamp: true, conversation: { select: { deletedAt: true } } },
+          });
+          if (request.conversation?.deletedAt ||
+              (request.scopeStamp && request.scopeStamp !== historyScopeStamp(row.accessStamp, policy.gateVersion, modules)))
+            throw new AccessError("Assistant access changed. Request a new proposal.", 409);
+        }
         if (row.status !== "PENDING" && row.status !== "UNKNOWN")
           return proposalView(row);
         if (row.expiresAt <= new Date())

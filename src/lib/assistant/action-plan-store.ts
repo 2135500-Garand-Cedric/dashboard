@@ -10,6 +10,7 @@ import { runInTimeZone } from "@/lib/time-zone-context";
 import { deleteTodo, patchTodo } from "@/lib/work-management/server";
 import { WorkValidationError } from "@/lib/work-management/validation";
 import { checkPlan, comparePlan, executePlan, ownedPlanRecord, parsePlan, planCommandKey, type CheckedOperation, type PlanAuthority } from "./action-plan";
+import { findConversation } from "./conversations";
 import { assistantKey } from "./keys";
 import { assertPilot, isAssistantOwner, lockPolicy, readPolicy } from "./ledger";
 import type { ActionPlanView, AssistantSourceLink, ApprovalMode, PlanOperation } from "./contracts";
@@ -17,7 +18,7 @@ import type { AssistantReadSource } from "./read-tools";
 import { referenceId } from "./proposals";
 
 type DB = Prisma.TransactionClient;
-type SavedSources = { modules: AssistantReadSource[]; refs: AssistantSourceLink[] };
+type SavedSources = { modules: AssistantReadSource[]; refs: AssistantSourceLink[]; omissions?: string[] };
 type Undo = { kind: "create" | "priority"; id: number; revision: number; priority?: string | null };
 type Outcomes = { applied: ActionPlanView["outcomes"]; undo?: Undo };
 type Row = AssistantActionPlan & { request: { requestKey: string; liveCancelAt?: Date | null } };
@@ -36,16 +37,20 @@ function rawOperations(row: AssistantActionPlan) {
   return row.operations as unknown as CheckedOperation[];
 }
 
-function view(row: Row): ActionPlanView {
+function view(row: Row, modules?: readonly AssistantReadSource[]): ActionPlanView {
   const results = row.outcomes as unknown as Outcomes | null;
+  const saved = row.sources as unknown as SavedSources;
+  const omissions = saved.omissions;
+  const visible = !modules || saved.modules.every((source) => modules.includes(source));
   return {
     id: row.id, requestKey: row.request.requestKey, version: row.version,
     status: row.status === "PENDING" && row.expiresAt <= new Date() ? "EXPIRED" : row.status,
-    operations: rawOperations(row).map(({ reviewed }) => reviewed),
-    outcomes: results?.applied ?? [], failure: row.failure, automatic: row.automatic,
+    operations: visible ? rawOperations(row).map(({ reviewed }) => reviewed) : [],
+    ...(visible && omissions?.length && { omissions }),
+    outcomes: visible ? results?.applied ?? [] : [], failure: visible ? row.failure : null, automatic: row.automatic,
     createdAt: row.createdAt.toISOString(), expiresAt: row.expiresAt.toISOString(),
     settledAt: row.settledAt?.toISOString() ?? null,
-    canUndo: row.status === "APPLIED" && !!results?.undo && !row.undoneAt,
+    canUndo: visible && row.status === "APPLIED" && !!results?.undo && !row.undoneAt,
     undoneAt: row.undoneAt?.toISOString() ?? null,
   };
 }
@@ -61,7 +66,8 @@ export async function prepareActionPlan(authority: PlanAuthority, value: unknown
         throw new AccessError("Assistant access changed.", 409);
       const saved = refs.filter(({ readOnly }) => !readOnly);
       const checked = await checkPlan(db, authority, operations, saved);
-      return { operations: checked, sources: { modules: [...authority.sources], refs: saved } };
+      const sources: SavedSources = { modules: [...authority.sources], refs: saved };
+      return { operations: checked, sources };
     });
   } catch (error) {
     return asAccessError(error);
@@ -95,20 +101,24 @@ function valuesOf(operation: PlanOperation) {
   return Object.fromEntries(operation.fields.filter(({ value }) => value != null).map(({ name, value }) => [name, value]));
 }
 
+export function exactTaskAction(message: string) {
+  const text = message.trim();
+  const create = /^Create task: ([^\r\n]+)$/i.exec(text);
+  if (create) return { type: "task-create", title: create[1].trim() } as const;
+  const update = /^Set TASK-0*(\d+) priority to (URGENT|HIGH|NORMAL|LOW)$/i.exec(text);
+  if (update) return { type: "task-update", id: Number(update[1]), priority: update[2].toUpperCase() } as const;
+}
+
 export function approvalForText(mode: ApprovalMode, message: string, operations: PlanOperation[], refs: AssistantSourceLink[]) {
   if (mode === "STRICT" || operations.length !== 1) return false;
   const [operation] = operations;
   const values = valuesOf(operation);
-  if (operation.type === "task-create" && operation.target === null && Object.keys(values).length === 1) {
-    const exact = /^Create task: ([^\r\n]+)$/i.exec(message.trim());
-    return !!exact && exact[1].trim() === values.title;
-  }
-  if (mode !== "ADVANCED" || operation.type !== "task-update" || Object.keys(values).length !== 1)
-    return false;
-  const exact = /^Set TASK-0*(\d+) priority to (URGENT|HIGH|NORMAL|LOW)$/i.exec(message.trim());
-  if (!exact || exact[2].toUpperCase() !== values.priorityLevel) return false;
+  const exact = exactTaskAction(message);
+  if (!exact || exact.type !== operation.type || Object.keys(values).length !== 1) return false;
+  if (exact.type === "task-create") return operation.target === null && exact.title === values.title;
+  if (mode !== "ADVANCED" || exact.priority !== values.priorityLevel) return false;
   try {
-    return referenceId(operation.target, refs, "todos") === Number(exact[1]);
+    return referenceId(operation.target, refs, "todos") === exact.id;
   } catch {
     return false;
   }
@@ -143,7 +153,7 @@ async function undoFor(
   }
 }
 
-async function undoPlan(db: DB, actor: Actor, plan: Row) {
+async function undoPlan(db: DB, actor: Actor, plan: Row, modules: readonly AssistantReadSource[]) {
   const result = plan.outcomes as unknown as Outcomes | null;
   const undo = result?.undo;
   if (!undo || plan.status !== "APPLIED") throw new AccessError("Undo is unavailable for this plan.", 409);
@@ -168,17 +178,20 @@ async function undoPlan(db: DB, actor: Actor, plan: Row) {
   }));
   return view(await db.assistantActionPlan.update({
     where: { id: plan.id }, data: { undoneAt: new Date() }, include: rowRelations,
-  }));
+  }), modules);
 }
 
-export function listActionPlans(actor: Actor) {
+export function listActionPlans(actor: Actor, key?: string | null, modules?: readonly AssistantReadSource[]) {
   return prisma.$transaction(async (db) => {
     const stamp = await assertWriteAccess(db, access, actor);
+    const conversation = key ? await findConversation(db, actor.id, key === "legacy" ? undefined : assistantKey(key)) : null;
     const rows = await db.assistantActionPlan.findMany({
-      where: { userId: actor.id, accessStamp: stamp },
+      where: { userId: actor.id, accessStamp: stamp,
+        ...(key && { request: { conversationId: conversation?.id ?? null } }),
+      },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 30, include: rowRelations,
     });
-    return { plans: rows.map(view) };
+    return { plans: rows.filter((row) => !modules || (row.sources as unknown as SavedSources).modules.every((source) => modules.includes(source))).map((row) => view(row)) };
   });
 }
 
@@ -202,35 +215,35 @@ export async function changeActionPlan(
       if (row.accessStamp !== stamp || row.version !== args.version)
         throw new AccessError("Review the current plan version and permissions.", 409);
       if (args.action === "undo") {
-        if (row.undoneAt) return view(row);
+        if (row.undoneAt) return view(row, modules);
         assertPilot(policy);
         if (policy.paused || !modules.includes("tasks"))
           throw new AccessError("Task actions are unavailable. Undo was not applied.", 409);
-        return undoPlan(db, actor, row);
+        return undoPlan(db, actor, row, modules);
       }
-      if (row.status !== "PENDING") return view(row);
-      if (row.expiresAt <= new Date()) return view(row);
+      const sources = row.sources as unknown as SavedSources;
+      if (row.status !== "PENDING") return view(row, modules);
+      if (row.expiresAt <= new Date()) return view(row, modules);
       if (args.action === "reject") {
         return view(await db.assistantActionPlan.update({
           where: { id }, data: { status: "REJECTED", settledAt: new Date() }, include: rowRelations,
-        }));
+        }), modules);
       }
       assertPilot(policy);
       if (policy.paused || row.gateVersion !== policy.gateVersion)
         throw new AccessError("Assistant access changed. Request a new plan.", 409);
 
-      const sources = row.sources as unknown as SavedSources;
       const authority = { actor, sources: sources.modules.filter((name) => modules.includes(name)), accessStamp: stamp, gateVersion: policy.gateVersion };
       const original = rawOperations(row);
       if (automatic && (
-        automatic.signal.aborted || row.request.liveCancelAt || !isAssistantOwner(actor) ||
+        automatic.signal.aborted || row.request.liveCancelAt || sources.omissions?.length || !isAssistantOwner(actor) ||
         !actorCan("work.delete", actor) ||
         !approvalForText(policy.approvalMode as ApprovalMode, automatic.message, original, sources.refs) ||
         (original[0]?.type === "task-update" && typeof original[0].reviewed.before.priorityLevel !== "string")
-      )) return view(row);
+      )) return view(row, modules);
 
       await workLock(db, actor);
-      if (row.expiresAt <= new Date() || automatic?.signal.aborted) return view(row);
+      if (row.expiresAt <= new Date() || automatic?.signal.aborted) return view(row, modules);
       if (args.action === "edit") {
         const edits = parsePlan({ operations: args.operations });
         const byId = new Map(original.map((operation) => [operation.id, operation]));
@@ -241,19 +254,19 @@ export async function changeActionPlan(
         const checked = await checkPlan(db, authority, edits, sources.refs);
         return view(await db.assistantActionPlan.update({
           where: { id }, data: { version: { increment: 1 }, operations: json(checked) }, include: rowRelations,
-        }));
+        }), modules);
       }
       const selected = selectedOperations(original, args.selected);
       applying = true;
       const checked = await checkPlan(db, authority, selected, sources.refs);
       comparePlan(checked, original);
-      if (row.expiresAt <= new Date() || automatic?.signal.aborted) return view(row);
+      if (row.expiresAt <= new Date() || automatic?.signal.aborted) return view(row, modules);
       const applied = await executePlan(db, authority, id, checked, sources.refs);
       const undo = await undoFor(db, actor, original.length === 1 ? original : [], applied);
       return view(await db.assistantActionPlan.update({
         where: { id }, include: rowRelations,
         data: { status: "APPLIED", settledAt: new Date(), automatic: !!automatic, outcomes: json({ applied, undo }) },
-      }));
+      }), modules);
     }, { timeout: 15000, maxWait: 10000 });
   } catch (error) {
     if (!applying || !(error instanceof AccessError || error instanceof WorkValidationError))
@@ -262,17 +275,17 @@ export async function changeActionPlan(
       const stamp = await assertWriteAccess(db, access, actor);
       const row = await lockPlan(db, actor, id);
       if (row.accessStamp !== stamp) throw new AccessError("Assistant access changed.", 409);
-      if (row.status !== "PENDING" || row.version !== args.version) return view(row);
+      if (row.status !== "PENDING" || row.version !== args.version) return view(row, modules);
       return view(await db.assistantActionPlan.update({
         where: { id }, include: rowRelations,
         data: { status: "FAILED", settledAt: new Date(), failure: error.message.slice(0, 300) },
-      }));
+      }), modules);
     });
   }
 }
 
 export async function attemptAutomaticPlan(authority: PlanAuthority, requestId: string, message: string, signal: AbortSignal) {
-  if (signal.aborted || !/^(?:Create task: |Set TASK-)/i.test(message.trim())) return;
+  if (signal.aborted || !exactTaskAction(message)) return;
   try {
     const row = await prisma.assistantActionPlan.findUnique({
       where: { userId_requestId: { userId: authority.actor.id, requestId } },

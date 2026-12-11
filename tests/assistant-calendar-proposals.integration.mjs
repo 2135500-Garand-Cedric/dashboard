@@ -774,15 +774,15 @@ test(
       const completedEvent = await db.event.findUniqueOrThrow({ where: { id: otherEvent.id } });
       assert.equal(completedEvent.completed, true);
       assert.deepEqual(completedEvent.date, otherEvent.date);
-      const { captures } = await liveDebugHistory(owner, null);
+      const { captures } = await liveDebugHistory(owner, null, false, allSources);
       assert.equal(captures.length, 1);
       assert.equal(captures[0].status, "SUCCEEDED");
       const captureKey = captures[0].key;
-      assert.deepEqual((await liveDebugHistory(owner, captureKey)).rounds, debug);
+      assert.deepEqual((await liveDebugHistory(owner, captureKey, false, allSources)).rounds, debug);
       await assert.rejects(async () => liveDebugHistory(member, null), { status: 403 });
       await liveHistory(owner, true);
-      assert.deepEqual((await liveDebugHistory(owner, null)).captures, []);
-      await assert.rejects(liveDebugHistory(owner, captureKey), { status: 404 });
+      assert.deepEqual((await liveDebugHistory(owner, null, false, allSources)).captures, []);
+      await assert.rejects(liveDebugHistory(owner, captureKey, false, allSources), { status: 404 });
 
       const scheduledBeforeRevoke = await draft("task-session", task.id, {
         timingKind: "TIMED",

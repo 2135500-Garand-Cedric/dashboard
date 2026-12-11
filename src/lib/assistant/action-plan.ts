@@ -1,4 +1,5 @@
 import "server-only";
+import { normalizeWallTime } from "./temporal";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@/generated/prisma";
 import type { Actor } from "@/lib/accounts/context.mjs";
@@ -28,7 +29,12 @@ export type CheckedOperation = PlanOperation & {
   graph?: { task?: Ref; other?: Ref };
 };
 
-const operationId = /^[a-z][a-z0-9-]{0,15}$/;
+const idPattern = "[a-z][a-z0-9-]{0,31}";
+const operationId = new RegExp(`^${idPattern}$`);
+const targetPattern = `^(?:S[1-9][0-9]*|@${idPattern})$`;
+const maxOperations = 8;
+const maxFields = 16;
+const maxFieldText = 2400;
 const relationshipTypes = ["parent", "child", "blocks", "blocked-by", "related"];
 const custom = {
   "project-stage": { module: "projects", capability: "projects.update", fields: ["stageId", "name", "position", "active"] },
@@ -45,6 +51,18 @@ function operationFields(type: string): readonly string[] {
   return isCustom(type) ? custom[type].fields : Object.keys(registeredActionFields(type));
 }
 
+const requiredFields: Record<string, readonly string[]> = {
+  "project-create": ["name"],
+  "task-create": ["title"],
+  "task-note": ["body"],
+  "task-checklist-add": ["item"],
+  "task-checklist-check": ["item"],
+  "task-session": ["start"],
+  "task-link": ["relation", "other"],
+  "task-unlink": ["relation", "other"],
+  "event-create": ["title", "start"],
+};
+
 function canPlan(authority: PlanAuthority, type: string) {
   if (isCustom(type)) {
     const { module, capability } = custom[type];
@@ -59,21 +77,21 @@ export function actionPlanTool(authority: PlanAuthority): ProviderTool[] {
     .filter((type) => canPlan(authority, type));
   if (!types.length) return [];
   const fields = {
-    id: { type: "string" },
+    id: { type: "string", pattern: operationId.source },
     type: { type: "string", enum: types },
-    target: { type: ["string", "null"] },
-    after: { type: "array", items: { type: "string" } },
-    fields: { type: "array", items: {
+    target: { type: ["string", "null"], pattern: targetPattern },
+    after: { type: "array", maxItems: maxOperations - 1, items: { type: "string", pattern: operationId.source } },
+    fields: { type: "array", maxItems: maxFields, items: {
       type: "object", additionalProperties: false, required: ["name", "value"],
-      properties: { name: { type: "string" }, value: { type: ["string", "integer", "boolean", "null"] } },
+      properties: { name: { type: "string", enum: [...new Set(types.flatMap(operationFields))] }, value: { type: ["string", "integer", "boolean", "null"] } },
     } },
   };
   return [{
     name: planToolName,
-    description: `Draft 1–8 approved-together operations. New records have null target; existing targets use exact S references. Use @id for new projectReference, new stageId, and dependent task or stage targets. A task-session takes its task in target and starts at local start with durationMinutes or end. A task-deadline takes date or timed start. Omit unused fields. Do not send action inside fields. after adds ordering; @ references infer dependencies. Allowed fields by operation: ${types.map((type) => `${type}(${operationFields(type).join(",")})`).join(" ")}.`,
+    description: `Draft 1–8 actions for approval. Only task-create, project-create and event-create use null target. A task-session targets the linked task (S ref or @task-create), with no linkedTask field. @id references infer dependencies. stageId is an existing numeric ID or @stage-operation. For each new task due on a date, add task-deadline with target @task-id and date YYYY-MM-DD. Omit deadlineDate from task-create. Timed deadline/session uses start YYYY-MM-DDTHH:MM and IANA timeZone; sessions use end or durationMinutes. Clarify unspecified session times or durations. Matching offsets allowed; folds need earlier/later. Status: NEW/BACKLOG/WAITING/CANCELLED/TODO/IN_PROGRESS/DONE. Priority: URGENT/HIGH/NORMAL/LOW. Fields: ${types.map((type) => `${type}(${operationFields(type).join(",")})`).join(" ")}. Required: ${types.flatMap((type) => requiredFields[type] ? [`${type} ${requiredFields[type].join(",")}`] : []).join("; ")}.`,
     parameters: {
       type: "object", additionalProperties: false, required: ["operations"],
-      properties: { operations: { type: "array", minItems: 1, maxItems: 8, items: {
+      properties: { operations: { type: "array", minItems: 1, maxItems: maxOperations, items: {
         type: "object", additionalProperties: false, required: Object.keys(fields), properties: fields,
       } } },
     },
@@ -90,32 +108,48 @@ function temporary(value: unknown) {
 
 export function parsePlan(value: unknown): PlanOperation[] {
   const raw = allowedFields(value, ["operations"]).operations;
-  if (!Array.isArray(raw) || !raw.length || raw.length > 8) invalid("Choose one to eight operations.");
+  if (!Array.isArray(raw) || !raw.length || raw.length > maxOperations) invalid("Choose one to eight operations.");
   const operations = raw.map((item): PlanOperation => {
     const { id, type, target, after, fields } = allowedFields(item, ["id", "type", "target", "after", "fields"]);
     if (typeof id !== "string" || !operationId.test(id) || typeof type !== "string")
-      invalid("Use registered actions with short operation IDs.");
-    if (target != null && (typeof target !== "string" || !/^(?:S\d+|@[a-z][a-z0-9-]{0,15})$/.test(target)))
+      invalid("Use a registered action and an operation ID of 1–32 lowercase letters, digits or hyphens starting with a letter, such as create-task.");
+    if (target != null && (typeof target !== "string" || !new RegExp(targetPattern).test(target)))
       invalid("Choose an exact target reference.");
-    if (!Array.isArray(after) || after.length > 7 || after.some((key) => typeof key !== "string" || !operationId.test(key)))
+    if (!Array.isArray(after) || after.length >= maxOperations || after.some((key) => typeof key !== "string" || !operationId.test(key)))
       invalid("Choose valid dependency IDs.");
-    if (!Array.isArray(fields) || fields.length > 16) invalid("Use up to 16 action fields.");
+    if (!Array.isArray(fields) || fields.length > maxFields) invalid("Use up to 16 action fields.");
     const names = new Set<string>();
     const values = fields.map((entry) => {
       const field = allowedFields(entry, ["name", "value"]);
-      if (typeof field.name !== "string" || !/^[a-z][A-Za-z0-9]{0,30}$/.test(field.name) || names.has(field.name))
-        invalid("Use unique registered action field names.");
-      names.add(field.name);
+      const literal = field.name;
+      const unannotated = typeof literal === "string" && literal.endsWith("!") ? literal.slice(0, -1) : undefined;
+      const name = unannotated && requiredFields[type]?.includes(unannotated) && operationFields(type).includes(unannotated) ? unannotated : literal;
+      if (typeof name !== "string" || !/^[a-z][A-Za-z0-9]{0,30}$/.test(name))
+        invalid(`Operation ${id} (${type}) has invalid field ${typeof literal === "string" ? JSON.stringify(literal.slice(0, 40)) : "(non-text)"}. Use an exact name from ${operationFields(type).join(", ")}.`);
+      if (names.has(name)) invalid(`Operation ${id} has duplicate field ${name}. Provide it once.`);
+      names.add(name);
       const v = field.value;
       if (!(v === null || typeof v === "boolean" ||
-          (typeof v === "string" && v.length <= 2400) || (typeof v === "number" && Number.isSafeInteger(v))))
+          (typeof v === "string" && v.length <= maxFieldText) || (typeof v === "number" && Number.isSafeInteger(v))))
         invalid("Use bounded scalar values for action fields.");
-      return { name: field.name, value: v };
+      return { name, value: v };
     });
-    const refs = [temporary(target), ...values.filter(({ name }) =>
+    let resolvedTarget = (target ?? null) as string | null;
+    if (type === "task-session") {
+      const linkIndex = values.findIndex(({ name }) => name === "linkedTask");
+      const link = values[linkIndex]?.value;
+      if (link != null) {
+        if (typeof link !== "string" || !new RegExp(targetPattern).test(link) || (resolvedTarget && resolvedTarget !== link))
+          invalid(`Operation ${id} has an invalid or conflicting linkedTask. Use one exact task reference in target.`);
+        resolvedTarget = link;
+        values.splice(linkIndex, 1);
+      }
+      if (!resolvedTarget) invalid(`Operation ${id} requires the session’s task in target. Use an S task reference or @task-create operation ID.`);
+    }
+    const refs = [temporary(resolvedTarget), ...values.filter(({ name }) =>
       ["projectReference", "stageId", "linkedTask", "other"].includes(name),
     ).map(({ value }) => temporary(value))].filter((key): key is string => key !== undefined);
-    return { id, type, target: (target ?? null) as string | null, after: [...new Set([...after, ...refs])], fields: values };
+    return { id, type, target: resolvedTarget, after: [...new Set([...after, ...refs])], fields: values };
   });
   const byId = new Map(operations.map((operation) => [operation.id, operation]));
   if (byId.size !== operations.length) invalid("Operation IDs must be unique.");
@@ -210,25 +244,55 @@ async function checkCustom(db: DB, authority: PlanAuthority, operation: PlanOper
   };
 }
 
+function normalizedFields(operation: PlanOperation) {
+  const values = fieldsOf(operation);
+  // Legacy drafts sometimes repeat a discriminator or the task-session
+  // target. Strip only equivalent values and known unused legacy slots.
+  if (values.action === operation.type) delete values.action;
+  if (operation.type === "task-session") {
+    if (values.linkedTask === operation.target) delete values.linkedTask;
+    if (typeof values.timingKind === "string" && /^timed$/i.test(values.timingKind)) delete values.timingKind;
+  }
+  const allowed = operationFields(operation.type);
+  const legacy = registeredActionFields(operation.type, true);
+  for (const field of Object.keys(legacy)) if (!allowed.includes(field) && values[field] === null) delete values[field];
+  return values;
+}
+
 export async function checkPlan(db: DB, authority: PlanAuthority, operations: PlanOperation[], sources: AssistantSourceLink[]): Promise<CheckedOperation[]> {
+  const errors: string[] = [];
+  for (const operation of operations) {
+    if (!canPlan(authority, operation.type)) throw new AccessError("This action is not enabled for the Assistant.", 403);
+    const values = normalizedFields(operation);
+    const allowed = operationFields(operation.type);
+    const unsupported = Object.keys(values).filter((field) => !allowed.includes(field));
+    if (unsupported.length) {
+      const deadline = operation.type === "task-create" && unsupported.includes("deadlineDate")
+        ? ` Put deadlineDate in a separate task-deadline operation as date, with target @${operation.id}.` : "";
+      errors.push(`Operation ${operation.id} (${operation.type}) does not support ${unsupported.join(", ")}.${deadline} Use ${allowed.join(", ")}.`);
+    }
+    for (const field of requiredFields[operation.type] ?? []) {
+      if (values[field] == null) errors.push(`Operation ${operation.id} requires ${field}.`);
+    }
+    if ((operation.type === "task-deadline" || operation.type === "task-followup") && (values.date == null) === (values.start == null))
+      errors.push(`Operation ${operation.id}: choose date (YYYY-MM-DD) or timed start (YYYY-MM-DDTHH:MM).`);
+    const zone = typeof values.timeZone === "string" ? values.timeZone : authority.actor.timeZone || APP_TIME_ZONE;
+    for (const field of ["start", "end"]) {
+      const value = values[field];
+      if (typeof value !== "string" || !value.includes("T")) continue;
+      try {
+        normalizeWallTime(value, zone, values[field === "start" ? "startOccurrence" : "endOccurrence"]);
+      } catch (error) {
+        errors.push(`Operation ${operation.id}, ${field}: ${error instanceof AccessError ? error.message : "Choose a valid IANA time zone."}`);
+      }
+    }
+  }
+  if (errors.length) invalid(errors.slice(0, 5).join(" "));
   const checked: CheckedOperation[] = [];
   const existing = new Set<string>();
   for (const operation of operations) {
-    if (!canPlan(authority, operation.type)) throw new AccessError("This action is not enabled for the Assistant.", 403);
     const target = temporary(operation.target);
-    const values = fieldsOf(operation);
-    // Legacy drafts sometimes repeat a discriminator or the task-session
-    // target. Strip only equivalent values and known unused legacy slots.
-    if (values.action === operation.type) delete values.action;
-    if (operation.type === "task-session") {
-      if (values.linkedTask === operation.target) delete values.linkedTask;
-      if (values.timingKind === "TIMED") delete values.timingKind;
-    }
-    const allowed = operationFields(operation.type);
-    const legacy = registeredActionFields(operation.type, true);
-    for (const field of Object.keys(legacy)) if (!allowed.includes(field) && values[field] === null) delete values[field];
-    const unsupported = Object.keys(values).filter((key) => !allowed.includes(key));
-    if (unsupported.length) invalid(`Operation ${operation.id} (${operation.type}) does not support ${unsupported.join(", ")}. Use ${allowed.join(", ")}.`);
+    const values = normalizedFields(operation);
     const project = temporary(values.projectReference);
     const linked = temporary(values.linkedTask);
     const stage = temporary(values.stageId);
@@ -257,7 +321,10 @@ export async function checkPlan(db: DB, authority: PlanAuthority, operations: Pl
         invalid("This action requires an existing target.");
       assertTemporary(operation, target, "task-create", operations);
       if (project && !["task-create", "task-update"].includes(operation.type)) invalid("Only tasks can be assigned to a new project.");
-      if (project && values.stageId != null) invalid("Use the default stage for a newly created project.");
+      if (typeof values.stageId === "string" && !stage)
+        invalid(`Operation ${operation.id}: stageId takes an existing numeric stage ID or @ followed by this project's stage-creation operation ID, for example @create-stage. Keep the requested stage operation and reference it by ID.`);
+      if (project && values.stageId != null)
+        invalid(`Operation ${operation.id}: a new project needs a stage created in this plan. Reference its project-stage operation, for example @create-stage, or omit stageId only if no stage was requested.`);
       if (linked && operation.type !== "event-create") invalid("Choose an ordinary event to link a newly created task.");
       if (values.projectReference != null && !authority.sources.includes("projects"))
         throw new AccessError("The Projects source is unavailable.", 403);
@@ -307,6 +374,47 @@ export async function checkPlan(db: DB, authority: PlanAuthority, operations: Pl
     checked.push(result);
   }
   return checked;
+}
+
+export function omittedPlanRequirements(message: string, operations: PlanOperation[], rejected: PlanOperation[]) {
+  const explicitStages = [...message.matchAll(/\bstage (?:called|named)\s+(?:"([^"]+)"|'([^']+)'|“([^”]+)”|([\p{L}\p{N}][\p{L}\p{N} _-]*?)(?=[.,;!?]|$))/giu)]
+    .map((match) => (match[1] ?? match[2] ?? match[3] ?? match[4]).trim()).slice(0, maxOperations);
+  const expected = new Set(explicitStages.map((name) => name.toLowerCase()));
+  const stageName = (operation: PlanOperation) => {
+    const { name, stageId } = fieldsOf(operation);
+    return operation.type === "project-stage" && stageId == null && typeof name === "string" ? name.trim().toLowerCase() : undefined;
+  };
+  const missing: string[] = [];
+  for (const name of explicitStages) {
+    const stage = operations.find((operation) => stageName(operation) === name.toLowerCase());
+    if (!stage) {
+      missing.push(`create the requested stage “${name}”`);
+      continue;
+    }
+    if (!/\bin (?:that|the(?: new| requested)?) stage\b/i.test(message)) continue;
+    const priorStage = rejected.find((operation) => stageName(operation) === name.toLowerCase());
+    const priorTasks = rejected.filter((operation) => {
+      const fields = fieldsOf(operation);
+      return operation.type === "task-create" && (fields.stageId === `@${priorStage?.id}` ||
+        (typeof fields.stageId === "string" && expected.has(fields.stageId.trim().toLowerCase())));
+    });
+    const tasks = operations.filter(({ type }) => type === "task-create");
+    const assigned = (operation: PlanOperation) => fieldsOf(operation).stageId === `@${stage.id}`;
+    if (priorTasks.length ? priorTasks.some((task) => !tasks.some((replacement) =>
+      fieldsOf(replacement).title === fieldsOf(task).title && assigned(replacement))) : !tasks.some(assigned))
+      missing.push(`assign the requested task to “${name}”`);
+  }
+  if (/\b(?:due|deadlines?)\b/i.test(message)) {
+    for (const operation of rejected) {
+      const { title, deadlineDate } = fieldsOf(operation);
+      if (operation.type !== "task-create" || typeof title !== "string" || typeof deadlineDate !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(deadlineDate)) continue;
+      const task = operations.find((candidate) => candidate.type === "task-create" && fieldsOf(candidate).title === title);
+      if (!task || !operations.some(({ type, target }) => type === "task-deadline" && target === `@${task.id}`))
+        missing.push(`set the requested deadline for “${title.replace(/[\[\]\r\n]/g, " ")}”`);
+    }
+  }
+  return missing;
 }
 
 export function planCommandKey(id: string, key: string) {

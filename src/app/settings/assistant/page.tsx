@@ -1,6 +1,6 @@
 import { requireOwnerPage } from "@/lib/accounts/owner-page";
 import { liveChatConfiguration } from "@/lib/assistant/live-config";
-import { routineOpenAIProfile } from "@/lib/ai/openai";
+import { defaultModelProfile } from "@/lib/assistant/model-profiles";
 import AssistantSettingsPanel from "@/components/assistant/AssistantSettingsPanel";
 
 export default async function AssistantSettingsPage() {
@@ -8,7 +8,7 @@ export default async function AssistantSettingsPage() {
   const live = liveChatConfiguration();
   return (
     <AssistantSettingsPanel
-      liveModel={routineOpenAIProfile.model}
+      liveModel={defaultModelProfile.model}
       setupMessage={live.message}
     />
   );

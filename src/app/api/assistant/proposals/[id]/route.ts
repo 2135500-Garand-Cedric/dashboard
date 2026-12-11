@@ -1,3 +1,4 @@
+import { enabledAssistantSourcesForActions } from "@/lib/assistant/live-config";
 import { requirePermission } from "@/lib/accounts/access";
 import { AccessError } from "@/lib/accounts/policy";
 import { assistantJson, assistantResponse } from "@/lib/assistant/http";
@@ -13,7 +14,7 @@ export async function GET(request: Request, { params }: Context) {
   const denied = await requirePermission("assistant.actions", request);
   if (denied) return denied;
   return assistantResponse(async (actor) =>
-    readKnowledgeProposal(actor, (await params).id),
+    readKnowledgeProposal(actor, (await params).id, enabledAssistantSourcesForActions()),
   );
 }
 
@@ -26,6 +27,8 @@ export async function POST(request: Request, { params }: Context) {
         actor,
         (await params).id,
         await assistantJson(request),
+        undefined,
+        enabledAssistantSourcesForActions(),
       ),
     "Could not confirm the result. Reload proposals before retrying.",
   );
@@ -42,6 +45,6 @@ export async function PUT(request: Request, { params }: Context) {
         400,
       );
     });
-    return changeAssistantProposal(actor, id, body, "edit");
+    return changeAssistantProposal(actor, id, body, "edit", enabledAssistantSourcesForActions());
   });
 }

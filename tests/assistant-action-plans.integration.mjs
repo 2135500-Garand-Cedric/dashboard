@@ -37,7 +37,7 @@ test("action plans keep review, atomic application, approvals, undo and history 
       monthlyUserUsd: "1", maxRequestUsd: "0.10", approvalMode,
     });
   }
-  async function draft(operations, text = "Prepare a fixture plan.", searchTitle) {
+  async function draft(operations, text = "Prepare a fixture plan.", searchTitle, expectedRounds = searchTitle ? 2 : 1) {
     const key = randomUUID();
     keys.push(key);
     let totalRounds = 0;
@@ -53,7 +53,7 @@ test("action plans keep review, atomic application, approvals, undo and history 
       } },
     });
     assert.equal(result.status, "SUCCEEDED", result.message);
-    assert.equal(totalRounds, searchTitle ? 2 : 1);
+    assert.equal(totalRounds, expectedRounds);
     const { plans } = await listActionPlans(actor);
     const plan = plans.find(({ requestKey }) => requestKey === key);
     assert.ok(plan);
@@ -190,7 +190,18 @@ test("action plans keep review, atomic application, approvals, undo and history 
 
     await mode("BALANCED");
     const autoTitle = `${prefix} automatic`;
-    const auto = await draft([operation("x", "task-create", { title: autoTitle })], `Create task: ${autoTitle}`);
+    const noDispatchKey = randomUUID();
+    keys.push(noDispatchKey);
+    const automaticReply = await sendLiveMessage(actor, { key: noDispatchKey, message: `Create task: ${autoTitle}` },
+      new AbortController().signal, { sources, provider: { async generate() { assert.fail("Exact actions must not use a model."); } } });
+    assert.equal(automaticReply.status, "SUCCEEDED");
+    const automaticRequest = await db.assistantRequest.findFirstOrThrow({ where: { userId: actor.id, requestKey: noDispatchKey }, include: { attempts: true } });
+    assert.deepEqual(automaticRequest.attempts, []);
+    const auto = (await listActionPlans(actor)).plans.find(({ requestKey }) => requestKey === noDispatchKey);
+    const automaticReplay = await sendLiveMessage(actor, { key: noDispatchKey, message: `Create task: ${autoTitle}` },
+      new AbortController().signal, { sources, provider: { async generate() { assert.fail("A replay must not use a model."); } } });
+    assert.deepEqual(automaticReplay, automaticReply);
+    assert.equal(await db.todo.count({ where: { userId: actor.id, title: autoTitle } }), 1);
     assert.equal(auto.status, "APPLIED");
     assert.equal(auto.automatic, true);
     assert.equal(auto.canUndo, true);
@@ -211,12 +222,26 @@ test("action plans keep review, atomic application, approvals, undo and history 
     await mode("ADVANCED");
     const target = await db.todo.create({ data: { userId: actor.id, title: `${prefix} priority`, priorityLevel: "LOW" } });
     const priority = await draft([operation("u", "task-update", { priorityLevel: "HIGH" }, "S1")],
-      `Set TASK-${target.id} priority to HIGH`, target.title);
+      `Set TASK-${target.id} priority to HIGH`, target.title, 0);
     assert.equal(priority.automatic, true);
     assert.equal((await db.todo.findUniqueOrThrow({ where: { id: target.id } })).priorityLevel, "HIGH");
     await change(priority, "undo");
     assert.equal((await db.todo.findUniqueOrThrow({ where: { id: target.id } })).priorityLevel, "LOW");
 
+    await mode("STRICT");
+    const heldTitle = `${prefix} strict exact`;
+    const held = await draft([operation("x", "task-create", { title: heldTitle })], `Create task: ${heldTitle}`, undefined, 0);
+    assert.equal(held.status, "PENDING");
+    const recheck = await changeActionPlan(actor, held.id, { action: "approve", version: held.version }, sources, {
+      message: `Create task: ${heldTitle}`, signal: new AbortController().signal,
+    });
+    assert.equal(recheck.status, "PENDING");
+    const unavailableKey = randomUUID();
+    keys.push(unavailableKey);
+    const unavailable = await sendLiveMessage(actor, { key: unavailableKey, message: `Create task: ${heldTitle}` },
+      new AbortController().signal, { sources: ["projects"], provider: { async generate() { assert.fail("Disabled source must not use the model."); } } });
+    assert.equal(unavailable.partial, true);
+    assert.equal(await db.todo.count({ where: { userId: actor.id, title: heldTitle } }), 0);
     await mode("STRICT");
     const stale = await draft([operation("x", "task-update", { priorityLevel: "HIGH" }, "S1")],
       "Prepare a priority change.", target.title);

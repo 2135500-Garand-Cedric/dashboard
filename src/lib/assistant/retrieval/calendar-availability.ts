@@ -1,4 +1,5 @@
 import "server-only";
+import { modelTime } from "../temporal";
 import type { Prisma } from "@/generated/prisma";
 import type { Actor } from "@/lib/accounts/context.mjs";
 import { AccessError } from "@/lib/accounts/policy";
@@ -110,11 +111,14 @@ export async function calendarAvailability(
   const windows = ranges.flatMap((range) => freeWindows(range, busy, minimum * 60_000));
   const limit = defaultQueryPageSize;
   const skip = (page - 1) * limit;
-  const free = windows.slice(skip, skip + limit).map(({ start, end }) => ({
-    start: new Date(start).toISOString(),
-    end: new Date(end).toISOString(),
-    minutes: (end - start) / 60_000,
-  }));
+  const free = windows.slice(skip, skip + limit).map(({ start, end }) => {
+    const from = modelTime(new Date(start), timeZone);
+    const through = modelTime(new Date(end), timeZone);
+    return {
+      start: from.instant, end: through.instant, startLocal: from.local, endLocal: through.local, timeZone,
+      minutes: (end - start) / 60_000,
+    };
+  });
   return {
     status: "ok", entity: "calendar_availability", totalCount: windows.length,
     ...pageMetadata(page, limit, windows.length > skip + free.length),

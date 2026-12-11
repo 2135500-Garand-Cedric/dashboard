@@ -8,7 +8,14 @@ export function assistantEvaluationFingerprint(root = process.cwd()) {
     "src/lib/ai/provider.ts",
     "src/lib/ai/context-budget.ts",
     "src/lib/assistant/live.ts",
+    "src/lib/assistant/model-profiles.ts",
+    "src/lib/assistant/conversations.ts",
+    "src/lib/assistant/conversation-context.ts",
     "src/lib/assistant/live-tool-batch.ts",
+    "src/lib/assistant/live-capabilities.ts",
+    "src/lib/assistant/live-composition.ts",
+    "src/lib/assistant/temporal.ts",
+    "src/lib/assistant/workload-evidence.ts",
     "src/lib/assistant/live-profile.ts",
     "src/lib/assistant/live-prompt.ts",
     "src/lib/assistant/live-provider-round.ts",
@@ -85,5 +92,6 @@ export function assistantEvaluationFingerprint(root = process.cwd()) {
   hash.update(lock.packages["node_modules/openai"].version);
   hash.update(lock.packages["node_modules/date-holidays"].version);
   hash.update(lock.packages["node_modules/markdown-it"].version);
+  hash.update(JSON.stringify([...new Set((process.env.ASSISTANT_MODEL_PROFILES ?? "").split(",").map((id) => id.trim()).filter(Boolean))].sort()));
   return hash.digest("hex");
 }

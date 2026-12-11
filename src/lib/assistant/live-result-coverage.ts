@@ -1,11 +1,14 @@
 import "server-only";
 import { entities, getEntity } from "./retrieval/entity-registry";
 import { parseStructuredQuery } from "./retrieval/structured-query";
+import type { ProviderToolExchange } from "@/lib/ai/provider";
+import { enumMembers, taskQueryEvidence } from "./task-query-evidence";
 
 type CoverageResult = {
   hasMore?: boolean;
   nextPage?: number;
   pageSize?: number;
+  totalCount?: number;
   records?: readonly {
     id?: number;
     clippedFields?: readonly string[];
@@ -37,11 +40,21 @@ function structuredLookup(name: string, args: Record<string, unknown>, zone: str
       const parsed = parseStructuredQuery({ ...filters, limit: page === 1 ? null : fields.limit }, zone, target);
       const mode = parsed.filters.OR ? "OR" : "AND";
       const predicates = (parsed.filters[mode] ?? []) as Record<string, unknown>[];
-      const canonical = predicates.map((predicate) => Object.fromEntries(Object.entries(predicate).map(([field, value]) => [
-        field,
-        value && typeof value === "object" && "in" in value && Array.isArray(value.in)
-          ? { in: [...new Set(ordered(value.in))] } : value,
-      ])));
+      const exactEnums = new Map<string, readonly string[]>();
+      const canonical = predicates.flatMap((predicate) => {
+        const [[field, value]] = Object.entries(predicate);
+        const spec = target.fields[field];
+        if (mode === "AND" && spec?.values && !spec.nullable && value && typeof value === "object") {
+          const options = enumMembers(exactEnums.get(field) ?? spec.values, value);
+          if (options) {
+            exactEnums.set(field, options);
+            return [];
+          }
+        }
+        return [{ [field]: value && typeof value === "object" && "in" in value && Array.isArray(value.in)
+          ? { in: [...new Set(ordered(value.in))] } : value }];
+      });
+      for (const [field, values] of exactEnums) canonical.push({ [field]: { in: [...values].sort() } });
       return {
         key: `${name}:${JSON.stringify([root, target.name, parsed.operation, parsed.archive, parsed.selected.slice().sort(),
           mode, [...new Set(ordered(canonical))], parsed.order, parsed.group, ordered(parsed.metrics)])}`,
@@ -66,6 +79,10 @@ export function readFailureKey(name: string, argsJson: string, zone = "UTC") {
   return `${key}:${JSON.stringify([page, page === 1 ? null : pageSize ?? null])}`;
 }
 
+export class LookupCoverage extends Map<string, number | null> {
+  readonly completed = new Map<string, { page: number; total?: number }>();
+}
+
 export function updateLookupCoverage(
   pending: Map<string, number | null>,
   name: string,
@@ -79,15 +96,24 @@ export function updateLookupCoverage(
   const query = structured ? `${structured.key}:${result.pageSize ?? "fixed"}` : `${name}:${JSON.stringify(filters)}`;
   const requestedPage = structured?.page ?? page;
   const currentPage = Number.isInteger(requestedPage) ? requestedPage : 1;
-  if (typeof result.hasMore === "boolean" && structured && currentPage > 1 && !pending.has(query)) {
-    // A terminal page alone does not prove that earlier pages were read.
-    pending.set(query, 1);
-  } else if (result.hasMore || pending.has(query)) {
-    const expected = pending.get(query);
-    if (expected === undefined || expected === currentPage) {
-      if (result.hasMore) pending.set(query, result.nextPage ?? null);
-      else pending.delete(query);
+  const completed = pending instanceof LookupCoverage ? pending.completed : undefined;
+  const terminal = completed?.get(query);
+  const redundant = !!terminal && currentPage > terminal.page && result.hasMore === false &&
+    result.totalCount !== undefined && terminal.total === result.totalCount && !result.records?.length;
+  if (!redundant) {
+    if (typeof result.hasMore === "boolean" && structured && currentPage > 1 && !pending.has(query)) {
+      // An isolated page cannot certify its missing prefix.
+      pending.set(query, 1);
+    } else if (result.hasMore || pending.has(query)) {
+      const expected = pending.get(query);
+      if (expected === undefined || expected === currentPage) {
+        if (result.hasMore) pending.set(query, result.nextPage ?? null);
+        else pending.delete(query);
+      }
     }
+    if (structured && result.hasMore === false && !pending.has(query))
+      completed?.set(query, { page: currentPage, total: result.totalCount });
+    else if (pending.has(query)) completed?.delete(query);
   }
   for (const record of result.records ?? []) {
     if (!record.id) continue;
@@ -105,4 +131,34 @@ export function updateLookupCoverage(
       }
     }
   }
+}
+
+export function pendingTaskPages(
+  exchanges: readonly ProviderToolExchange[],
+  coverage: LookupCoverage,
+  missingProjectIds: ReadonlySet<number>,
+  incomplete: boolean,
+  zone: string,
+) {
+  const pages = new Map<string, { name: string; arguments: Record<string, unknown>; expectedTotal: number }>();
+  for (const { name, argumentsJson, outputJson } of exchanges) {
+    if (name !== "query_records" && name !== "get_related_records") continue;
+    const result = JSON.parse(outputJson);
+    if (result.status !== "ok" || result.hasMore !== true || !Array.isArray(result.records) ||
+        !Number.isSafeInteger(result.totalCount) || !Number.isSafeInteger(result.nextPage) ||
+        result.nextPage !== result.page + 1 || !Number.isSafeInteger(result.pageSize)) continue;
+    const args = JSON.parse(argumentsJson);
+    const scope = taskQueryEvidence(name, args, zone, incomplete);
+    if (!scope?.exact || scope.parsed.operation !== "list" || scope.parsed.page !== result.page ||
+        !scope.ids.every((id) => missingProjectIds.has(id))) continue;
+    const { key } = structuredLookup(name, args, zone);
+    const series = `${key}:${result.pageSize}`;
+    if (coverage.get(series) !== result.nextPage) continue;
+    const controls = { page: result.nextPage, limit: result.pageSize };
+    pages.set(series, {
+      name, expectedTotal: result.totalCount,
+      arguments: name === "get_related_records" ? { ...args, query: { ...args.query, ...controls } } : { ...args, ...controls },
+    });
+  }
+  return [...pages.values()];
 }

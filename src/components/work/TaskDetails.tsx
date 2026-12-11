@@ -887,7 +887,7 @@ export default function TaskDetails({
               </Can>
               {assistant && (
                 <Link
-                  href={`/assistant?task=${todoId}`}
+                  href={`/assistant?page=/todos/${todoId}`}
                   className={`${buttonClass} inline-flex items-center gap-1.5`}
                 >
                   <SparklesIcon className="size-4" aria-hidden="true" />{" "}

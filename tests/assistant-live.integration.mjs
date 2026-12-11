@@ -34,7 +34,7 @@ test(
       timeZone: "America/Toronto",
       accessStamp: accountAccessStamp(stamp),
     };
-    const { sendLiveMessage, liveHistory, liveRequest } = modules.load(
+    const { sendLiveMessage, liveHistory: history, liveRequest: requestView } = modules.load(
       "src/lib/assistant/live.ts",
     );
     const { liveChatConfiguration } = modules.load(
@@ -51,6 +51,8 @@ test(
     } = modules.load("src/lib/assistant/ledger.ts");
     const signal = new AbortController().signal;
     const sources = ["tasks"];
+    const liveHistory = (actor, remove) => history(actor, remove, null, sources);
+    const liveRequest = (actor, key, cancel, scope = sources) => requestView(actor, key, cancel, scope);
     const keys = [];
     function input(message) {
       const key = randomUUID();
@@ -100,6 +102,7 @@ test(
               "query_records",
               "get_related_records",
               "get_work_context",
+              "discover_capabilities",
             ],
           );
           assert.match(generation.instructions, /America\/Toronto/);
@@ -322,7 +325,7 @@ test(
           result.sources[0].href,
           `/events/birthdays/${birthday.id}?date=2026-12-15`,
         );
-        assert.deepEqual(await liveRequest(actor, calendar.key), result);
+        assert.deepEqual(await liveRequest(actor, calendar.key, false, ["calendar"]), result);
       } finally {
         await db.calendarBirthday.delete({ where: { id: birthday.id } });
       }

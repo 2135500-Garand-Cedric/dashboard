@@ -5,7 +5,7 @@ import { taskQueryEvidence, resolvedProjectEvidence } from "./task-query-evidenc
 import type { AssistantSourceLink } from "./contracts";
 
 type ListIntent = NonNullable<ReturnType<typeof taskListIntent>>;
-type TaskRow = { id: number; title: string; reference: string; fields: Record<string, string | number | null>; clippedFields?: string[] };
+type TaskRow = { id: number; title: string; reference: string; fields: Record<string, string | number | null>; deadline?: { deadlineState: string }; clippedFields?: string[] };
 type ListPage = { clipped?: boolean; page: number; pageSize: number; hasMore: boolean; totalCount: number; records: TaskRow[]; source?: string };
 type Series = { ids: number[]; pages: Map<number, ListPage> };
 const listQualifiers = new Set("including completed tasks include their priority status deadline and project stage sort them by with without deadlines at the end make sure you retrieve all matching records not just first page every pages do any changes".split(" "));
@@ -32,7 +32,7 @@ export function taskListIntent(message: string) {
     /^(?:do not|don't) make (?:any )?changes$/i.test(clause),
   );
   const deadlineOrder = /sort (?:them )?by deadline/i.test(message);
-  return { names, fields, incomplete: /^(?:incomplete|open)$/i.test(match[1] ?? ""),
+  return { names, fields, recommendations: /\brecommend\b/i.test(message), incomplete: /^(?:incomplete|open)$/i.test(match[1] ?? ""),
     deadlineOrder,
     // These follow-up instructions are answerable from the requested rows.
     // Unrecognized qualifiers may ask for additional workspace evidence.
@@ -82,18 +82,15 @@ export function verifyTaskList(intent: ListIntent, exchanges: readonly ProviderT
     const total = pages.get(1)?.totalCount;
     while (pages.has(pageNumber)) {
       const page = pages.get(pageNumber)!;
-      if (page.totalCount !== total || page.clipped) unambiguous = false;
+      if (page.totalCount !== total || (page.clipped && !page.records.some(({ clippedFields }) => clippedFields?.length))) unambiguous = false;
       for (const row of page.records) {
-        if (rows.has(row.id) || row.clippedFields?.length ||
-            !intent.fields.every((field) => Object.hasOwn(row.fields, field)) ||
+        if (rows.has(row.id) || row.clippedFields?.includes("title") ||
             (ids.length > 1 && (typeof row.fields.projectId !== "number" || !ids.includes(row.fields.projectId)))) unambiguous = false;
         if (authorized.get(row.reference)?.href !== `/todos/${row.id}`) {
           unambiguous = false;
           continue;
         }
         const fields = ids.length === 1 ? { ...row.fields, projectId: ids[0] } : row.fields;
-        if (intent.fields.includes("stageId") && typeof fields.stageId === "number" &&
-            !projects.find(({ id }) => id === fields.projectId)?.stages?.some(({ id }) => id === fields.stageId)) unambiguous = false;
         rows.set(row.id, { ...row, fields });
       }
       if (!page.hasMore) {
@@ -112,9 +109,15 @@ export function verifyTaskList(intent: ListIntent, exchanges: readonly ProviderT
 
   }
   const missing = intent.names.filter((name) => !covered.has(names.get(name)?.id ?? 0));
-  const complete = !missing.length;
+  const recordsComplete = !missing.length;
   const rows = [...observed.values()].filter(({ fields }) => typeof fields.projectId !== "number" || !covered.has(fields.projectId));
   for (const records of completeByProject.values()) rows.push(...records);
+  const missingFields = intent.fields.filter((field) => rows.some((row) =>
+    !Object.hasOwn(row.fields, field) || row.clippedFields?.includes(field) ||
+    (field === "stageId" && typeof row.fields.stageId === "number" &&
+      !projects.find(({ id }) => id === row.fields.projectId)?.stages?.some(({ id }) => id === row.fields.stageId)),
+  ));
+  const complete = recordsComplete && !missingFields.length;
   if (intent.deadlineOrder) {
     const key = ({ fields }: TaskRow) => dateSortInstant({
       date: typeof fields.deadlineDate === "string" ? fields.deadlineDate : null,
@@ -133,17 +136,32 @@ export function verifyTaskList(intent: ListIntent, exchanges: readonly ProviderT
     ).filter((value) => value != null).map((value) => String(value).replace(/[\[\]\r\n]/g, " "));
     return `- ${title.replace(/[\[\]\r\n]/g, " ")}${details.length ? ` · ${details.join(" · ")}` : ""} [${reference}]`;
   });
+  const projectCounts = projects.map(({ id, title }) => ({ title, count: completeByProject.get(id)?.length,
+    sources: [...citations.values()].filter(({ href }) => href === `/projects/${id}` || completeByProject.get(id)?.some((row) => authorized.get(row.reference)?.href === href)) }));
+  const priorityCounts: Record<string, number> = {};
+  const deadlineCounts: Record<string, number> = {};
+  for (const { fields, deadline } of rows) {
+    const priority = fields.priorityLevel ?? "unspecified";
+    priorityCounts[priority] = (priorityCounts[priority] ?? 0) + 1;
+    if (deadline) deadlineCounts[deadline.deadlineState] = (deadlineCounts[deadline.deadlineState] ?? 0) + 1;
+  }
+  const factText = [
+    recordsComplete ? `Verified ${rows.length} matching ${rows.length === 1 ? "task" : "tasks"}.` :
+      `Verified ${rows.length} tasks so far. Retrieval remains incomplete for ${missing.join(", ")}.`,
+    ...(recordsComplete ? projectCounts.map(({ title, count }) => `${title.replace(/[\[\]\r\n]/g, " ")} — ${count}`) : []),
+    ...(recordsComplete && intent.fields.includes("priorityLevel") && !missingFields.includes("priorityLevel") && rows.length
+      ? [`Priorities · ${Object.entries(priorityCounts).map(([key, count]) => `${key} ${count}`).join(", ")}`] : []),
+    ...(recordsComplete && intent.fields.includes("deadlineDate") && rows.length && rows.every(({ deadline }) => !!deadline)
+      ? [`Deadlines · ${Object.entries(deadlineCounts).map(([key, count]) => `${key === "none" ? "undated" : key} ${count}`).join(", ")}`] : []),
+    ...rendered,
+    ...(missingFields.length ? [`Some task fields remain unverified (${missingFields.join(", ")}).`] : []),
+    ...(!rendered.length ? [...citations.keys()].map((reference) => `[${reference}]`) : []),
+  ].join("\n");
   return {
-    complete, missing, observed: rows.length,
+    complete, recordsComplete, missing, missingFields, observed: rows.length, projects: projectCounts, factText,
     items: rows.map(({ title, reference }) => ({ title, reference })),
     reply: rendered.length || citations.size ? {
-      text: [
-        complete ? `Verified ${rows.length} matching ${rows.length === 1 ? "task" : "tasks"}.` :
-          `Verified ${rows.length} tasks so far. Retrieval remains incomplete for ${missing.join(", ")}.`,
-        ...rendered,
-        ...(intent.needsAnalysis ? ["The verified list is available. Some requested details or analysis remain incomplete."] : []),
-        ...(!rendered.length ? [...citations.keys()].map((reference) => `[${reference}]`) : []),
-      ].join("\n"),
+      text: intent.needsAnalysis ? `${factText}\nThe verified list is available. Some requested details or analysis remain incomplete.` : factText,
       sources: [...citations.values()], partial: !complete || intent.needsAnalysis,
     } : undefined,
   };

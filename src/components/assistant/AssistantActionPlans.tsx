@@ -15,21 +15,23 @@ function shownValue(value: unknown) {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
-export default function AssistantActionPlans({ revision, requestKey }: { revision: number; requestKey?: string }) {
+export default function AssistantActionPlans({ revision, requestKey, conversationId, audit = false }: {
+  revision: number; requestKey?: string; conversationId?: string; audit?: boolean;
+}) {
   const [plans, setPlans] = useState<ActionPlanView[]>([]);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState<string>();
   useEffect(() => {
     const controller = new AbortController();
-    assistantFetch<{ plans: ActionPlanView[] }>("/action-plans", { signal: controller.signal })
+    assistantFetch<{ plans: ActionPlanView[] }>(audit ? "/action-plans" : `/action-plans?conversation=${conversationId ?? "legacy"}`, { signal: controller.signal })
       .then(({ plans }) => {
         setError(undefined);
-        setPlans(plans);
+        setPlans(audit ? plans.filter((plan) => plan.status !== "PENDING") : plans);
       }, (error: Error) => {
         if (!controller.signal.aborted) setError(error.message);
       });
     return () => controller.abort();
-  }, [revision, reload]);
+  }, [revision, reload, conversationId, audit]);
 
   function update(plan: ActionPlanView) {
     setPlans((current) => current.map((previous) => previous.id === plan.id ? plan : previous));
@@ -109,6 +111,7 @@ function PlanCard({ plan, update }: { plan: ActionPlanView; update: (plan: Actio
           {plan.settledAt && <time dateTime={plan.settledAt}> · {new Date(plan.settledAt).toLocaleString()}</time>}
         </p>
       </header>
+      {!!plan.omissions?.length && <p role="status">This plan omits requested work. It does not {plan.omissions.join(" or ")}.</p>}
       {plan.failure && <p role="alert">No changes were saved. {plan.failure}</p>}
       {error && <p role="alert">{error}</p>}
       <ol className="space-y-3">

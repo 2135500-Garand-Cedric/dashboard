@@ -30,21 +30,27 @@ export type KnowledgeSourceView = {
 };
 
 export type AssistantDebugRound = {
-  catalog?: { tools: string[]; reason: string };
+  conversationContext?: { turns: number; records: number; observations: number; supportingTokens: number; pageModule?: string };
+  catalog?: { tools: string[]; reason: string; authorizedFamilies?: string[]; added?: string[]; removed?: string[] };
   timing?: { providerMs: number; remainingMs: number; firstTextMs?: number };
   unresolved?: { reads: number; optionalReads?: number; actions: number; deferred: number };
   preparedOperations?: number;
+  omittedPlanRequirements?: string[];
+  historySelectedOut?: number;
   stopReason?: string;
   transportOutcome?: string;
   fulfillment?: "verified-scope" | "partial" | "unfulfilled" | "awaiting-approval" | "scope-not-inferred";
+  workloadCoverage?: { missing: string[] };
   countCoverage?: "single-snapshot" | "separate-snapshots" | "partial" | "unverified";
-  listCoverage?: { missing: string[]; observed: number; modelOmittedItems?: boolean };
+  listCoverage?: { missing: string[]; observed: number; missingFields?: string[]; modelOmittedItems?: boolean };
   admission?: InputAdmission;
   modelValidation?: ReplyValidation;
+  automaticPages?: { attempted: number; accepted: number; stopReason?: string };
+  approvalMode?: ApprovalMode;
   retrieval?: { succeeded: number; failed: number };
   finalResponse?: {
     outcome: "complete" | "partial" | "failed";
-    strategy?: "model" | "structured" | "draft" | "source-list" | "empty-lookup";
+    strategy?: "composed" | "model" | "structured" | "draft" | "source-list" | "empty-lookup";
   };
   executionProfile?: {
     name: "routine" | "extended";
@@ -109,6 +115,7 @@ export type AssistantLiveTurnView = {
   key: string;
   prompt: string;
   answer: string;
+  partial?: boolean;
   sources: AssistantSourceLink[];
 };
 
@@ -132,6 +139,7 @@ export type AssistantUsage = {
     outputTokens: number;
     cachedInputTokens?: number;
     cacheWriteInputTokens?: number;
+    reasoningTokens?: number;
     settledUsd: string;
   }[];
 };
@@ -162,6 +170,7 @@ export type ActionPlanView = {
   id: string;
   requestKey: string;
   version: number;
+  omissions?: string[];
   status: AssistantProposalState;
   operations: PlanOperationView[];
   outcomes: { operation: string; href: string }[];

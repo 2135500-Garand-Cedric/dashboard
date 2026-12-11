@@ -91,7 +91,7 @@ const calendarChoices: Record<string, Record<string, string>> = {
   },
 };
 
-export function useAssistantProposals(revision: number) {
+export function useAssistantProposals(revision: number, conversationId?: string) {
   const [rows, setRows] = useState<AssistantChatProposal[]>([]);
   const [error, setError] = useState<string>();
   const [refresh, setRefresh] = useState(0);
@@ -99,7 +99,7 @@ export function useAssistantProposals(revision: number) {
   useEffect(() => {
     let active = true;
     const version = ++loadVersion.current;
-    assistantFetch<{ proposals: AssistantChatProposal[] }>("/proposals").then(
+    assistantFetch<{ proposals: AssistantChatProposal[] }>(`/proposals?conversation=${conversationId ?? "legacy"}`).then(
       ({ proposals }) => {
         if (active && version === loadVersion.current) {
           setRows(proposals);
@@ -113,7 +113,7 @@ export function useAssistantProposals(revision: number) {
     return () => {
       active = false;
     };
-  }, [revision, refresh]);
+  }, [revision, refresh, conversationId]);
 
   function update(id: string, next: AssistantProposalView) {
     loadVersion.current++;

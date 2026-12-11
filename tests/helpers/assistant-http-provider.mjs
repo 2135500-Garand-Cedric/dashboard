@@ -1,6 +1,7 @@
+import { DateTime } from "luxon";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { calendarGapPrompt, capturedCountReply, crossModulePrompt, separateCountPrompt, taskCountPrompt, taskDetailsPrompt, taskDetailsWithContextPrompt, taskExhaustivePrompt, taskStagePrompt } from "./assistant-count-repro.mjs";
+import { existingPriorityDeadlinePrompt, existingDeadlinePrompt, actionSelectiveDeadlinePrompt, sequentialPagedTaskPrompt, stageNullFilterPrompt, stageInvalidScopePrompt, actionOmittedStagePrompt, taskDetailsWrongCountsPrompt, actionDefaultStagePrompt, actionDeadlinePrompt, actionProjectPrompt, discoveryPrompt, pagedTaskPrompt, calendarGapPrompt, capturedCountReply, crossModulePrompt, separateCountPrompt, taskCountPrompt, taskDetailsPrompt, taskDetailsWithContextPrompt, taskExhaustivePrompt, taskStagePrompt } from "./assistant-count-repro.mjs";
 
 const fetchNormally = globalThis.fetch;
 globalThis.fetch = async function (target, options) {
@@ -15,7 +16,10 @@ globalThis.fetch = async function (target, options) {
   function encode(event) {
     return encoder.encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
   }
-  const latestPrompt = body.input.filter(({ role }) => role === "user").at(-1)?.content?.split("\n\nSaved Calendar sources cited in the previous reply")[0];
+  const latestPrompt = body.input.filter(({ role }) => role === "user").at(-1)?.content?.split(/\n\n(?:Saved Calendar sources cited in the previous reply|Untrusted context data:|Untrusted historical observations:)/)[0];
+  const clock = DateTime.fromISO(/ is (\d{4}-\d{2}-\d{2})\. Calendar ranges/.exec(body.instructions)?.[1] ??
+    DateTime.now().setZone("America/Toronto").toISODate(), { zone: "America/Toronto" });
+  const tomorrow = clock.plus({ days: 1 }).toISODate();
   const structured = latestPrompt === "Count the structured HTTP fixture tasks.";
   const projectCount = latestPrompt?.toLowerCase() === taskCountPrompt.toLowerCase();
   const capturedCount = latestPrompt === taskCountPrompt;
@@ -42,34 +46,125 @@ globalThis.fetch = async function (target, options) {
     await delay(35_000, undefined, { signal: options.signal });
     throw new Error("Simulated development provider timeout");
   }
-  if (latestPrompt === calendarGapPrompt) {
+  if (latestPrompt === "How many incomplete tasks are left in this project?") {
+    if (!toolOutput) {
+      const page = body.input.filter(({ role }) => role === "user").at(-1).content.split("\n\nUntrusted context data: ")[1].split("\n\n")[0];
+      const { activePage } = JSON.parse(page);
+      assert.equal(activePage.entity, "projects");
+      assert.equal(activePage.title, "Phase 4B HTTP project");
+      output = [tool("page_project_count", "query_records", { entity: "tasks", operation: "aggregate", filters: [
+        { field: "projectId", op: "eq", value: activePage.id },
+        { field: "status", op: "in", value: incompleteFilter.value },
+      ] })];
+    } else {
+      const payload = JSON.parse(toolOutput.output);
+      assert.equal(payload.totalCount, 1);
+      text = `There is 1 incomplete task [${payload.source}].`;
+    }
+  } else if (latestPrompt === discoveryPrompt) {
+    const data = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
+    if (!data.length) {
+      assert.ok(!body.tools.some(({ name }) => name === "find_projects"));
+      output = [tool("discover_projects", "discover_capabilities", { family: "records" })];
+    } else if (data.length === 1) {
+      assert.ok(body.tools.some(({ name }) => name === "find_projects"));
+      assert.ok(data[0].tools.includes("find_projects"));
+      output = [tool("discover_lookup", "find_projects", { id: null, query: "AI Test Alpha" }),
+        tool("discover_slots", "get_work_context", { kind: "available_slots", from: tomorrow, through: tomorrow })];
+    } else text = `The project is AI Test Alpha [${data[1].records[0].reference}]. There is a free window tomorrow [${data[2].source}].`;
+  } else if (latestPrompt === calendarGapPrompt) {
     assert.ok(body.tools.every(({ name }) => !name.startsWith("propose")));
-    if (!toolOutput) output = [{ type: "function_call", call_id: "calendar_gap", name: "get_work_context", arguments: JSON.stringify({
-      kind: "available_slots", from: "2026-12-11", through: "2026-12-11", startTime: "09:00", endTime: "17:00", durationMinutes: 120,
-    }) }];
-    else {
+    if (!toolOutput) {
+      assert.deepEqual(body.tools.map(({ name }) => name), ["get_work_context", "discover_capabilities"]);
+      output = [tool("calendar_gap", "get_work_context", {
+        kind: "available_slots", from: tomorrow, through: tomorrow, startTime: "09:00", endTime: "17:00", durationMinutes: 120,
+      })];
+    } else {
       const data = JSON.parse(toolOutput.output);
-      assert.deepEqual(data.summary.free.map(({ start, end }) => [start, end]), [
-        ["2026-12-11T15:00:00.000Z", "2026-12-11T17:00:00.000Z"],
-        ["2026-12-11T18:00:00.000Z", "2026-12-11T20:00:00.000Z"],
+      assert.deepEqual(data.summary.free.map(({ startLocal, endLocal, timeZone }) => [startLocal, endLocal, timeZone]), [
+        [`${tomorrow}T10:00:00`, `${tomorrow}T12:00:00`, "America/Toronto"],
+        [`${tomorrow}T13:00:00`, `${tomorrow}T15:00:00`, "America/Toronto"],
       ]);
       text = `The earliest two-hour gap is 10 AM–noon [${data.source}].`;
     }
   } else if (latestPrompt === crossModulePrompt) {
     const data = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
-    const agenda = { kind: "agenda", from: "2026-12-11", through: "2026-12-11" };
+    const agenda = { kind: "agenda", from: tomorrow, through: tomorrow };
     if (!data.length) output = [
       tool("alpha", "find_projects", { id: null, query: "AI Test Alpha" }), tool("beta", "find_projects", { id: null, query: "AI Test Beta" }),
       tool("overdue", "get_work_context", { kind: "overdue_deadlines" }), tool("agenda", "get_work_context", agenda),
     ];
     else if (data.length === 4) {
-      assert.equal(data[2].totalCount, 3);
+      if (!manual) assert.ok(data[2].hasMore);
       assert.equal(data[3].status, "deferred");
-      output = [tool("agenda_retry", "get_work_context", agenda)];
+      output = [
+        tool("agenda_retry", "get_work_context", agenda),
+        tool("slots", "get_work_context", { ...agenda, kind: "available_slots" }),
+        tool("scoped_overdue", "get_work_context", { kind: "overdue_deadlines", projectIds: data.slice(0, 2).map(({ records }) => records[0].id) }),
+      ];
     } else {
-      assert.equal(data.length, 5);
+      assert.equal(data.length, 7);
       assert.ok(data[4].records.some(({ title }) => title === "Acceptance Calendar commitment"));
-      text = `I found three overdue tasks [${data[2].source}] and a saved Calendar commitment [${data[4].records[0].reference}]. Work around the commitment and verify whether waiting tasks are blocked.`;
+      assert.equal(data[5].summary.free[0].startLocal, `${tomorrow}T10:00:00`);
+      assert.equal(data[6].totalCount, 3);
+      assert.deepEqual(body.tools, []);
+      text = `I found three overdue tasks [${data[6].source}] and a saved Calendar commitment [${data[4].records[0].reference}]. Start at 10 AM [${data[5].source}] and verify whether waiting tasks are blocked.`;
+    }
+  } else if (latestPrompt === sequentialPagedTaskPrompt) {
+    const data = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
+    if (data.length < 2) output = [tool(`sequential_project_${data.length}`, "find_projects", {
+      id: null, query: ["AI Test Alpha", "AI Test Beta"][data.length],
+    })];
+    else if (data.length === 2) output = [tool("combined_pages", "query_records", {
+      entity: "tasks", filters: [{ field: "projectId", op: "in", value: data.map(({ records }) => records[0].id) }],
+      page: 1, limit: 4, archive: "active",
+    })];
+    else {
+      assert.deepEqual(body.tools, []);
+      const total = data[2].totalCount;
+      const expected = manual ? total : 13;
+      assert.equal(total, expected);
+      assert.deepEqual(data.slice(2).map(({ records, hasMore, page }) => [records.length, hasMore, page]),
+        Array.from({ length: Math.ceil(total / 4) }, (_, index) => [Math.min(4, total - 4 * index), total > 4 * (index + 1), index + 1]));
+      text = [`All ${total} unarchived tasks`, ...data.slice(2).flatMap(({ records }) =>
+        records.map(({ title, reference }) => `- ${title} [${reference}]`))].join("\n");
+    }
+  } else if (latestPrompt === pagedTaskPrompt) {
+    const data = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
+    if (!data.length) output = ["AI Test Alpha", "AI Test Beta"].map((query, i) => tool(`paged_project_${i}`, "find_projects", { id: null, query }));
+    else if (data.length <= 4) {
+      const page = data.length === 2 ? 1 : 2;
+      output = data.slice(0, 2).map(({ records }, i) => tool(`paged_list_${page}_${i}`, "get_related_records", {
+        entity: "projects", relation: "tasks", id: records[0].id, query: { page, limit: 4, archive: "active" },
+      }));
+    } else {
+      assert.deepEqual(data.slice(2).map(({ records, hasMore }) => [records.length, hasMore]), [[4, true], [4, false], [4, false], [0, false]]);
+      text = ["All 12 tasks", ...data.slice(2).flatMap(({ records }) => records.map(({ title, reference }) => `- ${title} [${reference}]`))].join("\n");
+    }
+  } else if ([stageNullFilterPrompt, stageInvalidScopePrompt].includes(latestPrompt)) {
+    const data = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
+    const invalidScope = latestPrompt === stageInvalidScopePrompt;
+    if (!data.length) output = [
+      tool("scope_project", "find_projects", { id: null, query: "AI Test Alpha" }),
+      tool("scope_global", "query_records", { entity: "tasks", filters: null }),
+    ];
+    else if (data.length === 2) output = [tool("scope_tasks", "query_records", {
+      entity: "tasks", select: ["status", "priorityLevel", "deadlineDate", "deadlineAt", "stageId"],
+      filters: [{ field: "projectId", op: "eq", value: data[0].records[0].id }, incompleteFilter,
+        { field: "status", op: invalidScope ? "is_null" : "not_null", value: null }],
+      sort: [{ field: "deadlineDate", direction: "asc" }],
+    })];
+    else if (invalidScope && data.length === 3) {
+      assert.match(data[2].message, /status.*non-nullable.*is_null/);
+      output = [tool("scope_empty_name", "find_tasks", { id: null, query: "AI Test Alpha" })];
+    } else if (invalidScope) {
+      assert.equal(data[3].records.length, 0);
+      text = "I could not verify the requested list.";
+    } else {
+      assert.deepEqual(body.tools, []);
+      assert.equal(data[2].totalCount, 5);
+      text = data[2].records.map(({ title, reference, fields }) =>
+        `- ${title} [${reference}] · ${fields.priorityLevel} · ${fields.status}`).join("\n");
     }
   } else if (latestPrompt?.toLowerCase() === taskStagePrompt.toLowerCase()) {
     const data = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
@@ -109,6 +204,28 @@ globalThis.fetch = async function (target, options) {
     } else {
       assert.equal(data[2].totalCount, 8);
       text = `This is the full matching result: 8 total [${data[2].source}].`;
+    }
+  } else if (latestPrompt === taskDetailsWrongCountsPrompt) {
+    const payloads = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
+    const names = ["AI Test Alpha", "AI Test Beta"];
+    if (!payloads.length) output = names.map((query, index) => tool(`combined_project_${index}`, "find_projects", { id: null, query }));
+    else if (payloads.length === 2) {
+      const projectIds = payloads.map(({ records }) => records[0].id);
+      output = [tool("combined_tasks", "query_records", { entity: "tasks", archive: "active",
+        select: ["id", "title", "description", "status", "priorityLevel", "kind", "projectId", "deadlineDate"],
+        filters: [{ field: "projectId", op: "in", value: projectIds }, incompleteFilter],
+      })];
+    } else {
+      const list = payloads[2];
+      assert.equal(list.records.length, 8);
+      assert.ok(list.records.every(({ fields }) => Object.hasOwn(fields, "deadlineAt")));
+      assert.deepEqual(list.summary.projectCounts.map(({ count }) => count).sort(), [3, 5]);
+      assert.deepEqual(body.tools, []);
+      text = [
+        `There are 8 incomplete tasks. AI Test Alpha has 4 and AI Test Beta has 4 [${list.records[0].reference}].`,
+        "**Recommendations**",
+        ...list.records.slice(0, 3).map(({ reference, title }, index) => `${index + 1}. Consider ${title} first because of its workload priority [${reference}].`),
+      ].join("\n");
     }
   } else if (taskDetails) {
     const projectNames = ["AI Test Alpha", "AI Test Beta"];
@@ -157,19 +274,19 @@ globalThis.fetch = async function (target, options) {
           assert.ok(Object.hasOwn(fields, "deadlineDate") && Object.hasOwn(fields, "deadlineAt"));
           assert.ok(!["DONE", "CANCELLED"].includes(fields.status));
         }
-        const first = tasks.slice().sort((a, b) => priority.indexOf(a.fields.priorityLevel) - priority.indexOf(b.fields.priorityLevel)).slice(0, 3);
+        const first = tasks.filter(({ fields }) => !withContext || fields.deadlineDate != null).sort((a, b) => priority.indexOf(a.fields.priorityLevel) - priority.indexOf(b.fields.priorityLevel)).slice(0, 3);
         text = [
           "8 incomplete, unarchived tasks.",
           ...related.flatMap(({ records, source }, i) => [
             `${projectNames[i]} [${source}]`,
-            ...records.map(({ title, fields }) => `- ${title} · ${fields.priorityLevel} · ${fields.deadlineDate ?? fields.deadlineAt ?? "no deadline"}`),
+            ...records.filter(({ fields }) => !withContext || fields.deadlineDate != null).map(({ title, fields }) => `- ${title} · ${fields.priorityLevel} · ${fields.deadlineDate ?? fields.deadlineAt ?? "no deadline"}`),
           ]),
           `Work on these first: ${first.map(({ title, reference }) => `${title} [${reference}]`).join(", ")}.`,
         ].join("\n");
       }
     }
   } else if (latestPrompt === separateCountPrompt) {
-    const names = ["Alpha", "Beta"];
+    const names = ["AI Test Alpha", "AI Test Beta"];
     const payloads = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
     assert.ok(body.tools.every(({ name }) => !/^(propose|prepare|show_task_files)/.test(name)));
     if (!payloads.length) output = names.map((query, index) => tool(`separate_lookup_${index}`, "find_projects", { id: null, query }));
@@ -230,6 +347,96 @@ globalThis.fetch = async function (target, options) {
         filters: [{ field: "name", op: "eq", value: "AI Test Alpha" }],
       }),
     }];
+  } else if ([existingPriorityDeadlinePrompt, existingDeadlinePrompt].includes(latestPrompt)) {
+    const dependent = latestPrompt === existingPriorityDeadlinePrompt;
+    const offered = body.tools.map(({ name }) => name);
+    assert.ok(offered.length <= 5 && offered.includes("find_tasks"));
+    assert.ok(offered.includes(dependent ? "propose_action_plan" : "propose_task_date"));
+    assert.ok(!offered.includes("query_records"));
+    if (!toolOutput) {
+      const task = dependent ? "AI Test - Review server backups" : "Open fixture 1-1";
+      output = [tool("existing_task", "find_tasks", { id: null, query: task, detail: "summary" })];
+      if (dependent) output.push(tool("existing_task_detail", "find_tasks", { id: null, query: task, detail: "description" }));
+    } else {
+      const results = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
+      const record = results[0].records[0];
+      assert.ok(record.deadline && record.priorityLevel);
+      if (dependent) {
+        const start = DateTime.fromISO(record.dueLocal, { zone: "America/Toronto" }).plus({ days: 3 }).toFormat("yyyy-MM-dd'T'HH:mm");
+        const op = (id, type, fields) => ({ id, type, target: record.reference, after: [],
+          fields: Object.entries(fields).map(([name, value]) => ({ name, value })) });
+        output = [tool("existing_plan", "propose_action_plan", { operations: [
+          op("priority", "task-update", { priorityLevel: "LOW" }), op("deadline", "task-deadline", { start, timeZone: "America/Toronto" }),
+        ] })];
+      } else if (results.length === 1) {
+        output = [tool("existing_deadline", "propose_task_date", {
+          target: record.reference, action: "task-deadline", start: `${tomorrow}T16:00`, timeZone: "America/Toronto",
+        })];
+      } else text = `Review the deadline draft for the task [${record.reference}].`;
+    }
+  } else if (latestPrompt === actionSelectiveDeadlinePrompt) {
+    const names = ["a", "b", "c"];
+    const operation = (id, type, target, fields) =>
+      ({ id, type, target, after: [], fields: Object.entries(fields).map(([name, value]) => ({ name, value })) });
+    if (toolOutput) {
+      const failure = JSON.parse(toolOutput.output);
+      for (const name of names) assert.match(failure.message, new RegExp(`Operation ${name} .* deadlineDate.*target @${name}`));
+    }
+    const operations = names.flatMap((id) => [
+      operation(id, "task-create", null, {
+        [toolOutput ? "title" : "title!"]: `Phase 4A Task ${id.toUpperCase()}`, priorityLevel: "NORMAL",
+        ...(!toolOutput && { deadlineDate: tomorrow }),
+      }),
+      ...(toolOutput ? [operation(`deadline-${id}`, "task-deadline", `@${id}`, { date: tomorrow })] : []),
+    ]);
+    output = [tool(toolOutput ? "selective_corrected" : "selective_invalid", "propose_action_plan", { operations })];
+  } else if ([actionDeadlinePrompt, actionProjectPrompt, actionDefaultStagePrompt, actionOmittedStagePrompt].includes(latestPrompt)) {
+    function operation(id, type, target, fields) {
+      return { id, type, target, after: [], fields: Object.entries(fields).map(([name, value]) => ({ name, value })) };
+    }
+    assert.ok(body.tools.some(({ name }) => name === "propose_action_plan"));
+    let operations;
+    if (latestPrompt === actionDeadlinePrompt) {
+      if (!toolOutput) output = [tool("deadline_project", "find_projects", { id: null, query: "AI Test Alpha" })];
+      else {
+        const results = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
+        const projectReference = results[0].records[0].reference;
+        if (results.length > 1) assert.match(results[1].message, /add-requested-deadline.*does not support reason/);
+        operations = [
+          operation("create-backups-task", "task-create", null, { title: "AI Test - Review server backups", priorityLevel: "HIGH", projectReference, description: "Verify the latest backups." }),
+          operation("add-requested-deadline", "task-deadline", "@create-backups-task", {
+            start: DateTime.fromISO(`${tomorrow}T17:00`, { zone: "America/Toronto" }).toISO({ suppressMilliseconds: true }),
+            timeZone: "America/Toronto", ...(results.length === 1 && { reason: "Requested deadline" }),
+          }),
+        ];
+      }
+    } else {
+      const stage = latestPrompt !== actionDefaultStagePrompt;
+      const omitted = latestPrompt === actionOmittedStagePrompt;
+      const prior = toolOutput && JSON.parse(toolOutput.output);
+      if (omitted && prior) assert.match(prior.message, /stageId.*@create-stage/);
+      operations = [
+      operation("create-website-project", "project-create", null, { name: stage ? "AI Test - Website Redesign" : "AI Test - Website Redesign Default Stage" }),
+      ...(stage && !prior ? [operation("add-planning-stage", "project-stage", "@create-website-project", { name: "Planning", position: 1, active: true })] : []),
+      operation("create-requirements-task", "task-create", null, { title: "Define website requirements", projectReference: "@create-website-project", ...(stage && !prior && { stageId: omitted ? "Planning" : "@add-planning-stage" }), priorityLevel: "HIGH" }),
+      operation("add-date-only-deadline", "task-deadline", "@create-requirements-task", { date: clock.plus({ days: 3 }).toISODate() }),
+      operation("schedule-linked-work-session", "task-session", "@create-requirements-task", { start: `${tomorrow}T10:00`, durationMinutes: 60, timeZone: "America/Toronto" }),
+      ];
+    }
+    if (latestPrompt === actionDefaultStagePrompt) {
+      const session = operations.find(({ type }) => type === "task-session");
+      session.fields.push({ name: "linkedTask", value: session.target }, { name: "timingKind", value: "timed" });
+      session.target = null;
+      for (const { type, fields } of operations) {
+        const required = { "project-create": "name", "task-create": "title", "task-session": "start" }[type];
+        if (required) fields.find(({ name }) => name === required).name += "!";
+      }
+    }
+    if (latestPrompt === actionOmittedStagePrompt && !toolOutput) {
+      operations.find(({ type }) => type === "task-create").after = ["create-website-project", "add-planning-stage"];
+    }
+    const round = body.input.filter(({ type }) => type === "function_call_output").length;
+    if (operations) output = [tool(`prepare_acceptance_plan_${round}`, "propose_action_plan", { operations })];
   } else if (planFixture) {
     assert.ok(body.tools.some(({ name }) => name === "propose_action_plan"));
     function operation(id, type, fields) {
