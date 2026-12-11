@@ -1,3 +1,6 @@
+import type { InputAdmission } from "@/lib/ai/context-budget";
+import type { ReplyValidation } from "./live-reply";
+
 export const MAX_MESSAGE_LENGTH = 1600;
 export const assistantStreamType = "application/x-ndjson";
 
@@ -27,6 +30,30 @@ export type KnowledgeSourceView = {
 };
 
 export type AssistantDebugRound = {
+  catalog?: { tools: string[]; reason: string };
+  timing?: { providerMs: number; remainingMs: number; firstTextMs?: number };
+  unresolved?: { reads: number; optionalReads?: number; actions: number; deferred: number };
+  preparedOperations?: number;
+  stopReason?: string;
+  transportOutcome?: string;
+  fulfillment?: "verified-scope" | "partial" | "unfulfilled" | "awaiting-approval" | "scope-not-inferred";
+  countCoverage?: "single-snapshot" | "separate-snapshots" | "partial" | "unverified";
+  listCoverage?: { missing: string[]; observed: number; modelOmittedItems?: boolean };
+  admission?: InputAdmission;
+  modelValidation?: ReplyValidation;
+  retrieval?: { succeeded: number; failed: number };
+  finalResponse?: {
+    outcome: "complete" | "partial" | "failed";
+    strategy?: "model" | "structured" | "draft" | "source-list" | "empty-lookup";
+  };
+  executionProfile?: {
+    name: "routine" | "extended";
+    maxInput: number;
+    maxOutput: number;
+    rounds: number;
+    timeoutMs: number;
+    deadlineMs: number;
+  };
   request?: string;
   response?: string;
   responseTruncated?: boolean;
@@ -115,6 +142,36 @@ export type AssistantSettings = {
   monthlyGlobalUsd: string;
   monthlyUserUsd: string;
   maxRequestUsd: string;
+  approvalMode?: ApprovalMode;
+};
+
+export type ApprovalMode = "STRICT" | "BALANCED" | "ADVANCED";
+export type PlanOperation = {
+  id: string;
+  type: string;
+  target: string | null;
+  after: string[];
+  fields: { name: string; value: string | number | boolean | null }[];
+};
+export type PlanOperationView = PlanOperation & {
+  title: string;
+  before: Record<string, unknown>;
+  changes: Record<string, unknown>;
+};
+export type ActionPlanView = {
+  id: string;
+  requestKey: string;
+  version: number;
+  status: AssistantProposalState;
+  operations: PlanOperationView[];
+  outcomes: { operation: string; href: string }[];
+  failure: string | null;
+  createdAt: string;
+  expiresAt: string;
+  settledAt: string | null;
+  automatic: boolean;
+  canUndo: boolean;
+  undoneAt: string | null;
 };
 
 export type AssistantProposalKind =

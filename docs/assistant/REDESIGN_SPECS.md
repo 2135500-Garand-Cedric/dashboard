@@ -906,6 +906,8 @@ If the assistant identifies a particular task and I subsequently say:
 
 The assistant should reuse the task reference instead of performing an unnecessary new search, while still checking that the record exists and remains authorized.
 
+Preserve validated structured-query provenance and source metadata across conversation turns and when reopening a conversation. Include the authorized entity or relationship scope, validated filters and archive selection, grouping, and the recorded result count and query time when available. Recheck current access before reusing or displaying a retained reference.
+
 ## 14. Introduce configurable model profiles
 
 Replace the fixed model configuration with a flexible model-profile system.
@@ -1200,6 +1202,14 @@ Examples include:
 Use actual validated tool results to populate these components.
 
 The AI should not be required to generate every UI element as free-form text.
+
+### Markdown and source navigation
+
+Render assistant replies as safe Markdown with headings, lists, tables, fenced code blocks, and paragraphs. Integrate inline citations with the trusted source list. Keep streaming previews readable as Markdown constructs arrive across chunks. Replace the preview with the validated final response and sanitize Markdown and link protocols throughout.
+
+Make inline citations clickable and provide useful collection-level source cards for counts, aggregations, and record lists. Generate filtered source destinations in trusted dashboard code using validated query provenance and existing dashboard filters. Never use model-generated URLs for these destinations. Recheck authorization and validate every filter before applying it. If a saved query is incompatible with a dashboard view, clearly show which filters the view can apply.
+
+For example, an aggregate of incomplete, unarchived tasks in two projects should open All Work with both projects selected, archived tasks excluded, and `DONE` and `CANCELLED` excluded. The destination displays current results. Keep the historical count and query time distinct when records change.
 
 ### Proposal design
 
@@ -1550,6 +1560,7 @@ Test the existing assistant functionality before continuing.
 - Implement token-aware conversation context.
 - Add current-page context.
 - Preserve structured record references.
+- Preserve validated structured-query provenance and authorized source metadata across conversations.
 - Implement conversation compaction.
 - Add optional persistent preferences.
 - Implement configurable model profiles.
@@ -1587,6 +1598,8 @@ Test the existing assistant functionality before continuing.
 - Improve proposal previews.
 - Add grouped proposal interactions.
 - Add structured results.
+- Render safe Markdown with headings, lists, tables, fenced code blocks, paragraphs, inline citations, and streaming support.
+- Add clickable inline citations, collection-level source cards, and filtered source navigation using validated provenance and existing dashboard filters. Recheck access and distinguish current results from historical counts.
 - Improve usage and budget dashboards.
 - Ensure desktop and mobile usability.
 

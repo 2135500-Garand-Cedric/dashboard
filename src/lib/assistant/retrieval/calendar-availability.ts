@@ -4,8 +4,10 @@ import type { Actor } from "@/lib/accounts/context.mjs";
 import { AccessError } from "@/lib/accounts/policy";
 import { calendarEventOverlap } from "@/lib/work-management/calendar-server";
 import { calendarDate, dayStart, localInstants, nextCalendarDate } from "@/lib/work-management/dates";
-import { pageMetadata, queryNumber, type StructuredResult } from "./structured-query";
+import { defaultQueryPageSize, maxQueryPage, pageMetadata, queryNumber, type StructuredResult } from "./structured-query";
 import { entities } from "./entity-registry";
+
+export const availabilityBounds = { days: 7, minDuration: 30, maxDuration: 720, start: "09:00", end: "17:00" } as const;
 
 type Interval = { start: number; end: number };
 
@@ -43,14 +45,14 @@ export async function calendarAvailability(
   const from = calendarDate(args.from ?? today);
   const through = calendarDate(args.through ?? from);
   const days = (Date.parse(through) - Date.parse(from)) / 86_400_000;
-  if (days < 0 || days > 6 || through >= "9999-12-31")
-    throw new AccessError("Choose an inclusive availability range of at most seven days.", 400);
-  const minimum = queryNumber(args.durationMinutes, 720, "minimum duration in minutes", 30);
-  const page = queryNumber(args.page, 200, "page", 1);
+  if (days < 0 || days >= availabilityBounds.days || through >= "9999-12-31")
+    throw new AccessError(`Choose an inclusive availability range of at most ${availabilityBounds.days} days.`, 400);
+  const minimum = queryNumber(args.durationMinutes, availabilityBounds.maxDuration, "minimum duration in minutes", availabilityBounds.minDuration);
+  const page = queryNumber(args.page, maxQueryPage, "page", 1);
   const ranges: Interval[] = [];
   for (let day = from; day <= through; day = nextCalendarDate(day)) {
-    const start = wallBoundary(day, args.startTime, "09:00", timeZone);
-    const end = wallBoundary(day, args.endTime, "17:00", timeZone);
+    const start = wallBoundary(day, args.startTime, availabilityBounds.start, timeZone);
+    const end = wallBoundary(day, args.endTime, availabilityBounds.end, timeZone);
     if (end <= start) throw new AccessError("Choose a daily end time after the start time.", 400);
     ranges.push({ start, end });
   }
@@ -106,7 +108,7 @@ export async function calendarAvailability(
     }] : [];
   });
   const windows = ranges.flatMap((range) => freeWindows(range, busy, minimum * 60_000));
-  const limit = 8;
+  const limit = defaultQueryPageSize;
   const skip = (page - 1) * limit;
   const free = windows.slice(skip, skip + limit).map(({ start, end }) => ({
     start: new Date(start).toISOString(),
@@ -118,7 +120,7 @@ export async function calendarAvailability(
     ...pageMetadata(page, limit, windows.length > skip + free.length),
     summary: {
       from, through, timeZone, minimumMinutes: minimum,
-      startTime: args.startTime ?? "09:00", endTime: args.endTime ?? "17:00",
+      startTime: args.startTime ?? availabilityBounds.start, endTime: args.endTime ?? availabilityBounds.end,
       workSessionsIncluded: canReadTasks, free,
     },
     provenance: { title: "Calendar availability", href: "/events" },

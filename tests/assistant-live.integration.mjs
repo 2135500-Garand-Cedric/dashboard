@@ -100,13 +100,6 @@ test(
               "query_records",
               "get_related_records",
               "get_work_context",
-              "propose_task_create",
-              "propose_task_update",
-              "propose_task_note",
-              "propose_task_people",
-              "propose_task_checklist",
-              "show_task_files",
-              "prepare_task_file_attachment",
             ],
           );
           assert.match(generation.instructions, /America\/Toronto/);
@@ -424,6 +417,7 @@ test(
       assert.equal(batched.message, "Review the note draft for [S1].");
       assert.equal(batchRounds, 3);
       assert.equal(debug[1].previousToolResults.length, 3);
+      assert.equal(debug[1].executionProfile.name, "routine");
       const batchStored = await db.assistantRequest.findUniqueOrThrow({
         where: { userId_requestKey: { userId: actor.id, requestKey: batchRequest.key } },
         include: { attempts: true, proposals: true },
@@ -489,8 +483,81 @@ test(
       assert.equal(storedFailure.attempts[0].outcomeCode, "output-limit");
       assert.equal(storedFailure.attempts[0].outputTokens, tokenUsage.outputTokens);
 
+      await t.test("verified separate counts survive a real local admission rejection", async () => {
+        const { createOpenAIProvider } = modules.load("src/lib/ai/openai.ts");
+        const projectNames = ["Admission North", "Admission South"];
+        const projects = await Promise.all(projectNames.map((name) => db.workProject.create({
+          data: { name, userId: actor.id },
+        })));
+        const projectIds = projects.map(({ id }) => id);
+        try {
+          await db.todo.createMany({ data: [0, 0, 1].map((index) => ({
+            title: `Admission fixture ${index}`, userId: actor.id, projectId: projects[index].id, status: "TODO",
+          })) });
+          let dispatches = 0;
+          const rejecting = createOpenAIProvider("offline-fixture", async () => {
+            dispatches++;
+            throw new Error("The oversized final answer must fail before transport");
+          });
+          const debug = [];
+          const request = input("Count open tasks in Admission North and Admission South.");
+          const result = await sendLiveMessage(actor, request, signal, {
+            sources: ["tasks", "projects"],
+            debug,
+            provider: {
+              async generate(generation) {
+                const outputs = generation.exchanges;
+                if (!outputs.length) return response("", { toolCalls: projectNames.map((query, index) => ({
+                  id: `match_${index}`, name: "find_projects", arguments: { id: null, query },
+                })) });
+                if (outputs.length === 2) return response("", { toolCalls: outputs.map(({ outputJson }, index) => ({
+                  id: `aggregate_${index}`, name: "get_related_records", arguments: {
+                    entity: "projects", relation: "tasks", id: JSON.parse(outputJson).records[0].id,
+                    query: { operation: "aggregate", filters: [
+                      { field: "status", op: "ne", value: "CANCELLED" },
+                      { field: "status", op: "ne", value: "DONE" },
+                    ] },
+                  },
+                })) });
+                assert.deepEqual(generation.tools, []);
+                return rejecting.generate({
+                  ...generation,
+                  // An unusually large local request must still fail
+                  // admission before the adapter attempts transport.
+                  instructions: generation.instructions + " ".repeat(35_000),
+                });
+              },
+            },
+          });
+          assert.equal(dispatches, 0);
+          assert.equal(result.status, "SUCCEEDED", JSON.stringify(debug));
+          assert.equal(result.partial, undefined);
+          assert.match(result.message, /separately retrieved project counts: 3/);
+          assert.match(result.message, /Admission North — 2/);
+          assert.match(result.message, /Admission South — 1/);
+          const last = debug.at(-1);
+          assert.equal(last.catalog.reason, "verified-evidence");
+          assert.equal(last.admission.fits, false);
+          assert.ok(last.admission.conservativeTokens > last.admission.billingLimit);
+          assert.ok(last.admission.estimatedTokens < last.admission.inputLimit);
+          assert.deepEqual(last.finalResponse, { strategy: "structured", outcome: "complete" });
+          const metering = await db.assistantRequest.findUniqueOrThrow({
+            where: { userId_requestKey: { userId: actor.id, requestKey: request.key } },
+            include: { attempts: { orderBy: { number: "asc" } } },
+          });
+          assert.equal(metering.attempts.length, 3);
+          assert.equal(metering.attempts[2].outcomeCode, "context-limit");
+          assert.equal(Number(metering.attempts[2].costUsd), 0);
+        } finally {
+          await db.todo.deleteMany({ where: { userId: actor.id, projectId: { in: projectIds } } });
+          await db.workProject.deleteMany({ where: { id: { in: projectIds } } });
+        }
+      });
+
       const extendedMessage = "Review this detailed dashboard planning request for me. ".repeat(22);
       const profiles = [];
+      const extendedDebug = [];
+      const fallbackDebug = [];
       const profileProvider = {
         async generate({ limits }) {
           profiles.push(limits);
@@ -498,13 +565,15 @@ test(
         },
       };
       assert.equal((await sendLiveMessage(actor, input(extendedMessage), signal, {
-        sources, provider: profileProvider,
+        sources, provider: profileProvider, debug: extendedDebug,
       })).status, "SUCCEEDED");
       await updateAssistantSettings(actor, { ...policy, maxRequestUsd: "0.03" });
       assert.equal((await sendLiveMessage(actor, input(extendedMessage), signal, {
-        sources, provider: profileProvider,
+        sources, provider: profileProvider, debug: fallbackDebug,
       })).status, "SUCCEEDED");
       assert.deepEqual(profiles.map(({ rounds, maxOutput }) => [rounds, maxOutput]), [[7, 2048], [4, 1024]]);
+      assert.equal(extendedDebug[0].executionProfile.name, "extended");
+      assert.equal(fallbackDebug[0].executionProfile.name, "routine");
       await updateAssistantSettings(actor, policy);
 
       let retryCalls = 0;

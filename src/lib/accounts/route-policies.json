@@ -43,6 +43,27 @@
       "scope": "owner"
     }
   },
+  "/api/assistant/action-plans/[id]": {
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "assistant.actions",
+      "scope": "own"
+    }
+  },
+  "/api/assistant/action-plans": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "assistant.actions",
+      "scope": "own"
+    }
+  },
+  "/api/assistant/knowledge-sources": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "assistant.use",
+      "scope": "own"
+    }
+  },
   "/api/assistant/live/[key]": {
     "GET": {
       "guard": "requireOwner",
@@ -65,13 +86,6 @@
     "DELETE": {
       "guard": "requireOwner",
       "scope": "owner"
-    }
-  },
-  "/api/assistant/knowledge-sources": {
-    "GET": {
-      "guard": "requirePermission",
-      "capability": "assistant.use",
-      "scope": "own"
     }
   },
   "/api/assistant/proposals/[id]": {

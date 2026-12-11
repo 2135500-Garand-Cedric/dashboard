@@ -762,7 +762,8 @@ test(
       assert.equal(debug.length, 3);
       assert.equal(debug[2].response, "The draft is ready for approval.");
       assert.equal(JSON.parse(debug[2].previousToolResult.outputJson).status, "drafted");
-      assert.match(debug[2].detail, /fallback reply/);
+      assert.deepEqual(debug[2].modelValidation, { status: "rejected", reason: "missing-citations" });
+      assert.deepEqual(debug[2].finalResponse, { strategy: "draft", outcome: "complete" });
       assert.equal(completionReply.sources[0].href, `/events/${otherEvent.id}`);
       const [completedDraft] = (await listAssistantProposals(owner)).proposals;
       assert.deepEqual(completedDraft.after, { completion: "Completed" });

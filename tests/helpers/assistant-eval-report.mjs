@@ -6,6 +6,11 @@ function parseJson(text) {
   }
 }
 
+export function evaluationOutcome(result) {
+  if (result?.status !== "SUCCEEDED") return "failed";
+  return result.partial ? "partial" : "complete";
+}
+
 export function evaluationRounds(debug, exchangesByRound, includeRaw) {
   return debug.map((round, index) => {
     const output = parseJson(round.response);
@@ -16,6 +21,21 @@ export function evaluationRounds(debug, exchangesByRound, includeRaw) {
       dispatched: Boolean(round.request),
       providerRequestId: round.providerRequestId,
       detail: round.detail,
+      modelValidation: round.modelValidation,
+      retrieval: round.retrieval,
+      finalResponse: round.finalResponse,
+      catalog: round.catalog,
+      timing: round.timing,
+      unresolved: round.unresolved,
+      listCoverage: round.listCoverage,
+      countCoverage: round.countCoverage,
+      preparedOperations: round.preparedOperations,
+      stopReason: round.stopReason,
+      transportOutcome: round.transportOutcome,
+      fulfillment: round.fulfillment,
+      admission: round.admission,
+      estimatedInputTokens: round.estimatedInputTokens,
+      observedInputTokens: round.observedInputTokens,
       responseTruncated: round.responseTruncated || undefined,
       toolCalls: Array.isArray(output)
         ? output.filter(({ type }) => type === "function_call")

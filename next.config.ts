@@ -1,6 +1,11 @@
 import type { NextConfig } from "next";
 
+const manualAssistant = process.env.NODE_ENV === "development" && process.env.ASSISTANT_MANUAL_LOCAL === "1";
 const nextConfig: NextConfig = {
+  ...(manualAssistant && {
+    distDir: "dev/assistant-next",
+    typescript: { tsconfigPath: "dev/assistant-tsconfig.json" },
+  }),
   // Search query strings can contain private finance descriptions or work/contact details.
   logging: {
     incomingRequests: {

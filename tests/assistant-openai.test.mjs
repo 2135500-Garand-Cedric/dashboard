@@ -139,12 +139,13 @@ test("the adapter rejects oversized requests and unknown models prior to transpo
     calls++;
     return mockResponse();
   });
+  const debug = {};
   const invalid = [
     { ...input, model: "unsupported" },
-    { ...input, prompt: "é".repeat(12000) },
+    { ...input, prompt: "word ".repeat(6500), onDebug: (details) => Object.assign(debug, details) },
     {
       ...input,
-      exchanges: Array.from({ length: 10 }, () => ({
+      exchanges: Array.from({ length: 19 }, () => ({
         id: "1",
         name: "find_tasks",
         argumentsJson: "{}",
@@ -162,6 +163,36 @@ test("the adapter rejects oversized requests and unknown models prior to transpo
     { status: "canceled" },
   );
   assert.equal(calls, 0);
+  assert.equal(debug.estimatedInputTokens, debug.admission.estimatedTokens);
+  assert.ok(debug.admission.estimatedTokens < debug.admission.inputLimit);
+  assert.ok(debug.admission.conservativeTokens > debug.admission.billingLimit);
+  assert.equal(debug.admission.catalog.tools, 0);
+  assert.equal(debug.request, undefined);
+});
+
+test("input admission removes an entire old turn while preserving the prompt and current tool exchange", async () => {
+  const debug = {};
+  let sent;
+  const provider = createOpenAIProvider("mock-credential", async (_url, options) => {
+    sent = JSON.parse(options.body);
+    return mockResponse({ output: [
+      { type: "message", role: "assistant", content: [{ type: "output_text", text: "Read fixture." }] },
+    ] });
+  });
+  const result = await provider.generate({
+    ...input, limits: { ...routineOpenAIProfile, maxBilledInput: 5_000 },
+    history: [
+      { role: "user", content: "Old question ".repeat(300) }, { role: "assistant", content: "Old answer" },
+      { role: "user", content: "Recent question" }, { role: "assistant", content: "Recent answer" },
+    ],
+    exchanges: [{ id: "existing", name: "find_projects", argumentsJson: "{}", outputJson: '{"status":"ok"}' }],
+    onDebug: (details) => Object.assign(debug, details),
+  });
+  assert.equal(result.status, "completed");
+  assert.equal(debug.admission.discardedHistory, 2);
+  assert.ok(debug.admission.historyTokens > 0 && debug.admission.exchangeTokens > 0);
+  assert.deepEqual(sent.input.slice(0, 3).map(({ content }) => content), ["Recent question", "Recent answer", input.prompt]);
+  assert.equal(sent.input.at(-1).output, '{"status":"ok"}');
 });
 
 test("parallel function calls are opt-in and their complete round is replayed in order", async () => {
@@ -216,7 +247,7 @@ test("over-limit and duplicate-ID provider batches retain usage and return no ca
   function call(index) {
     return { type: "function_call", call_id: `call_${index}`, name: "find_tasks", arguments: "{}" };
   }
-  for (const output of [[call(0), call(0)], Array.from({ length: 4 }, (_, index) => call(index))]) {
+  for (const output of [[call(0), call(0)], Array.from({ length: 7 }, (_, index) => call(index))]) {
     const provider = createOpenAIProvider("mock-credential", async () => mockResponse({ output }));
     const result = await provider.generate({
       ...input,
@@ -228,6 +259,17 @@ test("over-limit and duplicate-ID provider batches retain usage and return no ca
     assert.equal(result.usage.outputTokens, 80);
     assert.equal(result.toolCalls, undefined);
   }
+});
+
+test("four independent calls survive transport and only authoritative final messages become Chat text", async () => {
+  const calls = Array.from({ length: 4 }, (_, i) => ({ type: "function_call", name: "find_tasks", call_id: `call_${i}`, arguments: "{}" }));
+  const message = (phase, text) => ({ type: "message", role: "assistant", phase, content: [{ type: "output_text", text }] });
+  const adapter = (output) => createOpenAIProvider("mock-credential", async () => mockResponse({ output }));
+  const result = await adapter(calls).generate({ ...input, parallelToolCalls: true, tools: [{ name: "find_tasks", description: "Lookup", parameters: {} }] });
+  assert.equal(result.toolCalls.length, 4);
+  const answer = await adapter([message("commentary", "Looking up tasks."), message("final_answer", "Verified 8 tasks."),
+    message("final_answer", "The first deadline is today.")]).generate(input);
+  assert.equal(answer.text, "Verified 8 tasks.\n\nThe first deadline is today.");
 });
 
 test("oversized draft confirmations omit tools before making a single provider call", async () => {

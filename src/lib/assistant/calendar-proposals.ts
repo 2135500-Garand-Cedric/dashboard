@@ -199,24 +199,7 @@ async function ownedTask(db: DB, actor: Actor, id: number | null) {
   return row;
 }
 
-async function inspectTaskDate(
-  db: DB,
-  actor: Actor,
-  draft: CalendarDraft,
-  accountZone: string,
-) {
-  const fields = allowedFields(draft.values, [
-    "date",
-    "start",
-    "timeZone",
-    "startOccurrence",
-    "scope",
-    "followUpMode",
-    "reason",
-  ]);
-  await assertWriteAccess(db, "work.read", actor);
-  const task = await ownedTask(db, actor, draft.targetId);
-  const values: AssistantProposalValues = {};
+export function taskDateInput(fields: Record<string, unknown>, accountZone: string) {
   const zone = validTimeZone(fields.timeZone ?? accountZone);
   if (fields.date != null && fields.start != null)
     throw new AccessError("Choose either a date or an exact time.", 400);
@@ -233,6 +216,32 @@ async function inspectTaskDate(
       ? { kind: "DATE", date: calendarDate(fields.date) }
       : timedInput(fields.start, zone, fields.startOccurrence);
   const parsed = parseWorkDate(date, zone);
+  return { zone, date, parsed };
+}
+
+async function inspectTaskDate(
+  db: DB,
+  actor: Actor,
+  draft: CalendarDraft,
+  accountZone: string,
+  provisional?: { title: string; status: string },
+) {
+  const fields = allowedFields(draft.values, [
+    "date",
+    "start",
+    "timeZone",
+    "startOccurrence",
+    "scope",
+    "followUpMode",
+    "reason",
+  ]);
+  await assertWriteAccess(db, "work.read", actor);
+  const task = provisional ? {
+    ...provisional, id: 0, revision: 0, recurrence: null,
+    deadlineDate: null, deadlineAt: null, deadlineTimeZone: null,
+  } : await ownedTask(db, actor, draft.targetId);
+  const values: AssistantProposalValues = {};
+  const { zone, date, parsed } = taskDateInput(fields, accountZone);
   if (date.kind === "DATE") values.date = date.date;
   else
     Object.assign(values, {
@@ -297,7 +306,7 @@ async function inspectTaskDate(
         "Choose a new follow-up or reschedule the active follow-up.",
         400,
       );
-    const active = await db.workFollowUp.findFirst({
+    const active = provisional ? null : await db.workFollowUp.findFirst({
       where: { todoId: task.id, status: "ACTIVE" },
     });
     if (mode === "CREATE" && active)
@@ -335,6 +344,10 @@ async function inspectTaskDate(
     args: { targetId: task.id, values, revisions, calendar },
     preview: { target, before, after },
   };
+}
+
+export async function previewNewTaskDate(db: DB, actor: Actor, draft: CalendarDraft, task: { title: string; status: string }) {
+  return (await inspectTaskDate(db, actor, draft, actor.timeZone || APP_TIME_ZONE, task)).preview;
 }
 
 function allDayDate(value: unknown, field: "start" | "end") {
@@ -476,6 +489,7 @@ async function inspectEvent(
   actor: Actor,
   draft: CalendarDraft,
   accountZone: string,
+  provisionalTaskTitle?: string,
 ) {
   const fields = allowedFields(draft.values, [
     "title",
@@ -541,7 +555,9 @@ async function inspectEvent(
   if (session || event?.kind === "WORK_SESSION")
     await assertWriteAccess(db, ["work.read", "work.schedule"], actor);
   const task =
-    session || fields.linkedTaskId != null
+    session && provisionalTaskTitle !== undefined
+      ? { id: 0, revision: 0, title: provisionalTaskTitle, activityType: null }
+      : session || fields.linkedTaskId != null
       ? await ownedTask(
           db,
           actor,
@@ -618,7 +634,7 @@ async function inspectEvent(
     values.linkedTaskId = task.id;
     after.linkedTaskId = task.title;
   }
-  if (task) {
+  if (task && provisionalTaskTitle === undefined) {
     body.links = [
       {
         todoId: task.id,
@@ -721,13 +737,19 @@ async function inspectEvent(
     throw new AccessError("Choose at least one event field to change.", 400);
   const target = event
     ? { title: event.title, href: `/events/${event.id}` }
-    : task
+    : task && provisionalTaskTitle === undefined
       ? { title: task.title, href: `/todos/${task.id}#task-dates` }
       : null;
   return {
     args: { targetId: draft.targetId, values, revisions, calendar: { body } },
     preview: { target, before, after },
   };
+}
+
+export async function previewNewTaskSession(
+  db: DB, actor: Actor, draft: CalendarDraft, title: string,
+) {
+  return (await inspectEvent(db, actor, draft, actor.timeZone || APP_TIME_ZONE, title)).preview;
 }
 
 export async function inspectCalendarDraft(

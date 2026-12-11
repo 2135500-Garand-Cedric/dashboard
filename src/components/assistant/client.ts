@@ -99,3 +99,8 @@ export class AssistantFetchError extends Error {
     super(message);
   }
 }
+
+export function assistantDebugFilename({ key, createdAt }: { key: string; createdAt: string }) {
+  const timestamp = new Date(createdAt).toISOString().replaceAll(":", "-");
+  return `assistant-debug-${timestamp}-${key}.json`;
+}

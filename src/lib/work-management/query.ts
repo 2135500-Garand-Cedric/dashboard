@@ -9,6 +9,8 @@ import {
   DAILY_FILTERS,
   PLANNING_SECTIONS,
   planningWhere,
+  closedTaskStatuses,
+  overdueDeadlineFilter,
 } from "./planning-rules";
 export const WORK_PAGE_SIZE = 30;
 export function parseWorkQuery(params: URLSearchParams) {
@@ -144,7 +146,7 @@ export function workQueryWhere(
   if (query.due || query.followup || query.deadlineFrom || query.deadlineTo) {
     const today = localToday(now, zone);
     const actionable = {
-      status: { notIn: ["DONE", "CANCELLED"] as ("DONE" | "CANCELLED")[] },
+      status: { notIn: [...closedTaskStatuses] },
       archivedAt: null,
     };
     if (query.due === "none")
@@ -152,9 +154,7 @@ export function workQueryWhere(
     if (query.due && query.due !== "none") {
       dateFilters.push(actionable);
       if (query.due === "overdue")
-        dateFilters.push({
-          OR: [{ deadlineDate: { lt: today } }, { deadlineAt: { lt: now } }],
-        });
+        dateFilters.push(overdueDeadlineFilter(today, now));
       if (query.due === "today")
         dateFilters.push({
           OR: [

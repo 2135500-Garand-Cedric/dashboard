@@ -14,11 +14,18 @@ import {
   assertWriteAccess,
 } from "@/lib/accounts/policy";
 import { recentHistory } from "@/lib/ai/context-budget";
-import { executionProfiles, liveLeaseMs, type LiveProfile } from "./live-profile";
+import { executionProfiles, extendedOpenAIProfile, liveLeaseMs, type LiveProfile } from "./live-profile";
 import { requestDeadline, runProviderRound } from "./live-provider-round";
-import { livePrompt } from "./live-prompt";
-import { updateLookupCoverage } from "./live-result-coverage";
+import { isClearReadOnlyLookup, livePrompt, readOnlyTaskCountIntent } from "./live-prompt";
+import { readFailureKey, updateLookupCoverage } from "./live-result-coverage";
+import { validateModelReply } from "./live-reply";
+import { verifiedStructuredReply } from "./structured-reply";
+import { taskListIntent, verifyTaskList } from "./task-list-coverage";
+import { APP_TIME_ZONE } from "@/lib/app-time-zone";
 import { executeStructuredReadTool, isStructuredTool, structuredReadTools } from "./retrieval/structured-tools";
+import { planToolName } from "@/lib/ai/provider";
+import { actionPlanTool } from "./action-plan";
+import { attemptAutomaticPlan, prepareActionPlan, storeActionPlan, type PreparedActionPlan } from "./action-plan-store";
 import type {
   AssistantProvider,
   Generation,
@@ -487,30 +494,10 @@ type FinalReply = {
   text: string;
   sources: AssistantSourceLink[];
   proposals?: PreparedProposal[];
+  plan?: PreparedActionPlan;
   partial?: boolean;
+  strategy?: NonNullable<AssistantDebugRound["finalResponse"]>["strategy"];
 };
-
-function prepareReply(
-  text: string,
-  sources: AssistantSourceLink[],
-  previousEventCount: number,
-): FinalReply | null {
-  if (!text.trim()) return null;
-  const references = new Set(
-    [...text.matchAll(/\[(S\d+)\]/g)].map((match) => match[1]),
-  );
-  if (
-    (sources.length > previousEventCount && references.size === 0) ||
-    [...references].some(
-      (reference) => !sources.some((source) => source.reference === reference),
-    )
-  )
-    return null;
-  return {
-    text,
-    sources: sources.filter(({ reference, taskFiles }) => taskFiles || references.has(reference)),
-  };
-}
 
 function preparedDraftReply(
   proposals: PreparedProposal[],
@@ -525,6 +512,7 @@ function preparedDraftReply(
   const citations = [...references].map((reference) => `[${reference}]`).join(" ");
   const drafts = proposals.length === 1 ? "draft" : "drafts";
   return {
+    strategy: "draft",
     text: `Review the prepared ${drafts}${citations ? ` ${citations}` : ""}. Approve each draft to apply its changes.`,
     sources: sources.filter(({ reference, taskFiles }) => taskFiles || references.has(reference)),
   };
@@ -544,6 +532,7 @@ function partialReply(proposals: PreparedProposal[], sources: AssistantSourceLin
     text: `I could only complete part of the request. I found these dashboard sources ${references}.`,
     sources,
     partial: true,
+    strategy: "source-list",
   };
 }
 
@@ -556,6 +545,15 @@ async function finishParent(
   outcome?: string,
 ) {
   const { id, userId } = reservation.request;
+  const debug = reservation.debug?.at(-1);
+  if (debug && reply?.proposals?.length) debug.preparedOperations = reply.proposals.length;
+  if (debug) debug.fulfillment = status !== "SUCCEEDED" ? "unfulfilled" : (debug.fulfillment ?? (reply?.partial ? "partial" :
+    reply?.plan || reply?.proposals?.length ? "awaiting-approval" : (debug.listCoverage && !debug.listCoverage.missing.length) || debug.countCoverage === "single-snapshot" || debug.countCoverage === "separate-snapshots" ? "verified-scope" : "scope-not-inferred"));
+  if (debug) debug.stopReason ??= outcome ?? (reply?.plan || reply?.proposals?.length ? "approval-ready" :
+    status === "SUCCEEDED" ? reply?.partial ? "partial-reply" : "final-reply" : status.toLowerCase());
+  if (debug) debug.finalResponse = status === "SUCCEEDED" && reply
+    ? { outcome: reply.partial ? "partial" : "complete", strategy: reply.strategy }
+    : { outcome: "failed" };
   await db.assistantAttempt.deleteMany({
     where: { requestId: id, userId, outcomeCode: "held", status: "PENDING" },
   });
@@ -592,6 +590,9 @@ async function finishParent(
       reservation.authority.gateVersion,
       reply.proposals,
     );
+  if (reply.plan)
+    await storeActionPlan(db, { ...reservation.authority, sources: reservation.authority.enabledSources },
+      id, reply.plan);
   const overflow = await db.assistantLiveTurn.findMany({
     where: { userId },
     orderBy: [{ createdAt: "desc" }, { requestId: "desc" }],
@@ -681,7 +682,7 @@ function finishRound(
         finishedAt: now,
         outcomeCode: uncertain
           ? unknownOutcome
-          : status === "FAILED" || reply?.partial
+          : status === "FAILED" || result.status === "failed" || reply?.partial
             ? knownOutcome
             : null,
         costUsd: uncertain ? null : (metered ?? zero),
@@ -733,9 +734,9 @@ function isIndependentRead(name: string) {
   return isAssistantReadTool(name) || isStructuredTool(name) || name === "find_knowledge";
 }
 
-async function readLiveTool(authority: Scope, call: ProviderToolCall, signal: AbortSignal) {
+async function readLiveTool(authority: Scope, call: ProviderToolCall, signal: AbortSignal, now: Date) {
   if (isStructuredTool(call.name))
-    return { kind: "structured", data: await executeStructuredReadTool(authority, call, signal) } as const;
+    return { kind: "structured", data: await executeStructuredReadTool(authority, call, signal, now) } as const;
   if (call.name === "find_knowledge") {
     try {
       const data = await prisma.$transaction((db) =>
@@ -775,8 +776,20 @@ export async function sendLiveMessage(
   if (reserved.existing) return reserved.existing;
   const reservation: Reservation = { ...reserved, debug: options.debug };
   const { profile } = reservation;
+  const planAuthority = { ...reservation.authority, sources: options.sources };
   const deadlineAt = startedAt + profile.deadlineMs;
   const signal = requestDeadline(startedAt, profile.deadlineMs, disconnect);
+  const countIntent = !drafting && !input.attachFile && !reservation.knowledge &&
+    options.sources.includes("tasks") && options.sources.includes("projects")
+      ? readOnlyTaskCountIntent(input.message) : undefined;
+  const readOnlyTaskCount = !!countIntent;
+  const readOnlyLookup = !drafting && !input.attachFile && !reservation.knowledge && isClearReadOnlyLookup(input.message);
+  const wantsFiles = /\b(?:files?|attachments?|pdf|documents?|spreadsheets?|photos?|images?|pictures?|screenshots?|scans?)\b/i.test(input.message);
+  const listIntent = readOnlyLookup ? taskListIntent(input.message) : undefined;
+  const groupedTools = !drafting && !readOnlyLookup && !readOnlyTaskCount ? actionPlanTool(planAuthority) : [];
+  const dependentTask = groupedTools.length > 0 && /\b(?:create|add|make)\b[^.!?]{0,80}\btask\b/i.test(input.message) &&
+    /\b(?:deadline|due|follow[- ]?up|work session|checklist|note)\b/i.test(input.message);
+  const dependentLegacy = new Set(["propose_task_create", "propose_task_date", "propose_calendar_event", "propose_task_checklist", "propose_task_note"]);
   const tools = drafting
     ? [
         ...assistantReadTools(
@@ -791,17 +804,24 @@ export async function sendLiveMessage(
     : [
         ...assistantReadTools(actor, options.sources),
         ...structuredReadTools(reservation.authority),
-        ...assistantActionTools(actor, options.sources),
-        ...assistantTaskFileTools(reservation.authority),
+        ...(readOnlyTaskCount ? [] : [
+          ...(readOnlyLookup ? [] : [
+            ...assistantActionTools(actor, options.sources).filter(({ name }) => !dependentTask || !dependentLegacy.has(name)),
+            ...groupedTools,
+          ]),
+          ...assistantTaskFileTools(reservation.authority).filter(({ name }) => !readOnlyLookup || (wantsFiles && name === "show_task_files")),
+        ]),
       ];
   const proposals: PreparedProposal[] = [];
   const exchanges: ProviderToolExchange[] = [];
   const seenCalls = new Set<string>();
   const deferredCalls = new Set<string>();
   const unavailableCalls = new Set<string>();
+  const failedReads = new Set<string>();
+  const failedActions = new Set<string>();
   const limitedReads = new Map<string, number | null>();
   let previousToolResults: ProviderToolExchange[] = [];
-  let replyOnly = false;
+  let replyOnly: boolean = false;
   let retried = false;
   let emptyTaskLookups = 0;
   const { previousEvents } = reservation;
@@ -817,7 +837,30 @@ export async function sendLiveMessage(
       href: reservation.knowledge.href,
     });
   const originalSources = sources.length;
-  function recoverPartialReply() {
+  const zone = actor.timeZone || APP_TIME_ZONE;
+  function inspectEvidence() {
+    const currentSources = sources.slice(originalSources);
+    const list = listIntent ? verifyTaskList(listIntent, exchanges, currentSources, zone) : undefined;
+    const count = countIntent ? verifiedStructuredReply(exchanges, currentSources, countIntent, zone) : undefined;
+    const sufficient = !!((list?.complete && listIntent?.rowsSuffice) || (count && !count.partial));
+    // Keep failed and unfinished reads for diagnostics. For a proven
+    // task-only request they no longer represent required work.
+    const reads = failedReads.size + limitedReads.size;
+    const deferredReads = [...deferredCalls].filter((key) => isIndependentRead(key.slice(0, key.indexOf(":")))).length;
+    return {
+      list, count, sufficient,
+      reads: sufficient ? 0 : reads,
+      optionalReads: sufficient ? reads + deferredReads : 0,
+      deferred: deferredCalls.size - (sufficient ? deferredReads : 0),
+    };
+  }
+  function recoverReply(evidence = inspectEvidence()): FinalReply | undefined {
+    if (!drafting && !input.attachFile && !proposals.length) {
+      if (evidence.list?.reply) return { ...evidence.list.reply, strategy: "structured" };
+      const verified = evidence.count ?? verifiedStructuredReply(exchanges, sources.slice(originalSources), undefined, zone);
+      if (verified) return { ...verified, strategy: "structured",
+        ...(evidence.reads || evidence.deferred || unavailableCalls.size || failedActions.size ? { partial: true } : {}) };
+    }
     return partialReply(proposals, sources.slice(originalSources));
   }
   const actionSources: AssistantSourceLink[] = [...previousEvents];
@@ -825,6 +868,8 @@ export async function sendLiveMessage(
   const prompt = livePrompt(actor, reservation.request.createdAt, {
     message: input.message,
     drafting,
+    readOnlyTaskCount,
+    readOnlyLookup,
     attachFile: input.attachFile,
     knowledge: reservation.knowledge,
   }, previousEvents);
@@ -832,10 +877,23 @@ export async function sendLiveMessage(
   for (const [index, attemptId] of reservation.roundIds.entries()) {
     if (!(await dispatch(reservation, attemptId, signal))) break;
     options.onUpdate?.({ type: "progress", stage: "generating" });
-    const offeredTools = index < profile.rounds - 1 && !replyOnly ? tools : [];
+    const evidence = inspectEvidence();
+    const offeredTools: NonNullable<Generation["tools"]> = index < profile.rounds - 1 && !replyOnly && !evidence.sufficient ? tools : [];
+    const roundStarted = Date.now();
+    let firstTextMs: number | undefined;
     const previousToolResult = previousToolResults.at(-1);
     const debugRound: AssistantDebugRound | undefined = options.debug
       ? {
+          catalog: { tools: offeredTools.map(({ name }) => name), reason: evidence.sufficient ? "verified-evidence" : !offeredTools.length ? "reply-only" :
+            drafting ? "knowledge" : readOnlyTaskCount || readOnlyLookup ? "read-only" : dependentTask ? "dependent-action" : "authorized-all" },
+          executionProfile: {
+            name: profile === extendedOpenAIProfile ? "extended" : "routine",
+            maxInput: profile.maxInput,
+            maxOutput: profile.maxOutput,
+            rounds: profile.rounds,
+            timeoutMs: profile.timeoutMs,
+            deadlineMs: profile.deadlineMs,
+          },
           ...(previousToolResult && { previousToolResult }),
           ...(previousToolResults.length > 1 && { previousToolResults }),
         }
@@ -845,6 +903,7 @@ export async function sendLiveMessage(
       model: profile.model,
       limits: profile,
       ...prompt,
+      instructions: `${prompt.instructions}\n${offeredTools.length ? `Tool rounds remaining including this one: ${profile.rounds - 1 - index}.` : "Final reply only. Identify any unresolved work."}`,
       history: reservation.history,
       signal,
       tools: offeredTools,
@@ -856,13 +915,20 @@ export async function sendLiveMessage(
       }),
       ...(options.onUpdate && !drafting && {
         onTextDelta(text: string) {
+          firstTextMs ??= Date.now() - roundStarted;
           options.onUpdate?.({ type: "delta", text });
         },
       }),
     }, profile.timeoutMs, () => prisma.$transaction((db) => activeRequest(db, reservation)));
-    if (debugRound) debugRound.result = result.status;
+    if (debugRound) {
+      debugRound.result = result.status;
+      if (result.status !== "completed" && "reason" in result) debugRound.transportOutcome = result.reason;
+      debugRound.timing = { providerMs: Date.now() - roundStarted, remainingMs: Math.max(0, deadlineAt - Date.now()),
+        ...(firstTextMs !== undefined && { firstTextMs }) };
+      debugRound.unresolved = { reads: evidence.reads, optionalReads: evidence.optionalReads, actions: failedActions.size, deferred: evidence.deferred };
+    }
     const calls = result.status === "completed" ? result.toolCalls ?? [] : [];
-    const batch = validateLiveToolBatch(
+    const batch = calls.length && !offeredTools.length ? null : validateLiveToolBatch(
       calls,
       new Set(offeredTools.map(({ name }) => name)),
       exchanges,
@@ -872,41 +938,60 @@ export async function sendLiveMessage(
       index < profile.rounds - 1 && deadlineAt - Date.now() > 1_000;
     if (debugRound && !batch)
       debugRound.detail = "Chat rejected an invalid tool-call batch.";
-    const modelReply =
+    const modelAnswer =
       result.status === "completed" && !calls.length
-        ? prepareReply(result.text, sources, previousEvents.length)
+        ? validateModelReply(result.text, sources, previousEvents.length)
         : undefined;
+    if (debugRound && modelAnswer) debugRound.modelValidation = modelAnswer.validation;
+    if (debugRound && modelAnswer && failedActions.size && !proposals.length) debugRound.fulfillment = "unfulfilled";
     const onlyEmptyTaskLookups =
       !drafting && !input.attachFile && emptyTaskLookups > 0 &&
       emptyTaskLookups === exchanges.length;
-    const reply = modelReply ??
+    const listCoverage = calls.length ? undefined : evidence.list;
+    if (debugRound && countIntent && !calls.length) debugRound.countCoverage = evidence.count
+      ? evidence.count.partial ? "partial" : evidence.count.separateSnapshots ? "separate-snapshots" : "single-snapshot"
+      : "unverified";
+    if (debugRound && listCoverage) debugRound.listCoverage = { missing: listCoverage.missing, observed: listCoverage.observed };
+    const answerText = modelAnswer?.reply?.text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
+    const omittedItems = !!(answerText && listCoverage?.complete && listCoverage.items.some(({ title, reference }) =>
+      !modelAnswer?.reply?.sources.some((source) => source.reference === reference) &&
+      !answerText.includes(title.normalize("NFKC").toLowerCase().replace(/\s+/g, " "))));
+    if (debugRound?.listCoverage && omittedItems) debugRound.listCoverage.modelOmittedItems = true;
+    const coverageReply: FinalReply | undefined = listCoverage && (!listCoverage.complete || omittedItems) ? {
+      ...(listCoverage.reply ?? {
+        text: `I could not verify the requested task lists for ${listCoverage.missing.join(", ")}.`, sources: [], partial: true,
+      }), strategy: "structured",
+    } : undefined;
+    const countReply: FinalReply | undefined = countIntent && (evidence.count?.partial || evidence.count?.separateSnapshots)
+      ? { ...evidence.count, strategy: "structured" }
+      : countIntent && !evidence.count && modelAnswer?.reply ? recoverReply(evidence) ?? {
+        text: "I could not verify the requested counts.", sources: [], partial: true, strategy: "structured",
+      } : undefined;
+    const reply: FinalReply | undefined = modelAnswer?.reply
+      ? coverageReply ?? countReply ?? { ...modelAnswer.reply, strategy: "model" } :
       (result.status === "completed" && !calls.length
         ? preparedDraftReply(proposals, sources) ??
           (onlyEmptyTaskLookups
-            ? { text: "I couldn’t find a matching task.", sources: [] }
-            : recoverPartialReply())
+            ? { text: "I couldn’t find a matching task.", sources: [], strategy: "empty-lookup" }
+            : recoverReply())
         : !retry && (!batch || result.status === "failed" || signal.reason?.name === "TimeoutError")
-          ? recoverPartialReply()
+          ? recoverReply()
           : undefined);
-    if (debugRound && result.status === "completed" && !calls.length && !modelReply)
-      debugRound.detail = reply
-        ? "Chat used a fallback reply after the model reply failed validation."
-        : "The model reply was empty or its source citations failed validation.";
     if (reply) {
       reply.proposals = proposals;
       if (reply.partial && result.status === "failed") {
         const reason = outcomeMessage(result.reason);
         if (reason) reply.text += `\n\n${reason}`;
       }
-      if (deferredCalls.size) {
+      if (evidence.deferred) {
         reply.partial = true;
-        reply.text += "\n\nAt least one proposal or file operation still needs a separate request.";
+        reply.text += "\n\nAt least one tool operation was deferred and remains incomplete.";
       }
-      if (unavailableCalls.size) {
+      if (unavailableCalls.size || evidence.reads || failedActions.size) {
         reply.partial = true;
         reply.text += "\n\nAt least one tool operation could not be completed.";
       }
-      if (limitedReads.size) {
+      if (!evidence.sufficient && limitedReads.size) {
         reply.partial = true;
         reply.text += "\n\nSome lookups returned only part of the matching information.";
       }
@@ -939,7 +1024,7 @@ export async function sendLiveMessage(
       batch,
       seenCalls,
       isIndependentRead,
-      (call) => readLiveTool(reservation.authority, call, signal),
+      (call) => readLiveTool(reservation.authority, call, signal, reservation.request.createdAt),
     );
     if (signal.aborted) break;
     replyOnly = results.every(({ kind }) => kind === "repeated");
@@ -949,20 +1034,36 @@ export async function sendLiveMessage(
       output: Output,
     ) {
       const { id, name, argumentsJson } = call;
-      if (output.status === "unavailable") unavailableCalls.add(id);
+      if (isIndependentRead(name)) {
+        if (output.status === "invalid" || output.status === "unavailable") failedReads.add(readFailureKey(name, argumentsJson, zone));
+        else if (output.status === "ok") failedReads.delete(readFailureKey(name, argumentsJson, zone));
+      } else if (output.status === "unavailable") unavailableCalls.add(id);
+      if (name === planToolName || isActionTool(name) || name === knowledgeDraftTool) {
+        const args = JSON.parse(argumentsJson) ?? {};
+        const actionKey = name === planToolName ? name : JSON.stringify([name, args.action, args.target]);
+        if (output.status === "invalid") failedActions.add(actionKey);
+        else if (output.status === "drafted") failedActions.delete(actionKey);
+      }
       if (output.status === "ok" || output.hasMore)
-        updateLookupCoverage(limitedReads, name, argumentsJson, output);
+        updateLookupCoverage(limitedReads, name, argumentsJson, output, zone);
       const exchange = { round: index, id, name, argumentsJson, outputJson: JSON.stringify(output) };
       previousToolResults.push(exchange);
       exchanges.push(exchange);
     }
     for (const entry of results) {
       const { call } = entry;
+      if (entry.kind === "rejected") {
+        unavailableCalls.add(call.id);
+        addExchange(call, { status: "invalid", message: "This tool is unavailable for this request. Use only offered tools." });
+        continue;
+      }
       if (entry.kind === "deferred") {
         deferredCalls.add(call.key);
         addExchange(call, {
           status: "deferred",
-          message: "Call this tool on its own after receiving any required lookup references.",
+          message: isIndependentRead(call.name)
+            ? "The parallel read limit was reached. Retry this lookup in the next tool round."
+            : "Call this tool on its own after receiving any required lookup references.",
         });
         continue;
       }
@@ -975,6 +1076,14 @@ export async function sendLiveMessage(
       }
       if (entry.kind === "read") {
         const { result } = entry;
+        if ((result.kind === "knowledge") || (result.kind !== "unavailable" && result.data.status === "ok"))
+          deferredCalls.delete(call.key);
+        if (debugRound) {
+          debugRound.retrieval ??= { succeeded: 0, failed: 0 };
+          if (result.kind === "knowledge" || (result.kind !== "unavailable" && result.data.status === "ok"))
+            debugRound.retrieval.succeeded++;
+          else debugRound.retrieval.failed++;
+        }
         if (result.kind === "structured") {
           if (result.data.status !== "ok") {
             addExchange(call, result.data);
@@ -1071,12 +1180,42 @@ export async function sendLiveMessage(
         } catch (error) {
           if (!(error instanceof AccessError)) {
             console.error("Assistant: task file lookup failed.");
-            return finishBetweenRounds(reservation, input.message, signal, recoverPartialReply());
+          return finishBetweenRounds(reservation, input.message, signal, recoverReply());
           }
           output = { status: "unavailable", message: error.status === 400 ? error.message : undefined };
         }
         addExchange(call, output);
         continue;
+      }
+
+      if (call.name === planToolName) {
+        if (proposals.length) {
+          addExchange(call, { status: "invalid", message: "Use one grouped plan or individual proposals in a turn." });
+          continue;
+        }
+        try {
+          const plan = await prepareActionPlan(planAuthority, call.arguments, actionSources);
+          const count = plan.operations.length;
+          deferredCalls.delete(call.key);
+          failedActions.delete(planToolName);
+          if (debugRound) debugRound.preparedOperations = count;
+          const partial = deferredCalls.size > 0 || unavailableCalls.size > 0 || failedReads.size > 0 || failedActions.size > 0 || limitedReads.size > 0;
+          const text = `I prepared an action plan with ${count} ${count === 1 ? "operation" : "operations"}. Check the plan for its approval and execution status.`;
+          const final = await finishBetweenRounds(reservation, input.message, signal, {
+            text: partial ? `${text} Some requested lookups or operations remain incomplete.` : text,
+            sources: [], plan, partial, strategy: "draft",
+          });
+          if (final.status === "SUCCEEDED")
+            await attemptAutomaticPlan(planAuthority, reservation.request.id, input.message, signal);
+          return final;
+        } catch (error) {
+          if (!(error instanceof AccessError || error instanceof WorkValidationError)) throw error;
+          addExchange(call, {
+            status: "invalid",
+            message: error.status === 400 ? error.message : "A target or permission changed. Select an authorized record.",
+          });
+          continue;
+        }
       }
 
       if (isActionTool(call.name) || call.name === knowledgeDraftTool) {
@@ -1115,7 +1254,7 @@ export async function sendLiveMessage(
               )
             ) {
               console.error("Assistant: action draft validation failed.");
-              return finishBetweenRounds(reservation, input.message, signal, recoverPartialReply());
+              return finishBetweenRounds(reservation, input.message, signal, recoverReply());
             }
             output.message =
               error.status === 400
@@ -1128,7 +1267,9 @@ export async function sendLiveMessage(
       }
     }
   }
-  return finishBetweenRounds(reservation, input.message, signal, recoverPartialReply());
+  const lastDebug = reservation.debug?.at(-1);
+  if (lastDebug) lastDebug.stopReason = signal.aborted ? "request-interrupted" : "tool-rounds-ended";
+  return finishBetweenRounds(reservation, input.message, signal, recoverReply());
 }
 
 export function liveRequest(actor: Actor, keyValue: unknown, cancel = false) {
@@ -1171,6 +1312,10 @@ export function liveHistory(actor: Actor, remove = false) {
         data: { debugRounds: Prisma.DbNull },
       });
       await db.assistantProposal.deleteMany({ where: { userId: actor.id } });
+      await db.assistantActionPlan.updateMany({
+        where: { userId: actor.id, status: "PENDING" },
+        data: { status: "REJECTED", settledAt: now },
+      });
       return { turns: [] as AssistantLiveTurnView[] };
     }
     const turns = await db.assistantLiveTurn.findMany({

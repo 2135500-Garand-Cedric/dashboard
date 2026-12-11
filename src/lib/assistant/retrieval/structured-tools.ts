@@ -7,12 +7,15 @@ import { APP_TIME_ZONE } from "@/lib/app-time-zone";
 import { prisma } from "@/lib/prisma";
 import { WeeklyInputError } from "@/lib/weekly-report/period";
 import { WorkValidationError } from "@/lib/work-management/validation";
-import { readAuthorityIsCurrent, type AssistantReadAuthority } from "../read-tools";
+import { maxCalendarLookupDays, maxCalendarLookupPage, readAuthorityIsCurrent, type AssistantReadAuthority } from "../read-tools";
 import { entities, getEntity, type Entity, type Where } from "./entity-registry";
 import {
-  filterOperators, metricNames, parseStructuredQuery, queryNumber, queryRecords, recordView, type StructuredResult,
+  archiveViews, defaultQueryPageSize, excerptQueryPageSize, fieldSupports, filterMatches, filterOperators, maxQueryPage,
+  maxRecordId, metricNames, parseStructuredQuery, queryBounds, queryKeys, queryNumber, queryOperations, queryRecords,
+  recordView, sortDirections, type StructuredResult,
 } from "./structured-query";
-import { contextArguments, contexts, workContext, type ContextName } from "./work-context";
+import { contextArguments, contextFields, contexts, upcomingDeadlineBounds, workContext, type ContextName } from "./work-context";
+import { availabilityBounds } from "./calendar-availability";
 
 const queryName = "query_records";
 const relationName = "get_related_records";
@@ -42,10 +45,14 @@ function recordScope(entity: Entity, canReadTasks: boolean): Where {
 
 const text = { type: "string" };
 const nullableText = { type: ["string", "null"] };
-const nullableInteger = { type: ["integer", "null"] };
+const localDate = { ...nullableText, description: "Local YYYY-MM-DD, or null." };
+const localTime = { ...nullableText, description: "Local HH:MM (24-hour), or null." };
+function boundedInteger(maximum: number, description: string, nullable = true) {
+  return { type: nullable ? ["integer", "null"] : "integer", minimum: 1, maximum, description };
+}
 const scalar = [
-  { type: "string" },
-  { type: "integer" },
+  { type: "string", maxLength: queryBounds.filterText },
+  { type: "integer", minimum: -maxRecordId, maximum: maxRecordId },
   { type: "boolean" },
   { type: "null" },
 ];
@@ -58,63 +65,91 @@ function list(items: unknown, maxItems: number) {
 function nullableChoice(values: readonly string[]) {
   return { type: ["string", "null"], enum: [...values, null] };
 }
-const queryProperties = {
-  operation: nullableChoice(["list", "aggregate", "distinct"]),
-  archive: nullableChoice(["active", "all", "archived"]),
-  select: list(text, 8),
-  filters: list(schema({
-    field: text,
-    op: { type: "string", enum: filterOperators },
-    value: { anyOf: [...scalar, { type: "array", items: { anyOf: scalar }, maxItems: 10 }] },
-  }), 8),
-  match: nullableChoice(["all", "any"]),
-  sort: list(schema({
-    field: text, direction: { type: "string", enum: ["asc", "desc"] },
-  }), 3),
-  page: nullableInteger,
-  limit: nullableInteger,
-  groupBy: list(text, 2),
-  metrics: list(schema({ fn: { type: "string", enum: metricNames }, field: nullableText }), 5),
-};
+function queryProperties(maxRows: number) {
+  return {
+    operation: { ...nullableChoice(queryOperations), description: "Default list. Aggregate for metrics, distinct for group values." },
+    archive: { ...nullableChoice(archiveViews), description: "Default active (unarchived). Events only accept active or null." },
+    select: list(text, queryBounds.select),
+    filters: list(schema({
+      field: text,
+      op: { type: "string", enum: filterOperators },
+      value: { anyOf: [...scalar, { type: "array", items: { anyOf: scalar }, minItems: 1, maxItems: queryBounds.filterValues }] },
+    }), queryBounds.filters),
+    match: { ...nullableChoice(filterMatches), description: "Default all (AND). any uses OR." },
+    sort: list(schema({
+      field: text, direction: { type: "string", enum: sortDirections },
+    }), queryBounds.sort),
+    page: boundedInteger(maxQueryPage, "Default 1. Use nextPage to continue; ungrouped aggregate uses page 1."),
+    limit: boundedInteger(maxRows, `Prefer null (default ${defaultQueryPageSize}). Excerpts cap the page at ${excerptQueryPageSize}. Continue with the returned pageSize.`),
+    groupBy: list(text, queryBounds.groupBy),
+    metrics: list(schema({ fn: { type: "string", enum: metricNames }, field: nullableText }), queryBounds.metrics),
+  } satisfies Record<typeof queryKeys[number], unknown>;
+}
 
 export function structuredReadTools(authority: Pick<AssistantReadAuthority, "actor" | "enabledSources">): ProviderTool[] {
   const enabled = Object.values(entities).filter((entity) => isAvailable(authority, entity));
   if (!enabled.length) return [];
   const exposed = enabled.map((entity) => visibleEntity(authority, entity));
   const entityParameter = { type: "string", enum: enabled.map(({ name }) => name) };
-  const entityDetails = exposed.map(({ name, description, fields }) =>
-    `${name}: ${description} Fields: ${Object.keys(fields).join(", ")}. Groupable: ${Object.keys(fields).filter((field) => fields[field].group).join(", ")}.`,
-  ).join(" ");
+  const entityDetails = exposed.map(({ name, description, fields, defaults, maxRows }) => {
+    const names = Object.keys(fields);
+    const enums = Object.entries(fields).flatMap(([key, spec]) => spec.values ? [`${key}=${spec.values.join("/")}`] : []);
+    return `${name} (max ${maxRows}): ${description} Fields: ${names.join(", ")}. Defaults: ${defaults.join(", ")}. Select-only: ${names.filter((key) => fields[key].selectOnly).join(", ")}. Groupable: ${names.filter((key) => fieldSupports(fields[key], "group")).join(", ")}. ${enums.join("; ")}`;
+  }).join(" ");
   const relations = exposed.flatMap((entity) => {
-    const names = Object.entries(entity.relations).filter(([, relation]) =>
-      enabled.some((entry) => entry.name === relation.target),
-    ).map(([name]) => name);
-    return names.length ? [`${entity.name}: ${names.join(", ")}`] : [];
+    const entries = Object.entries(entity.relations).filter(([, relation]) =>
+      enabled.some(({ name }) => name === relation.target),
+    );
+    return entries.length ? [{ root: entity.name, entries }] : [];
   });
+  const maxRows = Math.max(...enabled.map((entity) => entity.maxRows));
   const kinds = (Object.keys(contexts) as ContextName[]).filter((kind) =>
     isAvailable(authority, entities[contexts[kind]]),
   );
+  const contextParameters = {
+    from: localDate, through: localDate,
+    projectId: boundedInteger(maxRecordId, "Saved project ID, required for project_summary."),
+    week: localDate,
+    page: boundedInteger(kinds.includes("agenda") ? maxCalendarLookupPage : maxQueryPage,
+      kinds.includes("agenda") ? `Default 1. Agenda max ${maxCalendarLookupPage}; other paged contexts max ${maxQueryPage}.` : "Default 1."),
+    startTime: localTime, endTime: localTime,
+    durationMinutes: boundedInteger(availabilityBounds.maxDuration, `Minimum free-window duration, default ${availabilityBounds.minDuration}.`),
+  };
+  const visibleContextFields = new Set<string>(kinds.flatMap((kind) => [...contextFields[kind]]));
+  const contextGuidance = {
+    agenda: `Up to ${maxCalendarLookupDays} inclusive days, default today.`,
+    available_slots: `Up to ${availabilityBounds.days} inclusive days, default today, ${availabilityBounds.start}–${availabilityBounds.end}, ${availabilityBounds.minDuration} minutes.`,
+    upcoming_deadlines: `${upcomingDeadlineBounds.defaultDays} inclusive days by default, max ${upcomingDeadlineBounds.maxDays}.`,
+    weekly_work: "Defaults to the latest completed week. Supply a Monday.",
+    overdue_deadlines: "",
+    project_summary: "",
+  } satisfies Record<ContextName, string>;
   return [
     {
       name: queryName,
-      description: `Filter and list saved records, compute exact database aggregates or get distinct groupBy values. Default archive is active (unarchived). Null for unused options. Select names are case-sensitive. Use YYYY-MM-DD for dates and account-local day boundaries, with gte/lt for half-open ranges. Text excerpts are display-only. Numeric metrics apply to raw events.reminderMinutes settings. Filter out negative values to exclude inherited settings. Count has a null field. Use page/nextPage until done. ${entityDetails}`,
-      parameters: schema({ entity: entityParameter, ...queryProperties }),
+      description: `Aggregate returns totalCount and group metrics. Use one grouped query for total and breakdown. List uses select and always returns ID/title. Aggregate defaults to count (null field); sum/avg need numeric fields and min/max also accept dates. Distinct needs groupBy without metrics. Group sorts use group fields; aggregate also supports count. Use eq/ne/in on query fields, contains/starts_with on text, comparisons on ranges, is_null/not_null with null on nullable fields. Filter text has at most ${queryBounds.filterText} characters. Dates use YYYY-MM-DD or ISO instants with offset as appropriate. Negative reminderMinutes means inherited. Follow nextPage to exhaustion. ${entityDetails}`,
+      parameters: schema({ entity: entityParameter, ...queryProperties(maxRows) }),
     },
     ...(relations.length ? [{
       name: relationName,
-      description: `Traverse one authorized relationship from a known saved record ID. The optional query applies to the target entity. Relations: ${relations.join("; ")}.`,
+      description: `Read authorized related records. The optional query uses the query_records contract for the target entity. Prefer null limit and follow nextPage using the returned pageSize. ${relations.map(({ root, entries }) =>
+        `${root}: ${entries.map(([name, { target }]) => `${name} → ${target}`).join(", ")}`,
+      ).join("; ")}.`,
       parameters: schema({
-        entity: entityParameter, id: { type: "integer" }, relation: text,
-        query: { anyOf: [schema(queryProperties), { type: "null" }] },
+        entity: { type: "string", enum: relations.map(({ root }) => root) },
+        id: boundedInteger(maxRecordId, "ID of the saved relationship root.", false),
+        relation: { type: "string", enum: [...new Set(relations.flatMap(({ entries }) => entries.map(([name]) => name)))] },
+        query: { anyOf: [schema(queryProperties(maxRows)), { type: "null" }] },
       }),
     }] : []),
     {
       name: contextName,
-      description: "Get the dashboard agenda, open overdue or upcoming deadlines, project progress, availability or completed-week work counts. Availability takes local HH:MM startTime/endTime (defaults 09:00–17:00) and durationMinutes, then returns free windows from visible saved commitments. Agenda and upcoming ranges use inclusive local dates. Project summary takes projectId. Weekly work takes the Monday of a completed week, or null for the latest completed week. Leave unrelated arguments null.",
+      description: `Use only these arguments for each kind, null otherwise. ${kinds.map((kind) =>
+        `${kind} (${contextFields[kind].join(", ")}). ${contextGuidance[kind]}`.trim(),
+      ).join(" ")} Follow nextPage when present.`,
       parameters: schema({
         kind: { type: "string", enum: kinds },
-        from: nullableText, through: nullableText, projectId: nullableInteger, week: nullableText, page: nullableInteger,
-        startTime: nullableText, endTime: nullableText, durationMinutes: nullableInteger,
+        ...Object.fromEntries(Object.entries(contextParameters).filter(([field]) => visibleContextFields.has(field))),
       }),
     },
   ];
@@ -150,6 +185,7 @@ export async function executeStructuredReadTool(
   authority: AssistantReadAuthority,
   call: ProviderToolCall,
   signal?: AbortSignal,
+  now = new Date(),
 ): Promise<StructuredResult> {
   if (!isStructuredTool(call.name) || signal?.aborted) return { status: "unavailable" };
   const { actor } = authority;
@@ -160,11 +196,13 @@ export async function executeStructuredReadTool(
     const context = call.name === contextName ? contextArguments(call.arguments) : null;
     const input = call.name === relationName
       ? allowedFields(call.arguments, ["entity", "id", "relation", "query"])
-      : context ?? allowedFields(call.arguments, [
-        "entity", ...Object.keys(queryProperties),
-      ]);
+      : context ?? allowedFields(call.arguments, ["entity", ...queryKeys]);
     const source = context ? entities[contexts[context.kind]] : getEntity(input.entity);
-    if (!source) return { status: "invalid", message: "Choose a registered entity." };
+    if (!source) {
+      const available = Object.values(entities).filter((entity) => isAvailable(authority, entity));
+      return available.length ? { status: "invalid", message: `Choose an entity from ${available.map(({ name }) => name).join(", ")}.` }
+        : { status: "unavailable" };
+    }
     if (!isAvailable(authority, source)) return { status: "unavailable" };
 
     const capabilities = new Set([source.capability]);
@@ -176,9 +214,13 @@ export async function executeStructuredReadTool(
     let relation: Entity["relations"][string] | undefined;
     let id: number | undefined;
     if (call.name === relationName) {
-      id = queryNumber(input.id, 2_147_483_647, "source ID");
-      if (typeof input.relation !== "string" || !Object.hasOwn(source.relations, input.relation))
-        return { status: "invalid", message: "Choose a registered relationship." };
+      id = queryNumber(input.id, maxRecordId, "source ID");
+      if (typeof input.relation !== "string" || !Object.hasOwn(source.relations, input.relation)) {
+        const allowed = Object.keys(source.relations).filter((name) => isAvailable(authority, entities[source.relations[name].target]));
+        return { status: "invalid", message: allowed.length
+          ? `Choose a ${source.name} relationship from ${allowed.join(", ")}.`
+          : "No relationships are available for that entity." };
+      }
       relation = source.relations[input.relation];
     }
     const target = relation ? entities[relation.target] : source;
@@ -188,7 +230,7 @@ export async function executeStructuredReadTool(
     if (canReadProjects && target.name === "tasks") capabilities.add("projects.read");
 
     const query = context ? null : parseStructuredQuery(
-      relation ? { ...allowedFields(input.query ?? {}, Object.keys(queryProperties)), entity: target.name } : input,
+      relation ? { ...allowedFields(input.query ?? {}, queryKeys), entity: target.name } : input,
       timeZone, visibleEntity(authority, target),
     );
     return await prisma.$transaction(async (db) => {
@@ -196,18 +238,18 @@ export async function executeStructuredReadTool(
       await db.$queryRaw`SELECT set_config('statement_timeout', '2400ms', true)`;
       if (!(await readAuthorityIsCurrent(db, authority, [...capabilities])) || signal?.aborted)
         return { status: "unavailable" };
-      if (context) return workContext(db, authority, context, timeZone, canReadTasks, canReadProjects);
+      if (context) return workContext(db, authority, context, timeZone, canReadTasks, canReadProjects, now);
       if (!query) return { status: "invalid" };
       const targetScope = recordScope(target, canReadTasks);
       if (!relation || id === undefined)
-        return withProjectLabels(db, actor, await queryRecords(db, actor, query, targetScope), canReadProjects);
+        return withProjectLabels(db, actor, await queryRecords(db, actor, query, targetScope, now), canReadProjects);
       const [root] = await source.reader(db).findMany({
         where: { AND: [source.scope(actor, "all"), recordScope(source, canReadTasks), { id }] },
         select: { id: true, [source.titleField]: true },
         orderBy: [{ id: "asc" }], skip: 0, take: 1,
       });
       if (!root) return { status: "unavailable" };
-      const result = await queryRecords(db, actor, query, { AND: [targetScope, relation.scope(id, actor)] });
+      const result = await queryRecords(db, actor, query, { AND: [targetScope, relation.scope(id, actor)] }, now);
       if (result.status !== "ok") return result;
       const { title, href } = recordView(source, [], root);
       return withProjectLabels(db, actor, {

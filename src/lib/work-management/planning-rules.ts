@@ -1,5 +1,26 @@
 import type { Prisma } from "@/generated/prisma";
-import { dayStart, nextCalendarDate, calendarDate } from "./dates";
+import { dayStart, nextCalendarDate, calendarDate, localToday } from "./dates";
+
+export const closedTaskStatuses = ["DONE", "CANCELLED"] as const;
+
+export function overdueDeadlineFilter(today: string, now: Date): Prisma.TodoWhereInput {
+  return { OR: [{ deadlineDate: { lt: today } }, { deadlineAt: { lt: now } }] };
+}
+
+export function deadlineState(task: { status: string; archived: boolean; date: string | null; at: Date | null }, now: Date, zone: string) {
+  const today = localToday(now, zone);
+  const incomplete = !closedTaskStatuses.some((status) => status === task.status);
+  if (!incomplete || task.archived) return { deadlineState: "inactive" as const, incomplete, attention: "inactive" };
+  const attention = task.status === "WAITING" ? "waiting" : task.status === "BACKLOG" ? "backlog" : "check dependencies";
+  const day = task.date ?? (task.at && localToday(task.at, zone));
+  if (!day) return { deadlineState: "none" as const, incomplete, attention };
+  const overdue = task.at ? task.at < now : day < today;
+  return {
+    deadlineState: overdue ? "overdue" as const : day === today ? "today" as const : "upcoming" as const,
+    ...(overdue && { daysOverdue: (Date.parse(today) - Date.parse(day)) / 86_400_000 }),
+    incomplete, attention,
+  };
+}
 export const PLANNING_SECTIONS = [
   "new",
   "focus",
@@ -113,9 +134,7 @@ export function planningWhere(
         focusRecords: { some: { userId: owner, date: day, active: true } },
       };
     case "overdue":
-      return {
-        OR: [{ deadlineDate: { lt: day } }, { deadlineAt: { lt: now } }],
-      };
+      return overdueDeadlineFilter(day, now);
     case "upcoming": {
       const window = planningWindow(day, zone);
       return {

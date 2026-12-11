@@ -1736,6 +1736,7 @@ model AssistantPolicy {
   monthlyGlobalUsd  Decimal @default(5) @db.Decimal(17, 9)
   monthlyUserUsd    Decimal @default(1) @db.Decimal(17, 9)
   maxRequestUsd     Decimal @default(0.10) @db.Decimal(17, 9)
+  approvalMode      String  @default("STRICT") @db.VarChar(12)
 }
 
 model AssistantRequest {
@@ -1754,6 +1755,7 @@ model AssistantRequest {
   debugRounds   Json?
   liveTurn      AssistantLiveTurn?
   proposals     AssistantProposal[]
+  actionPlans   AssistantActionPlan[]
 
   @@unique([userId, requestKey])
   @@unique([userId, id])
@@ -1848,4 +1850,27 @@ model AssistantProposal {
   @@unique([userId, groupId, version])
   @@index([userId, status, expiresAt])
   @@index([userId, requestId])
+}
+
+model AssistantActionPlan {
+  id          String @id @default(uuid()) @db.Uuid
+  userId      Int
+  requestId   String @db.Uuid
+  request     AssistantRequest @relation(fields: [userId, requestId], references: [userId, id], onDelete: Cascade)
+  version     Int @default(1)
+  status      AssistantProposalStatus @default(PENDING)
+  operations  Json
+  sources     Json
+  outcomes    Json?
+  accessStamp String @db.VarChar(128)
+  gateVersion Int
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime @db.Timestamptz(3)
+  settledAt   DateTime? @db.Timestamptz(3)
+  undoneAt    DateTime? @db.Timestamptz(3)
+  automatic   Boolean @default(false)
+  failure     String? @db.VarChar(300)
+
+  @@unique([userId, requestId])
+  @@index([userId, createdAt])
 }

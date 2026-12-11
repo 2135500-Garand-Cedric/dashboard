@@ -7,18 +7,23 @@ const modules = accountModules({}, {
   "server-only": {},
   "@/lib/accounts/access": {},
 });
-const { estimateTextTokens, fitModelInput, recentHistory } = modules.load("src/lib/ai/context-budget.ts");
+const { estimateTextTokens, assessModelInput, recentHistory } = modules.load("src/lib/ai/context-budget.ts");
 const { executionProfiles, routineOpenAIProfile, extendedOpenAIProfile } = modules.load("src/lib/assistant/live-profile.ts");
 const { requestDeadline, runProviderRound } = modules.load("src/lib/assistant/live-provider-round.ts");
 const { assistantLiveStream } = modules.load("src/lib/assistant/http.ts");
-const { readAssistantLiveStream } = modules.load("src/components/assistant/client.ts");
+const { assistantDebugFilename, readAssistantLiveStream } = modules.load("src/components/assistant/client.ts");
 const { updateLookupCoverage } = modules.load("src/lib/assistant/live-result-coverage.ts");
 
 test("estimates tokens separately from the billing ceiling and retains whole recent turns", () => {
   const english = "Meetings are scheduled for tomorrow. ".repeat(200);
   assert.ok(estimateTextTokens(english) < Buffer.byteLength(english));
-  assert.ok(fitModelInput({ english }, 6000, 12000));
-  assert.equal(fitModelInput({ english }, 6000, 8000), false);
+  const limits = { maxInput: 6000, maxBilledInput: 12000 };
+  const context = { prompt: english, history: [], exchanges: [], tools: [], discardedHistory: 0 };
+  const admitted = assessModelInput({ english }, limits, context);
+  assert.ok(admitted.fits);
+  assert.equal(assessModelInput({ english }, { ...limits, maxBilledInput: 8000 }, context).fits, false);
+  assert.equal(assessModelInput({ english }, { ...limits, maxInput: 100 }, context).fits, false);
+  assert.equal(admitted.conservativeTokens, Buffer.byteLength(JSON.stringify({ english })) + 2048);
   assert.ok(estimateTextTokens("非常に長い説明 🍁") > estimateTextTokens("more context"));
   const latest = { prompt: "Latest question", answer: "Latest answer" };
   const older = { prompt: "Earlier question", answer: "Earlier answer" };
@@ -144,4 +149,9 @@ test("canceling the HTTP stream aborts its request signal", async () => {
   });
   await response.body.cancel();
   await aborted.promise;
+});
+
+test("debug filename uses the UTC capture date and time with filesystem-safe separators", () => {
+  assert.equal(assistantDebugFilename({ key: "fixture", createdAt: "2026-12-10T08:35:41.024-05:00" }),
+    "assistant-debug-2026-12-10T13-35-41.024Z-fixture.json");
 });

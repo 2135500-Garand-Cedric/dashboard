@@ -16,6 +16,7 @@ import {
   type KnowledgeSelection,
 } from "@/lib/assistant/contracts";
 import AssistantProposals, { useAssistantProposals } from "./AssistantProposals";
+import AssistantActionPlans from "./AssistantActionPlans";
 import AssistantKnowledgeSource from "./AssistantKnowledgeSource";
 import AssistantTaskFiles, { TaskFilePicker } from "./AssistantTaskFiles";
 import { AssistantFetchError, assistantFetch, assistantLiveFetch } from "./client";
@@ -294,6 +295,7 @@ export default function AssistantLiveChat({
       setTurns([]);
       setTurnFiles({});
       clearProposals();
+      refreshProposals((value) => value + 1);
       setConfirmClear(false);
     } catch (failure) {
       setError(
@@ -440,6 +442,7 @@ export default function AssistantLiveChat({
           )}
         </div>
       )}
+      <AssistantActionPlans revision={proposalRevision} requestKey={latestTurn?.key} />
       {knowledge && (
         <div className="space-y-2">
           <label className="flex items-center gap-2 text-sm">

@@ -2,7 +2,12 @@ import "server-only";
 import type { AssistantDebugRound } from "@/lib/assistant/contracts";
 
 export const maxParallelToolCalls = 3;
+export const maxProviderToolCalls = 6;
 export const maxToolArgumentLength = 1024;
+export const planToolName = "propose_action_plan";
+export function toolArgumentLimit(name: string) {
+  return name === planToolName ? 4600 : maxToolArgumentLength;
+}
 export const toolCallIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 
 export type ProviderTool = {

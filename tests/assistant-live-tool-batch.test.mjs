@@ -16,12 +16,26 @@ function call(id, name, args = {}) {
 test("a batch validates every call before any can execute", () => {
   const first = call("a", "find_tasks");
   for (const invalid of [
-    call("b", "unoffered"),
     call("a", "find_projects"),
     call("bad id", "find_projects"),
   ]) assert.equal(validateLiveToolBatch([first, invalid], names, []), null);
   assert.equal(validateLiveToolBatch([first], names, [{ id: "a" }]), null);
-  assert.equal(validateLiveToolBatch([first], new Set(), []), null);
+  assert.equal(validateLiveToolBatch([first], new Set(), [])[0].offered, false);
+});
+
+test("overflow and unoffered calls receive ordered outcomes without increasing parallel execution", async () => {
+  const batch = validateLiveToolBatch([
+    ...Array.from({ length: 4 }, (_, i) => call(`read_${i}`, "find_tasks", { id: i })),
+    call("bad", "unoffered"), call("write", "propose_task_note"),
+  ], names, []);
+  const seen = new Set();
+  const started = [];
+  const read = async ({ id }) => started.push(id);
+  const results = await executeLiveToolBatch(batch, seen, isRead, read);
+  assert.deepEqual(started, ["read_0", "read_1", "read_2"]);
+  assert.deepEqual(results.map(({ kind }) => kind), ["read", "read", "read", "deferred", "rejected", "deferred"]);
+  const retry = validateLiveToolBatch([call("retry", "find_tasks", { id: 3 })], names, batch);
+  assert.equal((await executeLiveToolBatch(retry, seen, isRead, read))[0].kind, "read");
 });
 
 test("independent reads start together and preserve request order around a deferred proposal", async () => {

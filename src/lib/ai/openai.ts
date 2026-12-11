@@ -12,8 +12,8 @@ import type {
   ProviderToolCall,
   ProviderUsage,
 } from "./provider";
-import { maxParallelToolCalls, maxToolArgumentLength, toolCallIdPattern } from "./provider";
-import { contextFramingTokens, estimateTextTokens, fitModelInput } from "./context-budget";
+import { maxProviderToolCalls, toolArgumentLimit, toolCallIdPattern } from "./provider";
+import { assessModelInput } from "./context-budget";
 
 export { routineOpenAIProfile } from "@/lib/assistant/live-profile";
 
@@ -24,7 +24,7 @@ const replyLengthLimit = 12_000;
 function boundedRequest(
   input: Generation,
   limits: NonNullable<Generation["limits"]>,
-): ResponseCreateParamsNonStreaming | null {
+): { body: ResponseCreateParamsNonStreaming; admission: ReturnType<typeof assessModelInput> } {
   const messages: ResponseInput = [
     ...(input.history ?? []),
     { role: "user", content: input.prompt },
@@ -65,14 +65,17 @@ function boundedRequest(
     store: false,
     stream: false,
   };
-  const historyLength = input.history?.length ?? 0;
+  const history = input.history ?? [];
   let removed = 0;
-  while (!fitModelInput(body, limits.maxInput, limits.maxBilledInput)) {
-    if (removed === historyLength) return null;
-    removed = Math.min(removed + 2, historyLength);
+  while (true) {
+    const admission = assessModelInput({ ...body, stream: !!input.onTextDelta }, limits, {
+      instructions: input.instructions, prompt: input.prompt, history: history.slice(removed),
+      exchanges, tools: body.tools ?? [], discardedHistory: removed,
+    });
+    if (admission.fits || removed === history.length) return { body, admission };
+    removed = Math.min(removed + 2, history.length);
     body.input = messages.slice(removed);
   }
-  return body;
 }
 
 function usageFrom(
@@ -132,7 +135,7 @@ function readOutput(
     (item) => item?.type === "function_call",
   );
   const invalidTools = { status: "failed", reason: "invalid-tools", usage } as const;
-  if (calls.length > (parallel ? maxParallelToolCalls : 1)) return invalidTools;
+  if (calls.length > (parallel ? maxProviderToolCalls : 1)) return invalidTools;
   const toolCalls: ProviderToolCall[] = [];
   const callIds = new Set<string>();
   for (const call of calls) {
@@ -142,7 +145,7 @@ function readOutput(
       !toolCallIdPattern.test(call.call_id) ||
       callIds.has(call.call_id) ||
       typeof call.arguments !== "string" ||
-      call.arguments.length > maxToolArgumentLength
+      call.arguments.length > toolArgumentLimit(call.name)
     )
       return invalidTools;
     callIds.add(call.call_id);
@@ -156,11 +159,13 @@ function readOutput(
       return invalidTools;
     }
   }
-  const text = response.output.flatMap((item) =>
-    item.type === "message" && item.role === "assistant"
-      ? item.content.flatMap((part) => part.type === "output_text" ? [part.text] : [])
-      : [],
-  ).join("").trim();
+  const messages = response.output.filter((item) => item.type === "message" && item.role === "assistant");
+  const hasFinal = messages.some((item) => item.type === "message" && item.phase === "final_answer");
+  const text = messages.filter((item) => item.type === "message" &&
+    (hasFinal ? item.phase === "final_answer" : item.phase !== "commentary"))
+    .map((item) => item.type === "message"
+      ? item.content.flatMap((part) => part.type === "output_text" ? [part.text] : []).join("")
+      : "").filter(Boolean).join("\n\n").trim();
   if ((!text && !toolCalls.length) || text.length > replyLengthLimit) return failed;
   return {
     status: "completed",
@@ -182,8 +187,11 @@ async function streamedResponse(
     signal, timeout,
   }).withResponse();
   let length = 0;
+  const commentary = new Set<number>();
   for await (const event of response.data) {
-    if (event.type === "response.output_text.delta") {
+    if (event.type === "response.output_item.added" && event.item.type === "message" && event.item.phase === "commentary")
+      commentary.add(event.output_index);
+    if (event.type === "response.output_text.delta" && !commentary.has(event.output_index)) {
       length += event.delta.length;
       if (!signal.aborted && length <= replyLengthLimit) onTextDelta(event.delta);
     }
@@ -214,12 +222,12 @@ export function createOpenAIProvider(
       if (input.signal.aborted) return { status: "canceled" };
       const limits = input.limits ?? routineOpenAIProfile;
       if (input.model !== routineOpenAIProfile.model ||
-          (input.exchanges?.length ?? 0) > (limits.rounds - 1) * maxParallelToolCalls)
+          (input.exchanges?.length ?? 0) > (limits.rounds - 1) * maxProviderToolCalls)
         return { status: "failed", reason: "failure" };
-      let body = boundedRequest(input, limits);
-      const replyOnly = !body && input.allowReplyOnly && !!input.tools?.length;
+      let checked = boundedRequest(input, limits);
+      const replyOnly = !checked.admission.fits && input.allowReplyOnly && !!input.tools?.length;
       if (replyOnly) {
-        body = boundedRequest({
+        checked = boundedRequest({
           ...input,
           tools: [],
           instructions: [
@@ -228,15 +236,22 @@ export function createOpenAIProvider(
           ].filter(Boolean).join("\n"),
         }, limits);
       }
-      if (!body) {
-        input.onDebug?.({ detail: "The request exceeded the input limit before dispatch." });
+      const { body, admission } = checked;
+      if (!admission.fits) {
+        input.onDebug?.({
+          admission, estimatedInputTokens: admission.estimatedTokens,
+          detail: admission.conservativeTokens > admission.billingLimit
+            ? "The request exceeded the conservative billing input ceiling before dispatch."
+            : "The request exceeded the estimated input limit before dispatch.",
+        });
         return { status: "failed", reason: "context-limit" };
       }
       if (input.onDebug) {
         const wire = { ...body, stream: !!input.onTextDelta };
         input.onDebug({
           request: JSON.stringify(wire, null, 2),
-          estimatedInputTokens: estimateTextTokens(JSON.stringify(wire)) + contextFramingTokens,
+          admission,
+          estimatedInputTokens: admission.estimatedTokens,
         });
       }
       try {

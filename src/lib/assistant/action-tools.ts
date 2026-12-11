@@ -192,13 +192,7 @@ export function assistantActionTools(
   if (!actorCan("assistant.actions", actor)) return [];
   return Object.entries(definitions).flatMap(([name, tool]) => {
     if (!sources.includes(tool.source)) return [];
-    const kinds = tool.kinds.filter(
-      (kind) =>
-        (!["task-deadline", "task-followup", "task-session"].includes(kind) ||
-          sources.includes("tasks")) &&
-        (kind !== "task-people" || actorCan("people.read", actor)) &&
-        actorCan(proposalCapability(kind), actor),
-    );
+    const kinds = tool.kinds.filter((kind) => canUseAction(actor, sources, kind));
     if (!kinds.length) return [];
     const properties =
       "action" in tool.properties
@@ -217,6 +211,56 @@ export function assistantActionTools(
       },
     ];
   });
+}
+
+export function canUseAction(actor: Actor, sources: readonly AssistantReadSource[], kind: string) {
+  const entry = Object.values(definitions).find(({ kinds }) =>
+    (kinds as readonly string[]).includes(kind),
+  );
+  return !!entry && actorCan("assistant.actions", actor) && sources.includes(entry.source) &&
+    (!["task-deadline", "task-followup", "task-session"].includes(kind) || sources.includes("tasks")) &&
+    (kind !== "task-people" || actorCan("people.read", actor)) &&
+    actorCan(proposalCapability(kind as AssistantProposalKind), actor);
+}
+
+export function actionKinds(actor: Actor, sources: readonly AssistantReadSource[]) {
+  return Object.values(definitions).flatMap(({ kinds }) =>
+    [...kinds].filter((kind) => canUseAction(actor, sources, kind)),
+  );
+}
+
+export function registeredActionFields(kind: string, legacy = false) {
+  const tool = Object.values(definitions).find(({ kinds }) => (kinds as readonly string[]).includes(kind));
+  if (!tool) return {};
+  return Object.fromEntries(Object.entries(tool.properties).filter(([key]) => key !== "action" && key !== "target" &&
+    (legacy || ((kind !== "task-session" || !["timingKind", "linkedTask", "completion", "scope"].includes(key)) &&
+    (kind !== "event-create" || !["completion", "scope", "durationMinutes"].includes(key)) &&
+    (kind !== "event-update" || !["linkedTask", "durationMinutes"].includes(key)) &&
+    (kind !== "task-deadline" || key !== "followUpMode")))));
+}
+
+export function parseRegisteredAction(
+  kind: string,
+  target: string | null,
+  values: Record<string, unknown>,
+  sources: AssistantSourceLink[],
+) {
+  const entry = Object.entries(definitions).find(([, { kinds }]) =>
+    (kinds as readonly string[]).includes(kind),
+  );
+  if (!entry) throw new AccessError("Choose a registered action.", 400);
+  const [name, tool] = entry;
+  const fields = allowedFields(values, Object.keys(registeredActionFields(kind)));
+  if (target !== null && !("target" in tool.properties))
+    throw new AccessError("This action creates a record and does not take a target.", 400);
+  return parseActionTool({
+    name,
+    arguments: {
+      ...fields,
+      ...("target" in tool.properties && { target }),
+      ...("action" in tool.properties && { action: kind }),
+    },
+  }, sources);
 }
 
 export function isActionTool(name: string): name is keyof typeof definitions {

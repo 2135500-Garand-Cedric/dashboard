@@ -106,6 +106,19 @@ test("structured retrieval applies a common ownership scope to exact SQL queries
     assert.equal(related.totalCount, 2);
     assert.equal(related.provenance.href, `/projects/${project.id}`);
     assert.equal(related.records[0].id, Math.max(task.id, another.id));
+    const datedArgs = { entity: "projects", id: project.id, relation: "tasks", query: {
+      select: ["status", "deadlineDate", "deadlineAt", "priorityLevel"],
+    } };
+    const fixedNow = new Date("2026-12-10T17:00:00Z");
+    const deadlines = await executeStructuredReadTool(authority, { name: "get_related_records", arguments: datedArgs }, undefined, fixedNow);
+    assert.equal(deadlines.summary.scope, "matching-query");
+    assert.deepEqual(deadlines.summary.deadlineCounts, { inactive: 1, overdue: 1 });
+    assert.equal(deadlines.summary.incomplete, 1);
+    assert.equal(deadlines.records.find(({ id }) => id === another.id).deadline.deadlineState, "overdue");
+    const pagedDeadlines = await executeStructuredReadTool(authority, { name: "get_related_records", arguments: {
+      ...datedArgs, query: { ...datedArgs.query, limit: 1 },
+    } }, undefined, fixedNow);
+    assert.equal(pagedDeadlines.summary.scope, "returned-page");
     assert.equal((await runTool("get_related_records", {
       entity: "projects", id: foreignProject.id, relation: "tasks",
     })).status, "unavailable");
@@ -201,6 +214,25 @@ test("structured retrieval applies a common ownership scope to exact SQL queries
     assert.equal(weekly.summary.completed, 1);
     assert.equal(weekly.summary.reopened, 0);
 
+    const pagedProject = await db.workProject.create({ data: { userId: member.id, name: "Pagination fixture" } });
+    await db.todo.createMany({ data: Array.from({ length: 21 }, (_, index) => ({
+      userId: member.id, projectId: pagedProject.id, title: `Paged task ${index}`, priorityLevel: "HIGH",
+    })) });
+    const projectTasks = { entity: "projects", id: pagedProject.id, relation: "tasks" };
+    const capped = await runTool("get_related_records", { ...projectTasks, query: { limit: 100 } });
+    assert.equal(capped.totalCount, 21);
+    assert.equal(capped.requestedPageSize, 100);
+    assert.equal(capped.pageSize, 20);
+    assert.equal(capped.records.length, 20);
+    assert.equal(capped.nextPage, 2);
+    const terminal = await runTool("get_related_records", { ...projectTasks, query: { limit: capped.pageSize, page: capped.nextPage } });
+    assert.equal(terminal.records.length, 1);
+    assert.equal(terminal.hasMore, false);
+    assert.equal(new Set([...capped.records, ...terminal.records].map(({ id }) => id)).size, 21);
+    const cappedCount = await query("tasks", { limit: 50, operation: "aggregate", groupBy: ["projectId"] });
+    assert.equal(cappedCount.requestedPageSize, 50);
+    assert.equal(cappedCount.pageSize, 20);
+
     await db.todo.create({ data: { userId: owner.id, title: ownerTitle } });
     let rounds = 0;
     const result = await sendLiveMessage(pilotOwner, { key: requestKey, message: "How many structured fixture tasks do I have?" },
@@ -208,17 +240,22 @@ test("structured retrieval applies a common ownership scope to exact SQL queries
       { sources, provider: {
         async generate({ exchanges }) {
           rounds++;
-          if (!exchanges.length) return { ...completion, text: "", toolCalls: [{
-            id: "count", name: "query_records", arguments: {
-              entity: "tasks", operation: "aggregate", filters: [{ field: "title", op: "eq", value: ownerTitle }],
-            },
-          }] };
-          const payload = JSON.parse(exchanges[0].outputJson);
+          if (exchanges.length < 2) {
+            if (exchanges.length) assert.match(JSON.parse(exchanges[0].outputJson).message, /1 to 20 for limit/);
+            return { ...completion, text: "", toolCalls: [{
+              id: `count-${rounds}`, name: "query_records", arguments: {
+                entity: "tasks", operation: "aggregate", limit: rounds === 1 ? 0 : 8,
+                filters: [{ field: "title", op: "eq", value: ownerTitle }],
+              },
+            }] };
+          }
+          const payload = JSON.parse(exchanges[1].outputJson);
           return { ...completion, text: `There are ${payload.metrics.count} matching tasks [${payload.source}].` };
         },
       } },
     );
-    assert.equal(rounds, 2);
+    assert.equal(rounds, 3);
+    assert.equal(result.partial, undefined);
     assert.equal(result.message, "There are 1 matching tasks [S1].");
     assert.equal(result.sources[0].href, "/todos");
     assert.equal(result.sources[0].readOnly, true);

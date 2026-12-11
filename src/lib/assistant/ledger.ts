@@ -9,7 +9,7 @@ import {
   assertOwnerAdministration,
   assertWriteAccess,
 } from "@/lib/accounts/policy";
-import type { AssistantSettings, AssistantUsage } from "./contracts";
+import type { ApprovalMode, AssistantSettings, AssistantUsage } from "./contracts";
 
 const zero = new Prisma.Decimal(0);
 
@@ -271,6 +271,7 @@ function policyView(
     monthlyGlobalUsd: settingsUsd(policy.monthlyGlobalUsd),
     monthlyUserUsd: settingsUsd(policy.monthlyUserUsd),
     maxRequestUsd: settingsUsd(policy.maxRequestUsd),
+    approvalMode: policy.approvalMode as ApprovalMode,
   };
 }
 
@@ -334,8 +335,12 @@ export function updateAssistantSettings(actor: Actor, input: unknown) {
     "monthlyGlobalUsd",
     "monthlyUserUsd",
     "maxRequestUsd",
+    "approvalMode",
   ]);
-  const { pilotEnabled, paused } = fields;
+  const { pilotEnabled, paused, approvalMode } = fields;
+  if (approvalMode !== undefined && !["STRICT", "BALANCED", "ADVANCED"].includes(String(approvalMode)))
+    throw new AccessError("Choose a valid approval mode.", 400);
+
   if (typeof pilotEnabled !== "boolean" || typeof paused !== "boolean")
     throw new AccessError("Choose the pilot and pause settings.", 400);
   const monthlyGlobalUsd = readUsd(fields.monthlyGlobalUsd);
@@ -363,6 +368,7 @@ export function updateAssistantSettings(actor: Actor, input: unknown) {
         monthlyGlobalUsd,
         monthlyUserUsd,
         maxRequestUsd,
+        ...(typeof approvalMode === "string" && { approvalMode }),
         ...(gateChanged ? { gateVersion: { increment: 1 } } : {}),
       },
     });

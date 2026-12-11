@@ -62,6 +62,9 @@ function tool(
   };
 }
 
+export const maxCalendarLookupPage = 313;
+export const maxCalendarLookupDays = 14;
+
 const registry = {
   find_tasks: {
     source: "tasks",
@@ -93,7 +96,7 @@ const registry = {
     capability: "calendar.read",
     definition: tool(
       "find_calendar_events",
-      "Find Calendar items using title keywords, activityType, or both dates for a range of up to 14 days. Search terms can narrow a date range. A null layer includes every kind in date searches. Use id alone for a saved event. Set unused fields to null.",
+      `Find Calendar items using title keywords, activityType, or both dates for a range of up to ${maxCalendarLookupDays} days. Search terms can narrow a date range. A null layer includes every kind in date searches. Use id alone for a saved event. Set unused fields to null.`,
       {
         id: idField,
         query: searchLabel,
@@ -101,7 +104,7 @@ const registry = {
         from: dateField,
         through: dateField,
         layer: { type: ["string", "null"], enum: [...calendarLayers, null] },
-        page: { type: ["integer", "null"], minimum: 1, maximum: 313 },
+        page: { type: ["integer", "null"], minimum: 1, maximum: maxCalendarLookupPage },
       },
     ),
   },
@@ -306,9 +309,9 @@ function calendarLookup(value: unknown, timeZone: string) {
     throw new AccessError("Provide valid calendar dates.", 400);
   }
   const days = (Date.parse(endDate) - Date.parse(from)) / 86400000;
-  if (!Number.isFinite(days) || days < 1 || days > 14)
+  if (!Number.isFinite(days) || days < 1 || days > maxCalendarLookupDays)
     throw new AccessError(
-      "Choose an inclusive date range of up to 14 days.",
+      `Choose an inclusive date range of up to ${maxCalendarLookupDays} days.`,
       400,
     );
   const page = input.page ?? 1;
@@ -316,9 +319,9 @@ function calendarLookup(value: unknown, timeZone: string) {
     typeof page !== "number" ||
     !Number.isInteger(page) ||
     page < 1 ||
-    page > 313
+    page > maxCalendarLookupPage
   )
-    throw new AccessError("Choose a valid Calendar page.", 400);
+    throw new AccessError(`Use an integer from 1 to ${maxCalendarLookupPage} for Calendar page, or null for 1.`, 400);
   const layer = input.layer;
   if (
     layer != null &&
@@ -448,14 +451,15 @@ async function recordsFor(
     }));
   }
   const selector = lookup(args);
-  const rows = await preferUpcoming((upcoming) => db.workProject.findMany({
+  // Project name resolution must account for undated matches as well as
+  // scheduled ones before callers can treat a result as unambiguous.
+  const rows = await db.workProject.findMany({
     where: {
       userId,
       archivedAt: null,
       id: selector.id,
       ...(selector.query && { name: titleContains(selector.query) }),
       ...(selector.activityType && { activityType: { name: activityName(selector.activityType) } }),
-      ...(upcoming && { OR: [{ targetDate: dates }, { startDate: dates }] }),
     },
     select: {
       id: true,
@@ -475,7 +479,7 @@ async function recordsFor(
     },
     orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
     take: resultLimit + 1,
-  }), selector.id !== undefined);
+  });
   return rows.map((row) => ({
     id: row.id,
     title: row.name.slice(0, titleLimit),

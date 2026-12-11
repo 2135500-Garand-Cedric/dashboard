@@ -140,6 +140,12 @@ test(
         ),
         [[`/projects/${project.id}`, "2026-11-15"]],
       );
+      const [datedMatch, undatedMatch] = await Promise.all([
+        db.workProject.create({ data: { userId: alice.id, name: "Acceptance search dated", targetDate: new Date().toISOString().slice(0, 10) } }),
+        db.workProject.create({ data: { userId: alice.id, name: "Acceptance search undated" } }),
+      ]);
+      const ambiguity = await lookup("find_projects", null, "Acceptance search");
+      assert.deepEqual(new Set(ambiguity.records.map(({ id }) => id)), new Set([datedMatch.id, undatedMatch.id]));
       const projectDetails = (await lookup("find_projects", project.id)).records[0];
       assert.equal(projectDetails.objective, "Qualify a second supplier");
       assert.equal(projectDetails.summary, "Collect references and compare delivery times");

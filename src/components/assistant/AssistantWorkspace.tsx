@@ -9,7 +9,7 @@ import { useViewState } from "@/context/ViewStateContext";
 import type { AssistantDebugCapture, AssistantDebugRound, AssistantUsage } from "@/lib/assistant/contracts";
 import AssistantUsageSummary from "./AssistantUsageSummary";
 import AssistantLiveChat from "./AssistantLiveChat";
-import { assistantFetch } from "./client";
+import { assistantDebugFilename, assistantFetch } from "./client";
 
 const debugPreference = "dashboard.assistant.captureRequests";
 
@@ -149,7 +149,7 @@ function DebugPanel({ enabled, setEnabled, revision }: {
     const url = URL.createObjectURL(file);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `assistant-debug-${current.key}.json`;
+    link.download = assistantDebugFilename(current);
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -200,7 +200,47 @@ function DebugPanel({ enabled, setEnabled, revision }: {
           <summary className="cursor-pointer font-medium">
             Round {index + 1}{round.result && ` · ${round.result}`}
           </summary>
+          {round.executionProfile && (
+            <p className="mt-2 text-sm">
+              <span className="capitalize">{round.executionProfile.name}</span> profile · {round.executionProfile.rounds} rounds · {round.executionProfile.maxInput.toLocaleString()} input / {round.executionProfile.maxOutput.toLocaleString()} output tokens · {round.executionProfile.timeoutMs / 1000}s per call · {round.executionProfile.deadlineMs / 1000}s request deadline
+            </p>
+          )}
+          {(round.estimatedInputTokens !== undefined || round.observedInputTokens !== undefined) && (
+            <p className="mt-2 text-sm">
+              Input tokens · {round.estimatedInputTokens?.toLocaleString() ?? "—"} estimated · {round.observedInputTokens?.toLocaleString() ?? "—"} reported
+            </p>
+          )}
+          {round.admission && (
+            <div className="mt-2 space-y-1 text-sm">
+              <p>Input admission · {round.admission.fits ? "Accepted" : "Blocked"} · {round.admission.estimatedTokens.toLocaleString()} / {round.admission.inputLimit.toLocaleString()} estimated tokens · {round.admission.conservativeTokens.toLocaleString()} / {round.admission.billingLimit.toLocaleString()} conservative tokens</p>
+              <p>Context · {round.admission.catalog.tools} tools ({round.admission.catalog.bytes.toLocaleString()} bytes, {round.admission.catalog.tokens.toLocaleString()} estimated tokens) · {round.admission.instructionTokens.toLocaleString()} instructions · {round.admission.promptTokens.toLocaleString()} prompt · {round.admission.historyTokens.toLocaleString()} history · {round.admission.exchangeTokens.toLocaleString()} tool exchanges · {round.admission.framingTokens.toLocaleString()} framing</p>
+              {round.admission.discardedHistory > 0 && <p>Earlier history messages removed · {round.admission.discardedHistory}</p>}
+            </div>
+          )}
           {round.detail && <p className="mt-2 text-sm">{round.detail}</p>}
+          {round.catalog && <p className="mt-2 text-sm">Tool selection · {round.catalog.reason} · {round.catalog.tools.join(", ")}</p>}
+          {round.timing && <p className="mt-2 text-sm">Provider · {round.timing.providerMs} ms · {round.timing.remainingMs} ms remaining{round.timing.firstTextMs !== undefined && ` · first text after ${round.timing.firstTextMs} ms`}</p>}
+          {round.unresolved && <p className="mt-2 text-sm">Unresolved · {round.unresolved.reads} reads{round.unresolved.optionalReads ? ` · ${round.unresolved.optionalReads} optional reads` : ""} · {round.unresolved.actions} actions · {round.unresolved.deferred} deferred</p>}
+          {round.countCoverage && <p className="mt-2 text-sm">Count coverage · {round.countCoverage.replaceAll("-", " ")}</p>}
+          {round.listCoverage && <p className="mt-2 text-sm">Task coverage · {round.listCoverage.observed} verified · {round.listCoverage.missing.length ? `missing ${round.listCoverage.missing.join(", ")}` : "all requested projects"}{round.listCoverage.modelOmittedItems ? " · model reply omitted verified tasks" : ""}</p>}
+          {round.preparedOperations && <p className="mt-2 text-sm">Prepared operations · {round.preparedOperations}</p>}
+          {round.transportOutcome && <p className="mt-2 text-sm">Transport outcome · {round.transportOutcome}</p>}
+          {round.stopReason && <p className="mt-2 text-sm">Stopped · {round.stopReason}</p>}
+          {round.fulfillment && <p className="mt-2 text-sm">Fulfillment · {round.fulfillment.replaceAll("-", " ")}</p>}
+          {round.retrieval && <p className="mt-2 text-sm">Tool retrieval · {round.retrieval.succeeded} succeeded · {round.retrieval.failed} failed</p>}
+          {round.modelValidation && (
+            <p className="mt-2 text-sm">
+              Model reply validation · {round.modelValidation.status === "accepted"
+                ? `accepted · ${round.modelValidation.normalizedCitations} citations normalized`
+                : `rejected · ${round.modelValidation.reason.replaceAll("-", " ")}`}
+            </p>
+          )}
+          {round.finalResponse && (
+            <p className="mt-2 text-sm">
+              User response · {round.finalResponse.outcome}
+              {round.finalResponse.strategy && ` · ${round.finalResponse.strategy.replaceAll("-", " ")}`}
+            </p>
+          )}
           {round.providerRequestId && (
             <p className="mt-2 break-all text-sm">
               Provider request · {round.providerRequestId}

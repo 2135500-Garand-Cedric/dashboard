@@ -14,7 +14,7 @@ import {
   seedAssistantEval,
   taskDeletionOutcome,
 } from "./helpers/assistant-eval-fixtures.mjs";
-import { evaluationRounds } from "./helpers/assistant-eval-report.mjs";
+import { evaluationOutcome, evaluationRounds } from "./helpers/assistant-eval-report.mjs";
 import { assistantEvaluationFingerprint } from "../src/lib/assistant/evaluation-fingerprint.mjs";
 
 assert.equal(
@@ -223,10 +223,11 @@ try {
         },
       );
       detail.status = result.status;
+      detail.outcome = evaluationOutcome(result);
       const cited = result.sources?.map(({ href }) => href) ?? [];
       detail.citedLinks = cited;
       if (includeRaw) Object.assign(detail, { answer: result.message, links: result.sources });
-      check("Chat request status", result.status, "SUCCEEDED");
+      check("Chat outcome", detail.outcome, "complete");
       if (entry.source) check("Expected source cited", cited.includes(links[entry.source]), true);
       if (entry.match) check("Reply matches expected pattern", entry.match.test(result.message), true);
       assert.deepEqual(await domainCounts(), baseline, "A generation call modified domain records.");
@@ -286,6 +287,7 @@ try {
       await liveHistory(actor, true);
       stop = result.status === "UNKNOWN";
     } catch (error) {
+      detail.outcome ??= evaluationOutcome();
       detail.evaluationError = error?.code === "ERR_ASSERTION"
         ? String(error.message).split("\n")[0]
         : (error?.name ?? "Error");
@@ -300,12 +302,15 @@ try {
       console.log(JSON.stringify({
         failedCase: detail.case,
         status: detail.status,
+        outcome: detail.outcome,
         expectedAction: detail.expectedAction,
         checks: checks.filter(({ passed }) => !passed).map(({ name }) => name),
       }));
     if (stop || (!detail.passed && entry.smoke) || calls >= callsLimit) break;
   }
   const usage = await readOwnUsage(actor);
+  const outcomes = { complete: 0, partial: 0, failed: 0 };
+  for (const { outcome } of evidence) outcomes[outcome]++;
   const result = {
     fingerprint,
     dataset: assistantEvalDataset,
@@ -314,6 +319,7 @@ try {
     calls,
     passed,
     expected: cases.length,
+    outcomes,
     estimatedUsd: usage.settledUsd,
     estimateFromProviderTokensUsd: providerReportedEstimate.toFixed(9),
     meteringMatchesReportedTokens: providerReportedEstimate.eq(
@@ -335,6 +341,7 @@ try {
       calls,
       passed,
       expected: result.expected,
+      outcomes,
       estimatedUsd: result.estimatedUsd,
       unresolved: result.unresolved,
     }),

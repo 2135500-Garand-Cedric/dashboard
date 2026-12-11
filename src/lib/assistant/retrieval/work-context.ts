@@ -8,10 +8,10 @@ import { parseWorkQuery, workQueryWhere } from "@/lib/work-management/query";
 import { projectCounts } from "@/lib/work-management/project-server";
 import { weeklyPeriod, shiftDay } from "@/lib/weekly-report/period";
 import { workHistory } from "@/lib/weekly-report/work";
-import { calendarRecords, type AssistantReadAuthority } from "../read-tools";
+import { calendarRecords, maxCalendarLookupPage, type AssistantReadAuthority } from "../read-tools";
 import { calendarAvailability } from "./calendar-availability";
 import { entities, type EntityName } from "./entity-registry";
-import { maxQueryPage, pageMetadata, parseStructuredQuery, queryNumber, queryRecords, recordView, type StructuredResult } from "./structured-query";
+import { defaultQueryPageSize, maxQueryPage, maxRecordId, pageMetadata, parseStructuredQuery, queryNumber, queryRecords, recordView, type StructuredResult } from "./structured-query";
 
 export const contexts = {
   agenda: "events",
@@ -26,21 +26,24 @@ export type ContextName = keyof typeof contexts;
 type DB = Prisma.TransactionClient;
 export const contextKeys = ["kind", "from", "through", "projectId", "week", "page", "startTime", "endTime", "durationMinutes"] as const;
 
+export const upcomingDeadlineBounds = { defaultDays: 7, maxDays: 31 } as const;
+export const contextFields = {
+  agenda: ["from", "through", "page"],
+  available_slots: ["from", "through", "page", "startTime", "endTime", "durationMinutes"],
+  overdue_deadlines: ["page"],
+  upcoming_deadlines: ["from", "through", "page"],
+  project_summary: ["projectId"],
+  weekly_work: ["week"],
+} as const satisfies Record<ContextName, readonly string[]>;
+
 export function contextArguments(value: unknown): Record<string, unknown> & { kind: ContextName } {
   const input = allowedFields(value, contextKeys);
   if (typeof input.kind !== "string" || !Object.hasOwn(contexts, input.kind))
-    throw new AccessError("Choose a supported work context.", 400);
+    throw new AccessError(`Choose a work context from ${Object.keys(contexts).join(", ")}.`, 400);
   const kind = input.kind as ContextName;
-  const contextFields: Record<ContextName, readonly string[]> = {
-    agenda: ["from", "through", "page"],
-    available_slots: ["from", "through", "page", "startTime", "endTime", "durationMinutes"],
-    overdue_deadlines: ["page"],
-    upcoming_deadlines: ["from", "through", "page"],
-    project_summary: ["projectId"],
-    weekly_work: ["week"],
-  };
-  if (contextKeys.some((key) => key !== "kind" && input[key] != null && !contextFields[kind].includes(key)))
-    throw new AccessError("Use only arguments supported by that work context.", 400);
+  const supported: readonly string[] = contextFields[kind];
+  if (contextKeys.some((key) => key !== "kind" && input[key] != null && !supported.includes(key)))
+    throw new AccessError(`Use only ${supported.join(", ")} for ${kind} and null for unused arguments.`, 400);
   return { ...input, kind };
 }
 
@@ -52,7 +55,7 @@ async function deadlinePage(
   canReadProjects: boolean,
 ) {
   const page = queryNumber(pageValue, maxQueryPage, "page", 1);
-  const limit = 8;
+  const limit = defaultQueryPageSize;
   const skip = (page - 1) * limit;
   const select = {
     id: true, title: true, status: true, priorityLevel: true, deadlineDate: true,
@@ -91,9 +94,9 @@ export async function workContext(
   timeZone: string,
   canReadTasks: boolean,
   canReadProjects: boolean,
+  now = new Date(),
 ): Promise<StructuredResult> {
   const actor = authority.actor;
-  const now = new Date();
   const today = localToday(now, timeZone);
   if (input.kind === "available_slots")
     return calendarAvailability(db, actor, input, timeZone, canReadTasks, today);
@@ -107,7 +110,7 @@ export async function workContext(
     return {
       status: "ok",
       entity: "agenda",
-      page: queryNumber(input.page, 313, "page", 1),
+      page: queryNumber(input.page, maxCalendarLookupPage, "page", 1),
       totalCount: result.totalCount,
       hasMore: result.hasMore,
       nextPage: result.nextPage,
@@ -125,7 +128,7 @@ export async function workContext(
     };
   }
   if (input.kind === "project_summary") {
-    const id = queryNumber(input.projectId, 2_147_483_647, "project ID");
+    const id = queryNumber(input.projectId, maxRecordId, "project ID");
     const query = parseStructuredQuery({
       entity: "projects", archive: "all", filters: [{ field: "id", op: "eq", value: id }],
       select: ["status", "startDate", "targetDate", "objective", "summary"],
@@ -159,10 +162,10 @@ export async function workContext(
     params.set("due", "overdue");
   } else {
     const from = calendarDate(input.from ?? today);
-    const through = calendarDate(input.through ?? shiftDay(from, 6));
+    const through = calendarDate(input.through ?? shiftDay(from, upcomingDeadlineBounds.defaultDays - 1));
     const days = (Date.parse(through) - Date.parse(from)) / 86_400_000;
-    if (days < 0 || days > 30)
-      throw new AccessError("Choose an inclusive deadline range of at most 31 days.", 400);
+    if (days < 0 || days >= upcomingDeadlineBounds.maxDays)
+      throw new AccessError(`Choose an inclusive deadline range of at most ${upcomingDeadlineBounds.maxDays} days.`, 400);
     params.set("due", "upcoming");
     params.set("deadlineFrom", from);
     params.set("deadlineTo", through);

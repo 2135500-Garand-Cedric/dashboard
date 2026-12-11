@@ -188,6 +188,20 @@ export default function AssistantSettingsPanel({
                 history and Usage stay available.
               </p>
             </div>
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium">Action approval</span>
+              <select
+                className={fieldClass}
+                value={settings.approvalMode ?? "STRICT"}
+                onChange={(event) => setSettings({
+                  ...settings, approvalMode: event.target.value as AssistantSettings["approvalMode"],
+                })}
+              >
+                <option value="STRICT">Strict · Review every plan</option>
+                <option value="BALANCED">Balanced · Allow exact task creation</option>
+                <option value="ADVANCED">Advanced · Also allow exact task priority changes</option>
+              </select>
+            </label>
             <div className="grid gap-3 sm:grid-cols-3">
               {amountFields.map(([key, label]) => (
                 <label key={key} className="min-w-0 text-sm">

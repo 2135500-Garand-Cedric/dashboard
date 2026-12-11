@@ -6,8 +6,8 @@ import { assistantEvaluationFingerprint } from "./evaluation-fingerprint.mjs";
 
 const available = ["tasks", "projects", "calendar", "notepad", "knowledge"] as const;
 
-export function liveChatConfiguration() {
-  const sources = [
+function configuredAssistantSources() {
+  return [
     ...new Set(
       (process.env.ASSISTANT_LIVE_SOURCES ?? "")
         .split(",")
@@ -15,6 +15,10 @@ export function liveChatConfiguration() {
         .filter(Boolean),
     ),
   ];
+}
+
+export function liveChatConfiguration() {
+  const sources = configuredAssistantSources();
   if (!process.env.OPENAI_API_KEY?.trim())
     return {
       ready: false as const,
@@ -63,4 +67,10 @@ export function configuredLiveChat() {
     sources: config.sources,
     provider: createOpenAIProvider(process.env.OPENAI_API_KEY!.trim()),
   };
+}
+
+export function enabledAssistantSourcesForActions() {
+  return configuredAssistantSources().filter((source): source is AssistantReadSource =>
+    available.includes(source as AssistantReadSource),
+  );
 }

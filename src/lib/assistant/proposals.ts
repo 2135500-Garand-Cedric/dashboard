@@ -79,7 +79,7 @@ type Revisions = {
   people?: string;
   activityType?: number;
 };
-type Stored = {
+export type StoredProposalAction = {
   targetId: number | null;
   values: AssistantProposalValues;
   revisions: Revisions;
@@ -87,6 +87,7 @@ type Stored = {
   taskDetail?: TaskDetailCommand;
   projectFields?: AssistantProposalValues;
 };
+type Stored = StoredProposalAction;
 type Preview = Pick<AssistantProposalView, "target" | "before" | "after">;
 
 const lifetimeMs = 15 * 60000;
@@ -136,7 +137,7 @@ export function referenceId(
   sources: AssistantSourceLink[],
   entity: "todos" | "projects" | "events",
 ) {
-  const source = sources.find((row) => row.reference === reference);
+  const source = sources.find((row) => !row.readOnly && row.reference === reference);
   const match = new RegExp(`^/${entity}/([1-9]\\d*)$`).exec(source?.href ?? "");
   if (!match)
     throw new AccessError("Choose an exact record from a lookup first.", 400);
@@ -179,7 +180,7 @@ function valuesFor(draft: ProposalDraft): AssistantProposalValues {
   return Object.fromEntries(Object.entries(parsed)) as AssistantProposalValues;
 }
 
-async function inspectDraft(
+export async function inspectDraft(
   db: DB,
   actor: Actor,
   draft: ProposalDraft,
@@ -306,7 +307,7 @@ async function inspectDraft(
   return { preview, args };
 }
 
-async function authorize(
+export async function authorize(
   db: DB,
   actor: Actor,
   kind: AssistantProposalKind,
@@ -437,7 +438,7 @@ async function domainLock(db: DB, actor: Actor, kind: AssistantProposalKind) {
     await db.$executeRaw`SELECT pg_advisory_xact_lock(62019, ${actor.id}::integer)`;
 }
 
-function sameRevisions(original: Revisions, current: Revisions) {
+export function sameRevisions(original: Revisions, current: Revisions) {
   const keys = [
     "task",
     "project",
@@ -454,17 +455,17 @@ function sameRevisions(original: Revisions, current: Revisions) {
     throw new AccessError(failureMessages.stale, 409);
 }
 
-async function apply(
+export async function applyProposalAction(
   db: DB,
   actor: Actor,
-  row: AssistantProposal,
+  row: { id: string; kind: string; planId?: string },
   args: Stored,
   transition?: Record<string, unknown>,
 ) {
   const kind = row.kind as AssistantProposalKind;
   const command: WorkCommand = {
     requestKey: row.id,
-    assistantProposalId: row.id,
+    assistantProposalId: row.planId ?? row.id,
     transaction: db,
     revision: args.revisions.task ?? undefined,
   };
@@ -493,7 +494,7 @@ async function apply(
       await createNotepadNote(
         actor.id,
         { body: values.body, creationKey: row.id },
-        { transaction: db, proposalId: row.id },
+        { transaction: db, proposalId: row.planId ?? row.id },
       );
       return "/notepad";
     }
@@ -754,7 +755,7 @@ export async function changeAssistantProposal(
             result.failureCode,
           );
         }
-        const href = await apply(db, actor, row, saved, transition);
+        const href = await applyProposalAction(db, actor, row, saved, transition);
         return settleStatus(db, row, "APPLIED", href);
       },
       { timeout: 15000, maxWait: 10000 },
