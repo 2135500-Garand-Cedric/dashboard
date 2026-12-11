@@ -54,7 +54,7 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-export default function Notepad() {
+export default function Notepad({ pinnedNoteId }: { pinnedNoteId?: number }) {
   const canCreate = useCapability("notepad.create");
   const canUpdate = useCapability("notepad.update");
   const canDelete = useCapability("notepad.delete");
@@ -63,6 +63,7 @@ export default function Notepad() {
   const { formatInstant } = useDateTime();
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
+  const [pinnedNote, setPinnedNote] = useState<Note | null>(null);
   const [data, setData] = useState<NotesPage | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -71,6 +72,7 @@ export default function Notepad() {
   const [createConflict, setCreateConflict] = useState(false);
   const [editConflict, setEditConflict] = useState(false);
 
+  const visibleNotes = pinnedNote ? [pinnedNote, ...(data?.items ?? []).filter(({ id }) => id !== pinnedNote.id)] : data?.items ?? [];
   const reload = () => setRefresh((value) => value + 1);
   const fail = (error: unknown) =>
     showMessage(
@@ -107,6 +109,19 @@ export default function Notepad() {
       });
     return () => controller.abort();
   }, [page, refresh]);
+
+  useEffect(() => {
+    setPinnedNote(null);
+    if (!pinnedNoteId) return;
+    const controller = new AbortController();
+    void request<Note>("/api/notepad/" + pinnedNoteId, { signal: controller.signal }).then((note) => {
+      if (!controller.signal.aborted) {
+        setPinnedNote(note);
+        setExpanded((current) => current.includes(note.id) ? current : [...current, note.id]);
+      }
+    }, () => {});
+    return () => controller.abort();
+  }, [pinnedNoteId, refresh]);
 
   const saveNew = () =>
     perform(async () => {
@@ -421,7 +436,7 @@ export default function Notepad() {
       {edit &&
         (loading ||
           error ||
-          !data?.items.some((note) => note.id === edit.note.id)) && (
+          !visibleNotes.some((note) => note.id === edit.note.id)) && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
             {renderNote(edit.note)}
           </div>
@@ -437,14 +452,14 @@ export default function Notepad() {
             Retry
           </button>
         </div>
-      ) : data?.items.length ? (
+      ) : visibleNotes.length ? (
         <>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-            {data.items.map((note) =>
+            {visibleNotes.map((note) =>
               renderNote(edit?.note.id === note.id ? edit.note : note),
             )}
           </div>
-          {data.total > data.pageSize && (
+          {data && data.total > data.pageSize && (
             <nav
               aria-label="Notes pages"
               className="flex items-center justify-center gap-3"

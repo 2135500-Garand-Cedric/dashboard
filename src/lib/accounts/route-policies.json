@@ -138,6 +138,16 @@
       "scope": "owner"
     }
   },
+  "/api/assistant/search-index": {
+    "GET": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    },
+    "POST": {
+      "guard": "requireOwner",
+      "scope": "owner"
+    }
+  },
   "/api/assistant/settings": {
     "GET": {
       "guard": "requireOwner",

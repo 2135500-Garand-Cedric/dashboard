@@ -205,3 +205,5 @@ A real-model pass needs a separately approved total spend, explicit per-request 
 ## Follow-on acceptance
 
 Phase 3 and Phase 4A comprehensive real-model acceptance is still pending. Retain the targeted corrections and their outstanding real-model retests above, including Test 13's follow-up recommendation, overdue explanation and deadline proposal. Exercise the [focused Phase 4B smoke cases](phase-4b-conversations.md#focused-smoke-cases) after the offline regression suite. Carry the remaining Phases 1–4A prompts, results and unresolved issues into the combined Phases 1–6 manual pass after Phase 6. Run a paid model comparison only with a separately approved provider project and USD cap.
+
+The [Phase 5 focused retrieval cases](phase-5-hybrid-retrieval.md#focused-smoke-tests) join this backlog for the combined Phases 1–6 review. The previous real-model acceptance remains open.

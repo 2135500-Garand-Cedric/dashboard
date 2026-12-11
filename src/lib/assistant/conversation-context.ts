@@ -6,6 +6,7 @@ import { OWNER_DATABASE_USER_ID } from "@/lib/owner-policy";
 import { actorCan } from "@/lib/accounts/module-access.mjs";
 import { estimateTextTokens } from "@/lib/ai/context-budget";
 import { entities, type Entity } from "./retrieval/entity-registry";
+import { storedSearchProofs, verifySearchProofs, type SearchProof } from "./search/sources";
 import type { AssistantReadSource } from "./read-tools";
 
 type DB = Prisma.TransactionClient;
@@ -32,6 +33,14 @@ export async function resolveDashboardContext(db: DB, authority: Authority, path
     const row = occasion[1] === "birthdays" ? await db.calendarBirthday.findFirst({ where, select: { name: true } })
       : await db.calendarHoliday.findFirst({ where, select: { name: true } });
     return row ? { module: "calendar", entity: occasion[1], title: row.name, href: path } : null;
+  }
+  const notepad = /^\/notepad(?:\?note=([1-9]\d{0,9}))?$/.exec(path);
+  if (notepad && enabledSources.includes("notepad") && actorCan("notepad.read", actor)) {
+    if (!notepad[1]) return { module: "notepad", entity: "notepad", href: path };
+    const id = Number(notepad[1]);
+    if (id > 2_147_483_647) return null;
+    const present = await db.notepadNote.count({ where: { id, userId: actor.id, deletedAt: null } });
+    return present ? { module: "notepad", entity: "notepad", id, href: path } : null;
   }
   const route = historical ? path.replace(/#(?:task-dates|project-milestones)$/, "") : path;
   for (const { path: prefix, entity } of registeredPages) {
@@ -106,7 +115,10 @@ export async function conversationContext(db: DB, authority: Authority, newest: 
   const stable = new Map<string, Reference>();
   const observations: Prisma.JsonObject[] = [];
   const authorizedPaths = new Set<string>();
+  const proofs: SearchProof[] = [];
   for (const { turn, index } of selected) {
+    const searchRefs = storedSearchProofs(turn.provenance);
+    if (proofs.length + searchRefs.length > 60 || !await verifySearchProofs(db, authority, searchRefs)) continue;
     const paths = turnPaths(turn);
     if (new Set([...authorizedPaths, ...paths]).size > 120) continue;
     const resolved = await Promise.all(paths.map((path) => {
@@ -129,14 +141,15 @@ export async function conversationContext(db: DB, authority: Authority, newest: 
       historyBudget -= tokens;
       authorized.push({ index, prompt, answer });
     }
+    proofs.push(...searchRefs);
     paths.forEach((path) => authorizedPaths.add(path));
     for (const record of resolved) {
       if (record?.id && stable.size < 12 && !stable.has(record.href)) stable.set(record.href, record);
     }
     if (observations.length < 4) {
       for (const entry of objects(turn.provenance).slice(0, 4 - observations.length)) {
-        if (!entry.query) continue;
-        const observation = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "sources" && key !== "rowKeys"));
+        if (!entry.query && !entry.search) continue;
+        const observation = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "sources" && key !== "rowKeys" && key !== "searchRefs"));
         if (estimateTextTokens(JSON.stringify(observation)) < 420) observations.push(observation);
       }
     }
@@ -144,7 +157,7 @@ export async function conversationContext(db: DB, authority: Authority, newest: 
   const history = authorized.sort((a, b) => b.index - a.index).flatMap(({ prompt, answer }) => [
     { role: "user" as const, content: prompt }, { role: "assistant" as const, content: answer },
   ]);
-  return { history, records: [...stable.values()], observations, paths: [...authorizedPaths], omitted: newest.length - history.length / 2 };
+  return { history, records: [...stable.values()], observations, proofs, paths: [...authorizedPaths], omitted: newest.length - history.length / 2 };
 }
 
 

@@ -733,3 +733,60 @@ test("conversation HTTP routes isolate active streams, page records and model pr
     await db.$disconnect();
   }
 });
+
+test("search index HTTP management and streamed retrieval require owner access and cite current scoped content", {
+  skip: process.env.RUN_ASSISTANT_STREAM_HTTP_TEST !== "1",
+  timeout: 180_000,
+}, async () => {
+  assertAssistantTestDatabase();
+  const { PrismaClient } = await import("../src/generated/prisma/index.js");
+  const db = new PrismaClient();
+  const fixture = await assistantFixture(db);
+  const owner = await fixture.createActor({ owner: true });
+  const member = await fixture.createActor();
+  const task = await db.todo.create({ data: { userId: owner.id, title: "Synthetic file export procedure",
+    description: "# Export\n\nExport fixture records manually." } });
+  const key = randomUUID();
+  const base = process.env.AUTH_TEST_URL || "http://localhost:3000";
+  function request(path, actor, body, stream = false) {
+    return fetch(base + "/api/assistant" + path, {
+      method: body ? "POST" : "GET",
+      headers: {
+        origin: base, cookie: "next-auth.session-token=" + actor.token,
+        ...(body && { "content-type": "application/json" }),
+        ...(stream && { accept: "application/x-ndjson" }),
+      },
+      signal: AbortSignal.timeout(40_000),
+      body: body && JSON.stringify(body),
+    });
+  }
+  try {
+    await db.assistantPolicy.update({ where: { id: 1 }, data: { pilotEnabled: true, paused: false, semanticEnabled: false } });
+    assert.equal((await request("/search-index", member)).status, 403);
+    assert.equal((await request("/search-index", member, { action: "index" })).status, 403);
+    const index = await request("/search-index", owner, { action: "index", sourceTypes: ["task"], sourceId: task.id });
+    assert.equal(index.status, 200);
+    assert.equal((await index.json()).indexed, 1);
+    const status = await request("/search-index", owner);
+    assert.equal((await status.json()).semanticEnabled, false);
+    const streamed = await request("/live?debug=1", owner, { message: "Find the synthetic file export procedure.", key }, true);
+    const events = (await streamed.text()).trim().split("\n").map(JSON.parse);
+    assert.equal(events.at(-1).result.status, "SUCCEEDED", JSON.stringify(events));
+    assert.equal(events.at(-1).result.sources[0].readOnly, true);
+    assert.equal(events.at(-1).result.sources[0].href, "/todos/" + task.id);
+    const captures = await (await request("/live?debug=1&key=" + key, owner)).json();
+    assert.ok(captures.rounds.some(({ request }) => request?.includes("[search excerpt omitted]")));
+    await db.todo.update({ where: { id: task.id }, data: { archivedAt: new Date() } });
+    const replay = await (await request("/live/" + key, owner)).json();
+    assert.equal(replay.sources, undefined);
+    const scoped = await request("/search-index", owner, {
+      action: "search", search: { query: "Synthetic file export procedure", sourceTypes: ["task"], sourceId: task.id },
+    });
+    assert.deepEqual((await scoped.json()).records, []);
+  } finally {
+    await db.assistantRequest.deleteMany({ where: { userId: owner.id, requestKey: key } });
+    await db.todo.delete({ where: { id: task.id } });
+    await fixture.cleanup();
+    await db.$disconnect();
+  }
+});

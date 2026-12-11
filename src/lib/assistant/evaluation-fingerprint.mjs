@@ -8,6 +8,12 @@ export function assistantEvaluationFingerprint(root = process.cwd()) {
     "src/lib/ai/provider.ts",
     "src/lib/ai/context-budget.ts",
     "src/lib/assistant/live.ts",
+    "src/lib/assistant/search/chunks.ts",
+    "src/lib/assistant/search/sources.ts",
+    "src/lib/assistant/search/indexing.ts",
+    "src/lib/assistant/search/retrieval.ts",
+    "src/lib/assistant/search/embeddings.ts",
+    "prisma/migrations/20261212120000_assistant_search/migration.sql",
     "src/lib/assistant/model-profiles.ts",
     "src/lib/assistant/conversations.ts",
     "src/lib/assistant/conversation-context.ts",
@@ -93,5 +99,10 @@ export function assistantEvaluationFingerprint(root = process.cwd()) {
   hash.update(lock.packages["node_modules/date-holidays"].version);
   hash.update(lock.packages["node_modules/markdown-it"].version);
   hash.update(JSON.stringify([...new Set((process.env.ASSISTANT_MODEL_PROFILES ?? "").split(",").map((id) => id.trim()).filter(Boolean))].sort()));
+  hash.update(JSON.stringify({
+    search: process.env.ASSISTANT_SEARCH_ENABLED !== "false",
+    semantic: process.env.ASSISTANT_SEMANTIC_ENABLED === "true",
+    embeddingSources: [...new Set((process.env.ASSISTANT_EMBEDDING_SOURCES ?? "").split(",").map((source) => source.trim()).filter(Boolean))].sort(),
+  }));
   return hash.digest("hex");
 }

@@ -12,6 +12,7 @@ import type {
   AssistantSettings,
   AssistantUsage,
 } from "@/lib/assistant/contracts";
+import AssistantSearchSettings from "./AssistantSearchSettings";
 import AssistantUsageSummary from "./AssistantUsageSummary";
 import { assistantFetch } from "./client";
 
@@ -227,6 +228,7 @@ export default function AssistantSettingsPanel({
       ) : (
         !error && <p role="status">Loading Assistant settings…</p>
       )}
+      <AssistantSearchSettings />
       {usage && <AssistantUsageSummary usage={usage} />}
       {liveReservations.length > 0 && (
         <section className="card space-y-3">

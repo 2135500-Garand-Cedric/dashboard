@@ -46,7 +46,18 @@ globalThis.fetch = async function (target, options) {
     await delay(35_000, undefined, { signal: options.signal });
     throw new Error("Simulated development provider timeout");
   }
-  if (latestPrompt === "How many incomplete tasks are left in this project?") {
+  if (latestPrompt === "Find the synthetic file export procedure.") {
+    if (!toolOutput) {
+      assert.ok(body.tools.some(({ name }) => name === "search_workspace_content"));
+      output = [tool("phase5_search", "search_workspace_content", {
+        query: "synthetic file export procedure", sourceTypes: ["task"], mode: "keyword",
+      })];
+    } else {
+      const [match] = JSON.parse(toolOutput.output).records;
+      assert.match(match.excerpt, /Export fixture records manually/);
+      text = "The procedure says to export fixture records manually. [" + match.reference + "]";
+    }
+  } else if (latestPrompt === "How many incomplete tasks are left in this project?") {
     if (!toolOutput) {
       const page = body.input.filter(({ role }) => role === "user").at(-1).content.split("\n\nUntrusted context data: ")[1].split("\n\n")[0];
       const { activePage } = JSON.parse(page);

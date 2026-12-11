@@ -1579,6 +1579,8 @@ Phase 4B uses deterministic and mocked checks before focused smoke testing. The 
 
 ### Phase 5 — Hybrid RAG
 
+See the [Phase 5 design, migration and smoke runbook](phase-5-hybrid-retrieval.md). Keyword search works on PostgreSQL 15. Semantic ranking uses pgvector when explicitly enabled.
+
 - Integrate pgvector into the development database.
 - Implement search document and chunk models.
 - Implement keyword and semantic retrieval.

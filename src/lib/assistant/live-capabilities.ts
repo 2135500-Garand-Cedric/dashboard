@@ -7,6 +7,7 @@ import { knowledgeActionTools } from "./knowledge-proposals";
 import { knowledgeSearchTool } from "./knowledge-sources";
 import { assistantReadTools, type AssistantReadAuthority, type AssistantReadSource } from "./read-tools";
 import { structuredReadTools } from "./retrieval/structured-tools";
+import { searchTool } from "./search/retrieval";
 import { assistantTaskFileTools } from "./task-files";
 
 export const discoveryTool = "discover_capabilities";
@@ -21,6 +22,7 @@ const family = {
   dates: "Individual task deadline and follow-up proposals",
   files: "Task file cards and user-confirmed upload",
   knowledge: "Knowledge lookup and editor drafts",
+  content: "Search authorized procedures, descriptions and notes",
 } as const;
 type Family = keyof typeof family;
 
@@ -29,7 +31,7 @@ export function liveCapabilities(
   authority: AssistantReadAuthority,
   sources: readonly AssistantReadSource[],
   planAuthority: PlanAuthority,
-  options: { message: string; drafting: boolean; readOnly: boolean; filesRequested: boolean; attachFile?: boolean; scopedTasks: boolean; contextModule?: AssistantReadSource },
+  options: { message: string; drafting: boolean; readOnly: boolean; filesRequested: boolean; attachFile?: boolean; scopedTasks: boolean; contextModule?: AssistantReadSource; workspaceSearch?: boolean },
 ) {
   const catalog = new Map<Family, ProviderTool[]>();
   function add(group: Family, tools: ProviderTool[]) {
@@ -49,7 +51,12 @@ export function liveCapabilities(
     add("files", assistantTaskFileTools(authority).filter(({ name }) => !options.readOnly || name === "show_task_files"));
   }
 
+  const contentIntent = /\b(?:knowledge|procedure|documentation|troubleshoot\w*|instructions?|manual|notepad|notes?|descriptions?|documented|article|excerpt|error code|procédure|dépannage|article)\b/i.test(options.message);
+  const mixed = /\b(?:find|search|research|compare|relevant|related|sources|summarize)\b/i.test(options.message);
+  if (options.workspaceSearch && !options.drafting && !options.attachFile && (contentIntent || (!options.scopedTasks && mixed)))
+    add("content", searchTool(authority));
   const active = new Set(catalog.keys());
+  if (!contentIntent) active.delete("content");
   if (options.readOnly && !options.filesRequested) active.delete("files");
   const availability = options.readOnly && /\b(?:availab(?:le|ility)|free (?:calendar )?(?:window|slot|time)|no calendar commitments)\b/i.test(options.message);
   const contextualDeadline = options.readOnly && options.contextModule === "tasks" && /\b(?:its|this task|it)\b/i.test(options.message) &&
@@ -62,6 +69,7 @@ export function liveCapabilities(
     active.delete("records");
     active.delete("structured");
     active.delete("calendar");
+    if (!contentIntent) catalog.delete("content");
   } else if (options.scopedTasks) {
     active.delete("calendar");
   }
@@ -85,7 +93,7 @@ export function liveCapabilities(
     if (!options.filesRequested && !options.attachFile) active.delete("files");
   }
   const authorized = [...catalog.keys()];
-  const reason = options.drafting ? "knowledge" : availability ? "domain-context" : contextualDeadline ? "contextual-task" : dependent ? "dependent-action"
+  const reason = options.drafting ? "knowledge" : availability ? "domain-context" : contextualDeadline ? "contextual-task" : contentIntent && catalog.has("content") ? "workspace-content" : dependent ? "dependent-action"
     : existingDeadline ? "task-deadline" : options.readOnly ? "read-only" : "authorized-all";
   function tools() {
     const offered = [...catalog].flatMap(([key, members]) => active.has(key) ? members : []);

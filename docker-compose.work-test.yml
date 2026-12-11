@@ -2,7 +2,7 @@
 # Uses the existing development image; no seed and no automatic migration.
 services:
   work-db:
-    image: postgres:15
+    image: ${WORK_TEST_POSTGRES_IMAGE:-postgres:15}
     environment:
       POSTGRES_USER: work_test
       POSTGRES_PASSWORD: work_test_local_only

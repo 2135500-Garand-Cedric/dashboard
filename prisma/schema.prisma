@@ -53,6 +53,7 @@ model User {
   notepadNotes NotepadNote[]
   assistantRequests AssistantRequest[]
   assistantConversations AssistantConversation[]
+  assistantSearchDocuments AssistantSearchDocument[]
   activityTypes ActivityType[]
   knowledgeTags KnowledgeTag[]
   calendarHolidays CalendarHoliday[]
@@ -1738,6 +1739,7 @@ model AssistantPolicy {
   monthlyUserUsd    Decimal @default(1) @db.Decimal(17, 9)
   maxRequestUsd     Decimal @default(0.10) @db.Decimal(17, 9)
   approvalMode      String  @default("STRICT") @db.VarChar(12)
+  semanticEnabled   Boolean @default(false)
 }
 
 model AssistantConversation {
@@ -1898,4 +1900,44 @@ model AssistantActionPlan {
 
   @@unique([userId, requestId])
   @@index([userId, createdAt])
+}
+
+model AssistantSearchDocument {
+  userId            Int
+  user              User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceType        String @db.VarChar(24)
+  sourceId          Int
+  generation        Int @default(1)
+  indexedGeneration Int @default(0)
+  title             String @default("")
+  taskId            Int?
+  projectId         Int?
+  indexedAt         DateTime? @db.Timestamptz(3)
+  changedAt         DateTime @default(now()) @db.Timestamptz(3)
+  retryAt           DateTime @default(now()) @db.Timestamptz(3)
+  failures          Int @default(0)
+  available         Boolean @default(false)
+  clipped           Boolean @default(false)
+  chunks            AssistantSearchChunk[]
+
+  @@id([userId, sourceType, sourceId])
+  @@index([userId, retryAt])
+  @@index([userId, projectId])
+  @@index([userId, taskId])
+}
+
+model AssistantSearchChunk {
+  userId          Int
+  sourceType      String @db.VarChar(24)
+  sourceId        Int
+  position        Int
+  document        AssistantSearchDocument @relation(fields: [userId, sourceType, sourceId], references: [userId, sourceType, sourceId], onDelete: Cascade)
+  heading         String
+  body            String
+  terms           String
+  contentHash     String @db.Char(64)
+  embeddingConfig String? @db.VarChar(64)
+  embedding       Float[] @default([]) @db.Real
+
+  @@id([userId, sourceType, sourceId, position])
 }

@@ -30,6 +30,7 @@ export type KnowledgeSourceView = {
 };
 
 export type AssistantDebugRound = {
+  workspaceSearch?: { mode: string; keywordCandidates: number; semanticCandidates: number; elapsedMs: number; excerpts: number };
   conversationContext?: { turns: number; records: number; observations: number; supportingTokens: number; pageModule?: string };
   catalog?: { tools: string[]; reason: string; authorizedFamilies?: string[]; added?: string[]; removed?: string[] };
   timing?: { providerMs: number; remainingMs: number; firstTextMs?: number };

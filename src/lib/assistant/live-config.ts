@@ -1,4 +1,5 @@
 import "server-only";
+import { configuredEmbeddingProvider, searchEnabled } from "./search/embeddings";
 import { AccessError } from "@/lib/accounts/policy";
 import { createOpenAIProvider } from "@/lib/ai/openai";
 import type { AssistantReadSource } from "./read-tools";
@@ -65,6 +66,8 @@ export function configuredLiveChat() {
   if (!config.ready) throw new AccessError(config.message, 503);
   return {
     sources: config.sources,
+    workspaceSearch: searchEnabled(),
+    embeddingProvider: configuredEmbeddingProvider(),
     provider: createOpenAIProvider(process.env.OPENAI_API_KEY!.trim()),
   };
 }

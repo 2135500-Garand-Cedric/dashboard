@@ -53,7 +53,7 @@ There is no dedicated portfolio module in the app routes. General record deletio
 | 3 · Actions | Implemented. Grouped editable review, dependency-closed selection, atomic application, approval policies, action history, and guarded undo for eligible changes. Comprehensive manual review is prepared. |
 | 4A · Stabilization | Authorization-aware capability families and discovery, request-scoped evidence, response composition, and temporal and grouped-action reliability. Manual gate covers Tests 2–7B. |
 | 4B · Conversations and model profiles | Implemented with persistent turns, authorized page and record context, verified model profiles, model-specific metering and a comparison runner. See the [Phase 4B verification and smoke runbook](phase-4b-conversations.md). |
-| 5 · Hybrid retrieval | Stage PostgreSQL 15 pgvector compatibility in development. Add authorized keyword and vector retrieval, index status, and incremental source changes. Verify deletion, revoked access, and opt-in embedding. |
+| 5 · Hybrid retrieval | Local keyword index, optional pgvector ranking, authorized incremental source tracking and metered embedding batches. See the [Phase 5 runbook](phase-5-hybrid-retrieval.md). |
 | 6 · Broader module coverage | Extend the matrix with supported operations and regression tests, starting with finance, Japanese practice, Notepad, and existing document workflows. |
 | 7 · Interface | Complete conversations, progress, structured results, cancellation, and grouped proposal review. Render safe Markdown and streaming previews. Add clickable inline citations, collection-level source cards, and filtered source navigation through existing dashboard filters. |
 | 8 · Validation | Run unit, database, HTTP, and browser suites. Compare offline fixtures and prepare synthetic paid evaluations that require explicit approval and a spending cap. |
@@ -227,3 +227,8 @@ Migration `20261207190000_assistant_live_outcomes` adds one nullable request-lev
 - Page identity and historical records are resolved through current module and ownership checks. Historical query snapshots support continuity. Current facts and action targets still use the live read and approval paths.
 - Model selection and execution limits are independent. Reservations use the model's captured rates. The reviewed fingerprint includes the model registry and the opted-in profile set.
 - See the [Phase 4B runbook](phase-4b-conversations.md) for the verification results, local setup, focused smoke prompts and remaining acceptance work.
+
+
+## Phase 5 implementation
+
+The search index derives chunks from active owned Knowledge articles, Notepad notes, tasks, projects and work notes. Transactional source changes invalidate stale evidence before retrieval. Keyword search works without an extension. Optional pgvector ranking uses the same scoped candidates and shares the existing Assistant billing and review safeguards. See the [Phase 5 runbook](phase-5-hybrid-retrieval.md) for setup, offline measurements and paid evaluation prerequisites.

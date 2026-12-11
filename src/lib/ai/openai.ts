@@ -268,7 +268,13 @@ export function createOpenAIProvider(
         return { status: "failed", reason: "context-limit" };
       }
       if (input.onDebug) {
-        const wire = { ...body, stream: !!input.onTextDelta };
+        const searchIds = new Set(input.exchanges?.filter(({ name }) => name === "search_workspace_content").map(({ id }) => id));
+        const wire = { ...body, stream: !!input.onTextDelta,
+          ...(searchIds.size && Array.isArray(body.input) && { input: body.input.map((item) =>
+            "type" in item && item.type === "function_call_output" && typeof item.call_id === "string" && searchIds.has(item.call_id)
+              ? { ...item, output: "[search excerpt omitted]" } : item,
+          ) }),
+        };
         input.onDebug({
           request: JSON.stringify(wire, (key, value) => key === "encrypted_content" ? "[redacted]" : value, 2),
           admission,

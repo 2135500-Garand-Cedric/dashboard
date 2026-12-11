@@ -423,6 +423,7 @@ export function reconcileLiveReservation(actor: Actor, body: unknown) {
         id: attempt.requestId,
         userId: actor.id,
         liveStatus: { in: ["UNKNOWN", "PENDING"] },
+        ...(attempt.rateVersion.startsWith("embedding-") && { feature: "search-index" }),
       },
       data: { liveStatus: "RECONCILED" },
     });
