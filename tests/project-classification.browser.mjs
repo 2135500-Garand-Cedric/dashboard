@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -53,7 +54,6 @@ test(
       page = await context.newPage();
       page.setDefaultTimeout(20000);
       page.on("pageerror", (error) => errors.push(error.message));
-      page.on("dialog", (dialog) => dialog.accept());
       for (const viewport of [
         { width: 1440, height: 1000 },
         { width: 390, height: 844 },
@@ -62,6 +62,15 @@ test(
         const name = `${prefix} ${viewport.width}`;
         await page.goto(base + "/projects/new");
         const form = page.getByRole("form", { name: "Project editor", exact: true });
+        await form.getByLabel("Project name", { exact: true }).fill(name);
+        const back = page.getByRole("link", { name: "← Back", exact: true });
+        await back.click();
+        await chooseSnackbar(page, "Cancel");
+        assert.equal(await form.getByLabel("Project name", { exact: true }).inputValue(), name);
+        await back.click();
+        await chooseSnackbar(page, "Discard");
+        await form.waitFor({ state: "hidden" });
+        await page.goto(base + "/projects/new");
         await form.getByLabel("Project name", { exact: true }).fill(name);
         assert.equal(await form.getByLabel("Project context", { exact: true }).count(), 0);
         await form.getByLabel("Project activity type", { exact: true }).selectOption(String(a.id));
@@ -81,7 +90,10 @@ test(
         const header = page.locator("header").filter({ has: page.getByRole("heading", { name, exact: true }) });
         await header.getByText(/Nov 16, 2026.*Dec 4, 2026/).waitFor();
         assert.ok(await page.getByRole("button", { name: "Tasks", exact: true }).isVisible());
-        const stage = project.stages.find((row) => row.name === "Implementation");
+        assert.deepEqual(project.stages, []);
+        const staged = await write(`/api/projects/${project.id}/stages`, { name: "Implementation", position: 0 }, project.revision);
+        const stage = staged.stages[0];
+        await page.reload();
         const work = page.getByRole("region", { name: "Work list", exact: true });
         await work.locator("summary").filter({ hasText: "Implementation" }).click();
         await work.getByRole("link", { name: "Add task to Implementation", exact: true }).click();
@@ -100,7 +112,13 @@ test(
           0,
         );
         await taskForm.getByLabel("Title", { exact: true }).fill(`${name} task`);
-        await taskForm.getByLabel("Task deadline", { exact: true }).fill("2027-01-08");
+        await taskForm.getByRole("button", { name: /Same as project deadline/ }).click();
+        const deadline = taskForm.getByLabel("Task deadline", { exact: true });
+        const sameDeadline = taskForm.getByRole("button", { name: /Same as project deadline/ });
+        assert.equal(await deadline.inputValue(), "2026-12-04");
+        await sameDeadline.waitFor({ state: "hidden" });
+        await deadline.fill("2027-01-08");
+        await sameDeadline.waitFor({ state: "visible" });
         if (viewport.width === 390) await taskType.selectOption(String(b.id));
         const [saved] = await Promise.all([
           page.waitForResponse(
@@ -115,8 +133,6 @@ test(
         assert.equal(task.stageId, stage.id);
         assert.equal(Object.hasOwn(task, "company"), false);
         assert.equal(Object.hasOwn(task, "course"), false);
-        await page.waitForURL(`${base}/projects/${project.id}`);
-        await page.locator(`[data-open-task="${task.id}"]`).first().click();
         await page.waitForURL((url) => url.pathname === `/todos/${task.id}`);
         const details = page.locator(".task-details");
         await details.locator('summary[aria-label="Task actions"]').click();

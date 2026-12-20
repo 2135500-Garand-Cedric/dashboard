@@ -240,8 +240,8 @@ export function TaskActionDialogs({ actions }: { actions: TaskActions }) {
     () => !!handle.current?.isDirty(),
     () => handle.current?.discard(),
   );
-  const close = () => {
-    if (handle.current?.isBusy() || !leave()) return;
+  const close = async () => {
+    if (handle.current?.isBusy() || !(await leave())) return;
     actions.setEditing(undefined);
     setEditor(idle);
   };

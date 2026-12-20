@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -140,10 +141,10 @@ test(
       }
       await page.reload();
       await page.getByRole("heading", { name: "Coming of Age Day", exact: true }).waitFor();
-      page.once("dialog", (dialog) => dialog.accept());
       await page
         .getByRole("button", { name: "Remove Coming of Age Day, National", exact: true })
         .click();
+      await chooseSnackbar(page, "Remove");
       await page
         .getByRole("heading", { name: "Coming of Age Day", exact: true })
         .waitFor({ state: "hidden" });

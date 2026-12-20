@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createRequire } from "node:module";
@@ -349,13 +350,13 @@ test(
         await dialog.waitFor();
         await input.fill("person");
         await dialog.getByRole("link", { name: /Person result/ }).waitFor();
-        page.once("dialog", (native) => native.dismiss());
         await input.press("Enter");
+        await chooseSnackbar(page, "Cancel");
         assert.ok(page.url().endsWith("/todos/new"));
         assert.equal(await dialog.isVisible(), true);
         assert.equal(await title.inputValue(), "Unsaved search test");
-        page.once("dialog", (native) => native.accept());
         await input.press("Enter");
+        await chooseSnackbar(page, "Discard");
         await page.waitForURL(`${base}/settings/people?person=9001`);
         await dialog.waitFor({ state: "hidden" });
         await page.locator('#person-9001[data-focused="true"]').waitFor();

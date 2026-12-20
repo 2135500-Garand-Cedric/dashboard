@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { occurrenceDates, seriesTiming, snapshotTemplate } from "../src/lib/recurrence/rules.mjs";
+import { nextOccurrenceDates, occurrenceDates, seriesTiming, snapshotTemplate } from "../src/lib/recurrence/rules.mjs";
 
 test("weekly schedules retain the original weekday and inclusive end date", () => {
   assert.deepEqual(occurrenceDates("2026-11-18", "WEEKLY", "2026-11-19", "2026-12-09"), [
@@ -116,4 +116,10 @@ test("four-date lookahead supports yearly and leap-day schedules", async () => {
     "2026-07-31",
     "2026-08-31",
   ]);
+});
+
+test("biweekly dates and lookahead stay anchored across New Year", () => {
+  const expected = ["2027-01-01", "2027-01-15", "2027-01-29"];
+  assert.deepEqual(occurrenceDates("2026-12-18", "BIWEEKLY", "2026-12-25", "2027-01-29"), expected);
+  assert.deepEqual(nextOccurrenceDates("2026-12-18", "BIWEEKLY", "2026-12-25", 3), expected);
 });

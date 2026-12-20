@@ -54,3 +54,9 @@ backups/
 
 # Local Assistant evaluation artifact
 assistant-evaluation.json
+
+# Local documents and troubleshooting samples
+debug-files/
+
+# Generated PDF.js image decoders
+/public/pdfjs/

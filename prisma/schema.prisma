@@ -25,7 +25,24 @@ enum ActivityVocabStatus {
   PERFECT
 }
 
+model FinanceNewsletter {
+  id Int @id @default(autoincrement())
+  userId Int
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title String @db.VarChar(200)
+  issueDate String @db.VarChar(10)
+  originalName String @db.VarChar(200)
+  byteSize Int
+  contentHash String @db.VarChar(64)
+  storageKey String @unique
+  createdAt DateTime @default(now())
+
+  @@unique([userId, contentHash])
+  @@index([userId, issueDate, id])
+}
+
 model User {
+  newsletters FinanceNewsletter[]
   id        Int       @id @default(autoincrement())
   email     String?   @unique
   auditStartedAt DateTime @default(now()) @db.Timestamptz(3)
@@ -267,7 +284,19 @@ model Subtask {
   createdAt DateTime @default(now())
 }
 
+model EventFile {
+  id Int @id @default(autoincrement())
+  eventId Int
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name String @db.VarChar(200)
+  mimeType String
+  content Bytes
+  contentHash String @db.VarChar(64)
+  @@unique([eventId, contentHash])
+}
+
 model Event {
+  files EventFile[]
   recurrenceException Boolean @default(false)
   recurrenceId Int?
   recurrenceDate String? @db.VarChar(10)

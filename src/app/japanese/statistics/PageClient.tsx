@@ -244,9 +244,9 @@ function LastPracticedChart({
 
 export default function JapaneseStatisticsPage() {
   const [period, setPeriod] = useState<StatisticsPeriod>("month");
-  const [storedData, setData] = useState<JapaneseStatisticsView | null>(null);
+  const [storedData, setData] = useState<Record<StatisticsPeriod, JapaneseStatisticsView> | null>(null);
   const [activityFilter, setActivityFilter] = useState("all");
-  const data = storedData?.period === period ? storedData : null;
+  const data = storedData?.[period] ?? null;
   const formatDate = period === "year" ? monthLabel : shortDate;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -255,7 +255,7 @@ export default function JapaneseStatisticsPage() {
       setLoading(true);
       setError("");
       try {
-        const response = await fetch(`/api/japanese-practice/statistics?period=${period}`, {
+        const response = await fetch("/api/japanese-practice/statistics?period=both", {
           cache: "no-store",
           signal,
         });
@@ -268,7 +268,7 @@ export default function JapaneseStatisticsPage() {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [period],
+    [],
   );
   useEffect(() => {
     const controller = new AbortController();
@@ -424,6 +424,24 @@ export default function JapaneseStatisticsPage() {
               activityFilter={activityFilter}
               onActivityChange={setActivityFilter}
             />
+            <section className="card xl:col-span-2 min-w-0">
+              <h2 className="text-lg font-semibold">Current vocabulary average by activity</h2>
+              <div className="mt-5 space-y-4">
+                {data.lastPracticed.activities.map(({ id, activity, total, average }, index) => (
+                  <div key={id}>
+                    <div className="mb-1 flex justify-between gap-3 text-sm">
+                      <span>{activity} · {total.toLocaleString()} items</span>
+                      <strong className="tabular-nums">{average === null ? "—" : average.toFixed(2) + "%"}</strong>
+                    </div>
+                    <div className="h-3 overflow-hidden rounded-full bg-foreground/10">
+                      <div className="h-full rounded-full" style={{
+                        width: `${average ?? 0}%`, background: categoryColors[index % categoryColors.length],
+                      }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
             <section className="card xl:col-span-2 min-w-0">
               <h2 className="text-lg font-semibold mb-6">Vocabulary by category</h2>
               {data.categories.length ? (

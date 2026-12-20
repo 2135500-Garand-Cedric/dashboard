@@ -71,10 +71,13 @@ function TaskForm() {
   const leave = useWorkDraftGuard(
     () => !clean.current && JSON.stringify(draft) !== JSON.stringify(initial),
   );
+  const projectDeadline = projectDetails?.id === Number(draft.project)
+    ? projectDetails.targetDate
+    : null;
   const returnTo = taskReturn(params.get("returnTo"));
   const back = useDashboardBack(returnTo);
-  function cancel() {
-    if (leave()) {
+  async function cancel() {
+    if (await leave()) {
       clean.current = true;
       setDraft(initial);
       back();
@@ -210,7 +213,7 @@ function TaskForm() {
             clean.current = true;
             setDraft(initial);
             showMessage(`${row.reference} created.`);
-            router.push(returnTo);
+            router.replace(`/todos/${row.id}?returnTo=${encodeURIComponent(returnTo)}`);
           } catch (error) {
             setError(
               error instanceof Error ? error.message : "Unable to create task.",
@@ -382,6 +385,16 @@ function TaskForm() {
             className={input}
           />
         </label>
+        {projectDeadline && draft.firstDeadline !== projectDeadline && (
+          <button
+            type="button"
+            className="text-sm text-accent underline"
+            disabled={busy}
+            onClick={() => field("firstDeadline", projectDeadline)}
+          >
+            Same as project deadline ({projectDeadline})
+          </button>
+        )}
         <RepeatFields
           frequency={draft.frequency}
           until={draft.until}

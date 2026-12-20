@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -43,6 +44,7 @@ async function request<T>(
   return result;
 }
 export default function BirthdaySettings() {
+  const { confirmAction } = useSnackbar();
   const [items, setItems] = useState<Birthday[] | null>(null);
   const [open, setOpen] = useState(false),
     [editing, setEditing] = useState<number | null>(null);
@@ -106,9 +108,7 @@ export default function BirthdaySettings() {
   async function remove(item: Birthday) {
     if (
       lock.current ||
-      !window.confirm(
-        `Remove ${item.name}’s birthday? Linked tasks will be kept.`,
-      )
+      !(await confirmAction("Remove", `Remove ${item.name}’s birthday? Linked tasks will be kept.`))
     )
       return;
     lock.current = true;

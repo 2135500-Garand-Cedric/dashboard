@@ -12,13 +12,17 @@ import {
   useState,
 } from "react";
 import { workRead, createWorkWriter } from "@/lib/work-management/client";
-import { templates, linkLabel } from "@/lib/knowledge/markdown";
+import { templates, linkLabel, safeHref } from "@/lib/knowledge/markdown";
 import { useWorkDraftGuard } from "@/components/work/useWorkDraftGuard";
 import { useSnackbar } from "@/context/SnackbarContext";
 import { useDateTime } from "@/context/SettingsContext";
 import TaskModal from "@/components/shared/TaskModal";
 import { FolderSelect } from "./Folders";
 import {
+  articleBlocks,
+  editorBlock,
+  nestBlock,
+  quotePrefix,
   formatInsertion,
   type FormatKind,
 } from "@/lib/knowledge/editor-format";
@@ -131,7 +135,7 @@ function Editor({
 }) {
   const params = useSearchParams(),
     router = useRouter(),
-    { showMessage } = useSnackbar();
+    { confirmAction, promptAction, showMessage } = useSnackbar();
   const returnTo = !existing
     ? dashboardReturn(params.get("returnTo"))
     : undefined;
@@ -256,7 +260,25 @@ function Editor({
     if (dirty) drafts.set(key, draft);
     else drafts.delete(key);
   }, [draft, dirty, key]);
-  function change(value: Partial<ArticleDraft>) {
+  type Edit = { body: string; start: number; end: number };
+  const undo = useRef<Edit[]>([]);
+  const redo = useRef<Edit[]>([]);
+  const lastTyping = useRef({ type: "", end: -1, time: 0 });
+
+  function change(value: Partial<ArticleDraft>, inputType = "", cursor = -1) {
+    if (value.body !== undefined && value.body !== draft.body) {
+      const { start, end } = selection.current;
+      const last = lastTyping.current;
+      const time = Date.now();
+      const continued = ["insertText", "insertCompositionText", "deleteContentBackward", "deleteContentForward"].includes(inputType)
+        && inputType === last.type && start === end && start === last.end && time - last.time < 750;
+      if (!continued) {
+        undo.current.push({ body: draft.body, start, end });
+        if (undo.current.length > 50) undo.current.shift();
+      }
+      redo.current = [];
+      lastTyping.current = { type: inputType, end: cursor, time };
+    }
     saved.current = false;
     setDraft((old) => ({ ...old, ...value }));
   }
@@ -265,14 +287,31 @@ function Editor({
     end: draft.body.length,
   });
   const pendingCaret = useRef<number | null>(null);
+  const pendingEnd = useRef<number | null>(null);
+  function restoreEdit(forward: boolean) {
+    const source = forward ? redo : undo;
+    const target = forward ? undo : redo;
+    const previous = source.current.pop();
+    if (!previous) return;
+    target.current.push({ body: draft.body, ...selection.current });
+    lastTyping.current.type = "";
+    pendingCaret.current = previous.start;
+    pendingEnd.current = previous.end;
+    saved.current = false;
+    setDraft(old => ({ ...old, body: previous.body }));
+  }
   const restoreCaret = useCallback(() => {
     const node = textarea.current,
       position = pendingCaret.current;
     if (!node || position === null) return;
     node.focus();
-    node.setSelectionRange(position, position);
-    selection.current = { start: position, end: position };
-    if (document.activeElement === node) pendingCaret.current = null;
+    const end = pendingEnd.current ?? position;
+    node.setSelectionRange(position, end);
+    selection.current = { start: position, end };
+    if (document.activeElement === node) {
+      pendingCaret.current = null;
+      pendingEnd.current = null;
+    }
   }, []);
   useLayoutEffect(restoreCaret, [restoreCaret, draft.body, mode]);
   // A native picker dialog closes in its passive effect. Retry only if its modal
@@ -294,15 +333,30 @@ function Editor({
       textarea.current?.selectionEnd ?? selection.current.end,
       draft.body.length,
     );
+    selection.current = { start, end };
     pendingCaret.current = start + caret;
     change({
       body: draft.body.slice(0, start) + value + draft.body.slice(end),
     });
     if (mode === "preview") setMode("write");
   }
+  function addBlock(block: typeof articleBlocks[number], example = false) {
+    const start = textarea.current?.selectionStart ?? selection.current.start;
+    const end = textarea.current?.selectionEnd ?? selection.current.end;
+    const snippet = editorBlock(block, draft.body, start, end, example);
+    insert(snippet.value, snippet.caret);
+  }
   function format(kind: FormatKind) {
     const start = textarea.current?.selectionStart ?? selection.current.start;
     const end = textarea.current?.selectionEnd ?? selection.current.end;
+    const prefix = quotePrefix(draft.body, start);
+    if (kind === "code" && prefix) {
+      const selected = draft.body.slice(start, end).split("\n" + prefix).join("\n");
+      const snippet = formatInsertion(kind, selected);
+      const nested = nestBlock(draft.body, start, end, snippet.value.slice(1, -1), snippet.caret - 1);
+      insert(nested.value, nested.caret);
+      return;
+    }
     const formatted = formatInsertion(kind, draft.body.slice(start, end));
     insert(formatted.value, formatted.caret);
   }
@@ -362,7 +416,7 @@ function Editor({
         if (next.error) setError(next.error);
         else {
           showMessage("Article saved.");
-          router.push(next.resultHref);
+          router.replace(next.resultHref);
         }
         return;
       }
@@ -393,7 +447,7 @@ function Editor({
       baseline.current = JSON.stringify(draft);
       drafts.delete(key);
       showMessage("Article saved.");
-      router.push(returnTo ?? `/knowledge/${result.id}`);
+      router.replace(returnTo ?? `/knowledge/${result.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to save article.");
     } finally {
@@ -682,6 +736,22 @@ function Editor({
             <button
               type="button"
               className={button}
+              onClick={async () => {
+                const href = (await promptAction("Enter a web address", "https://"))?.trim();
+                if (!href) return;
+                if (!/^https?:\/\//i.test(href) || !safeHref(href)) {
+                  showMessage("Enter a valid HTTP or HTTPS address.");
+                  return;
+                }
+                const selection = textarea.current?.value.slice(textarea.current.selectionStart, textarea.current.selectionEnd).trim();
+                insert(`[${linkLabel(selection || new URL(href).hostname)}](<${new URL(href).href}>)`);
+              }}
+            >
+              External link
+            </button>
+            <button
+              type="button"
+              className={button}
               onClick={() => format("code")}
             >
               Code
@@ -701,6 +771,48 @@ function Editor({
               Insert article link
             </button>
           </div>
+          <div role="group" aria-label="Quick insert Markdown blocks"
+            className="mb-3 flex flex-wrap items-center gap-2 border-t border-card-border pt-3">
+            {articleBlocks.map((block) => (
+              <button
+                key={block.kind}
+                type="button"
+                className={button}
+                title={block.kind === "CHECKLIST" ? "- [ ] " : `> [!${block.kind}]`}
+                onClick={() => addBlock(block)}
+              >
+                {block.label}
+              </button>
+            ))}
+          </div>
+          <details className="mb-4 rounded-lg border border-card-border px-3">
+            <summary className="cursor-pointer py-3 text-sm font-semibold">
+              Procedure blocks &amp; checklists · Examples
+            </summary>
+            <p className="mb-3 text-sm text-foreground/75">
+              Choose a block to insert an example or wrap selected text. Start each line with
+              {" "}<code>&gt;</code> inside a block. Leave a blank line before the next block.
+              Insert a block after an existing <code>&gt;</code> to nest it.
+              The Else block is optional. Answers and checkmarks reset when you reload.
+            </p>
+            <div className="mb-3 grid gap-2 md:grid-cols-2">
+              {articleBlocks.map((block) => (
+                <button
+                  key={block.kind}
+                  type="button"
+                  aria-label={`Insert ${block.label} example`}
+                  className="min-w-0 rounded-lg border border-card-border p-3 text-left hover:border-accent"
+                  onClick={(event) => {
+                    event.currentTarget.closest("details")?.removeAttribute("open");
+                    addBlock(block, true);
+                  }}
+                >
+                  <span className="text-sm font-semibold text-accent">{block.label}</span>
+                  <code className="mt-1 block whitespace-pre-wrap break-words text-xs leading-5">{block.example}</code>
+                </button>
+              ))}
+            </div>
+          </details>
           <div className={mode === "split" ? "grid gap-6 xl:grid-cols-2" : ""}>
             {mode !== "preview" && (
               <textarea
@@ -715,7 +827,32 @@ function Editor({
                 className={`${input} min-h-[55dvh] font-mono text-sm leading-7`}
                 maxLength={200000}
                 value={draft.body}
-                onChange={(event) => change({ body: event.target.value })}
+                aria-keyshortcuts="Control+Z Meta+Z Control+Shift+Z Meta+Shift+Z Control+Y"
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  const node = event.currentTarget;
+                  selection.current = { start: node.selectionStart, end: node.selectionEnd };
+                  if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+                  const key = event.key.toLowerCase();
+                  if (key !== "z" && key !== "y") return;
+                  event.preventDefault();
+                  restoreEdit(event.shiftKey || key === "y");
+                }}
+                onPaste={(event) => {
+                  const { selectionStart: start, selectionEnd: end } = event.currentTarget;
+                  const text = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+                  if (!quotePrefix(draft.body, start) ||
+                      !/^\s*(?:>\s*\[!(?:WARNING|TIP|SUCCESS|OPTIONAL|IF|ELSE)\]|- \[[ xX]\] )/i.test(text)) return;
+                  event.preventDefault();
+                  const value = text.replace(/^\n+|\n+$/g, "");
+                  const nested = nestBlock(draft.body, start, end, value, value.length);
+                  insert(nested.value, nested.caret);
+                }}
+                onChange={(event) => {
+                  const node = event.currentTarget;
+                  change({ body: node.value }, (event.nativeEvent as InputEvent).inputType, node.selectionStart);
+                  selection.current = { start: node.selectionStart, end: node.selectionEnd };
+                }}
               />
             )}
             {mode !== "write" && (
@@ -814,11 +951,9 @@ function Editor({
             <Markdown body={latest.body} />
             <button
               className={button}
-              onClick={() => {
+              onClick={async () => {
                 if (
-                  window.confirm(
-                    "Discard your draft and edit the latest saved version?",
-                  )
+                  (await confirmAction("Discard", "Discard your draft and edit the latest saved version?"))
                 ) {
                   saved.current = true;
                   drafts.delete(key);

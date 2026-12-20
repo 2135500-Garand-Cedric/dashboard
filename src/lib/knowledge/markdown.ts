@@ -2,7 +2,7 @@ import MarkdownIt from "markdown-it";
 import type { Token } from "markdown-it";
 
 // Parse into tokens, never inject rendered HTML. Both browser and server use this parser.
-export const markdown = new MarkdownIt({ html: false, linkify: false, breaks: true });
+export const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
 export function safeHref(value: string): string | null {
   if (/^\/(?!\/)[^\s\\]*$/.test(value) || /^#[^\s\\]*$/.test(value)) return value;
   try {

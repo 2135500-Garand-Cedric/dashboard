@@ -48,7 +48,7 @@ const TaskAttachments = forwardRef<
   },
   ref,
 ) {
-  const { showMessage } = useSnackbar();
+  const { confirmAction, showMessage } = useSnackbar();
   const cached = drafts.get(basePath),
     [file, setFile] = useState<File | null>(cached?.file ?? null),
     [replacement, setReplacement] = useState<WorkAttachment | null>(
@@ -192,8 +192,8 @@ const TaskAttachments = forwardRef<
         <button
           type="button"
           disabled={busy}
-          onClick={() => {
-            if (!file || window.confirm("Discard the selected file?")) {
+          onClick={async () => {
+            if (!file || (await confirmAction("Discard", "Discard the selected file?"))) {
               selectionTarget.current = null;
               library.current?.click();
             }
@@ -205,8 +205,8 @@ const TaskAttachments = forwardRef<
         <button
           type="button"
           disabled={busy}
-          onClick={() => {
-            if (!file || window.confirm("Discard the selected file?")) {
+          onClick={async () => {
+            if (!file || (await confirmAction("Discard", "Discard the selected file?"))) {
               selectionTarget.current = null;
               camera.current?.click();
             }
@@ -351,10 +351,10 @@ const TaskAttachments = forwardRef<
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => {
+                        onClick={async () => {
                           if (
                             !file ||
-                            window.confirm("Discard the selected file?")
+                            (await confirmAction("Discard", "Discard the selected file?"))
                           ) {
                             selectionTarget.current = item;
                             library.current?.click();
@@ -368,11 +368,12 @@ const TaskAttachments = forwardRef<
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => {
+                          onClick={async () => {
                             if (
-                              window.confirm(
+                              (await confirmAction(
+                                "Remove",
                                 "Remove this attachment? The original file will be deleted; its metadata and activity record will be kept.",
-                              )
+                              ))
                             )
                               void perform(async () => {
                                 const result = await writer<WorkAttachment>(

@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 /* eslint-disable @next/next/no-img-element -- Private originals are authenticated. */
 import { useRef, useState } from "react";
@@ -32,6 +33,7 @@ export default function ArticleFiles({
   id: number;
   onChanged: () => void;
 }) {
+  const { confirmAction } = useSnackbar();
   const [page, setPage] = useState(1),
     [file, setFile] = useState<File | null>(null),
     [replace, setReplace] = useState<Attachment | null>(null),
@@ -223,11 +225,12 @@ export default function ArticleFiles({
                         <button
                           className={`${button} text-rose-300`}
                           disabled={busy}
-                          onClick={() => {
+                          onClick={async () => {
                             if (
-                              window.confirm(
+                              (await confirmAction(
+                                "Remove",
                                 "Remove this file? Old article revisions will no longer be able to display it.",
-                              )
+                              ))
                             )
                               void run(
                                 () =>

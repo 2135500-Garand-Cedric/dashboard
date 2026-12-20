@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 import TaskModal from "@/components/shared/TaskModal";
 import {
@@ -58,6 +59,7 @@ export default forwardRef<
   { task, activityTypes, disabled, onStateChange, onChanged },
   ref,
 ) {
+  const { confirmAction } = useSnackbar();
   const read = useTaskRead();
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<{
@@ -200,9 +202,10 @@ export default forwardRef<
   }
   async function remove(kind: string, target: GraphTaskStub) {
     if (
-      !window.confirm(
+      !(await confirmAction(
+        "Remove",
         `Remove this ${kind === "children" ? "child" : kind} link? Neither task will be deleted.`,
-      )
+      ))
     )
       return;
     await perform(async () => {

@@ -41,7 +41,7 @@ test(
     let fixtureType;
     try {
       fixtureType = await db.activityType.create({
-        data: { name: prefix, color: "#3b82f6" },
+        data: { userId: 1, name: prefix, color: "#3b82f6" },
       });
       await db.todo.createMany({
         data: Array.from({ length: 1000 }, (_, index) => ({
@@ -98,7 +98,8 @@ test(
                 page: "2147483647",
               }),
             );
-            assert.equal(first.total, 800);
+            // The task list includes completed, unarchived tasks. Planning excludes them.
+            assert.equal(first.total, 1000);
             assert.equal(first.items.length, 30);
             assert.equal(second.items.length, 30);
             assert.equal(
@@ -106,8 +107,8 @@ test(
                 .size,
               60,
             );
-            assert.equal(last.page, 27);
-            assert.equal(last.items.length, 20);
+            assert.equal(last.page, 34);
+            assert.equal(last.items.length, 10);
             assert.ok(Buffer.byteLength(JSON.stringify(first)) < 256 * 1024);
           }
           const planning = await api.myWork.myWork(
@@ -231,13 +232,10 @@ test(
       await t.test(
         "competing project moves never split membership or copy the task",
         async () => {
-          for (const suffix of ["A", "B"])
-            projects.push(
-              await api.projects.createProject(
-                { name: `${prefix} ${suffix}` },
-                command(),
-              ),
-            );
+          for (const suffix of ["A", "B"]) {
+            const project = await api.projects.createProject({ name: `${prefix} ${suffix}` }, command());
+            projects.push(await api.projects.projectStageCommand(project.id, { name: "Test", position: 0 }, command(project)));
+          }
           const row = await api.server.getTodo(root.id);
           const results = await Promise.allSettled(
             projects.map((project) =>
@@ -309,7 +307,13 @@ test(
         if (fixtureType)
           await tx.activityType.delete({ where: { id: fixtureType.id } });
       });
-      assertOriginalRows(original, await captureInventory(db));
+      const after = await captureInventory(db);
+      // Successful commands leave permanent audit entries. Compare all original rows
+      // and exclude only audit events belonging to this test's command keys.
+      after.tables.AuditEvent.rows = after.tables.AuditEvent.rows.filter(
+        (raw) => !keys.includes(JSON.parse(raw).operationKey),
+      );
+      assertOriginalRows(original, after);
       await db.$disconnect();
     }
   },

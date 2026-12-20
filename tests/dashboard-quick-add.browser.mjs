@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createRequire } from "node:module";
@@ -150,12 +151,12 @@ test(
             .click();
         }
         async function checkExit(action, field) {
-          page.once("dialog", (dialog) => dialog.dismiss());
           await action.click();
+          await chooseSnackbar(page, "Cancel");
           await field.waitFor();
           assert.ok(await field.inputValue(), "Stay preserves the draft");
-          page.once("dialog", (dialog) => dialog.accept());
           await action.click();
+          await chooseSnackbar(page, "Discard");
           await home();
         }
         await page.goto(base);
@@ -205,8 +206,8 @@ test(
         await choose("New event");
         const modal = page.getByRole("dialog", { name: "New event or work session", exact: true });
         await modal.getByLabel("Event title", { exact: true }).fill("Quick event");
-        page.once("dialog", (dialog) => dialog.dismiss());
         await page.keyboard.press("Escape");
+        await chooseSnackbar(page, "Cancel");
         assert.equal(await modal.isVisible(), true);
         await modal.getByLabel("Event timing", { exact: true }).selectOption("TIMED");
         await modal.getByLabel("Start date and time", { exact: true }).fill("2028-01-02T10:00");
