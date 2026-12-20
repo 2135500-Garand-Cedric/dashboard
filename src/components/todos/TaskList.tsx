@@ -247,7 +247,7 @@ export default function TaskList({
       ? [...namedGroups.values()]
       : grouping === "stage"
         ? [
-            ...stages.map((stage) => ({
+            ...stages.filter((stage) => stage.active).map((stage) => ({
               key: String(stage.id),
               label: stage.name,
               stage,
@@ -316,11 +316,6 @@ export default function TaskList({
                     </span>
                   )}
                   {label}
-                  {stage && !stage.active && (
-                    <span className="ml-2 text-xs font-normal text-foreground/65">
-                      Inactive
-                    </span>
-                  )}
                   <span className="ml-2 text-xs font-normal text-foreground/65">
                     {progress
                       ? `${progress.completed}/${progress.total}`

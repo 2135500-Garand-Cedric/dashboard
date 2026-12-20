@@ -10,6 +10,7 @@ import {
 import { useNotepad, type Note } from "@/context/NotepadContext";
 import { useSnackbar } from "@/context/SnackbarContext";
 import { useDateTime } from "@/context/SettingsContext";
+import { focusNoteEnd } from "@/components/shared/focusNoteEnd";
 import TaskModal from "@/components/shared/TaskModal";
 import { useCapability } from "@/context/AccessContext";
 
@@ -250,7 +251,7 @@ export default function Notepad({ pinnedNoteId }: { pinnedNoteId?: number }) {
     return (
       <article
         key={note.id}
-        className={`${card} flex flex-col gap-4 self-start`}
+        className={`${card} flex flex-col gap-4 self-start min-w-0 ${editing || isExpanded ? "col-span-full" : ""}`}
         aria-label={`Note ${note.id}`}
       >
         <div className="flex items-center gap-2 text-xs text-foreground/60">
@@ -268,16 +269,26 @@ export default function Notepad({ pinnedNoteId }: { pinnedNoteId?: number }) {
               Edit note
             </label>
             <textarea
+              ref={focusNoteEnd}
               id={`note-${note.id}`}
-              className={`${field} min-h-48 resize-y`}
+              className={`${field} h-[50dvh] min-h-64 resize-y leading-7`}
               value={edit.body}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                  event.preventDefault();
+                  if (!busy && edit.body.trim() && canUpdate) void saveEdit();
+                }
+              }}
               maxLength={10000}
               disabled={busy}
               onChange={(event) =>
                 setEdit({ ...edit, body: event.target.value })
               }
             />
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-auto text-xs tabular-nums text-foreground/60">
+                {edit.body.length.toLocaleString()} / 10,000 characters
+              </span>
               {canUpdate && (
                 <button
                   className={primary}
@@ -300,7 +311,7 @@ export default function Notepad({ pinnedNoteId }: { pinnedNoteId?: number }) {
           </>
         ) : (
           <>
-            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+            <p className="max-w-[80ch] whitespace-pre-wrap break-words leading-7 [overflow-wrap:anywhere]">
               {isExpanded ? note.body : preview}
               {!isExpanded && canExpand ? "…" : ""}
             </p>
@@ -366,7 +377,7 @@ export default function Notepad({ pinnedNoteId }: { pinnedNoteId?: number }) {
           </label>
           <textarea
             id="new-note"
-            className={`${field} min-h-32 resize-y`}
+            className={`${field} min-h-32 resize-y leading-7 focus:min-h-[35dvh]`}
             placeholder="Write a thought, an idea, or a detail for later."
             value={draft.body}
             maxLength={10000}

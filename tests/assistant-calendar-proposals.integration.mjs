@@ -403,6 +403,24 @@ test(
         new Set(occurrences.map(({ recurrenceDate }) => recurrenceDate)).size,
         occurrences.length,
       );
+      const fortnight = new Date(Date.parse(start) + 14 * 86400000).toISOString().slice(0, 10);
+      const biweekly = await draft("event-create", null, {
+        title: title + " fortnightly",
+        timingKind: "ALL_DAY",
+        start,
+        frequency: "BIWEEKLY",
+        repeatUntil: fortnight,
+      });
+      const seriesScope = { userId: member.id, title: title + " fortnightly" };
+      assert.equal(await db.event.count({ where: seriesScope }), 0);
+      assert.equal((await approve(biweekly)).status, "APPLIED");
+      const dates = await db.event.findMany({
+        where: seriesScope,
+        select: { allDayStart: true },
+        orderBy: { allDayStart: "asc" },
+      });
+      assert.deepEqual(dates.map((row) => row.allDayStart), [start, fortnight]);
+
       const recurringTask = await db.todo.create({
         data: {
           userId: member.id,
@@ -702,7 +720,10 @@ test(
       const confirmation = await runChat("Yes, that is the one I want to move.", async ({
         exchanges, prompt, history,
       }) => {
-        assert.ok(prompt.includes(`"reference":"${reference}"`));
+        // Each turn renumbers validated sources, even if the lookup returned several events.
+        const followUp = { reference: "S1", title: matchingEvent.title };
+        assert.ok(prompt.includes(JSON.stringify([followUp])));
+        reference = followUp.reference;
         assert.ok(history.some(({ content }) => content.includes(later)));
         if (!exchanges.length)
           return { ...completion, text: "", toolCalls: [proposeMove(reference)] };

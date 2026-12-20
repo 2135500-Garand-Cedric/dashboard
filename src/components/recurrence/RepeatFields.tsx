@@ -3,6 +3,7 @@ const input = "mt-1 w-full min-w-0 rounded-lg border border-card-border bg-card-
 export const repeatLabels: Record<string, string> = {
   DAILY: "Every day",
   WEEKLY: "Every week",
+  BIWEEKLY: "Every two weeks",
   MONTHLY: "Every month",
   YEARLY: "Every year",
 };

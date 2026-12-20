@@ -266,15 +266,6 @@ export async function createProject(value: unknown, command: WorkCommand) {
     const row = await db.workProject.create({
       data: { ...data, name: String(data.name), userId: workUserId() },
     });
-    await db.workProjectStage.createMany({
-      data: ["Requirements", "Implementation", "Testing", "Launch"].map(
-        (name, position) => ({
-          projectId: row.id,
-          name,
-          position,
-        }),
-      ),
-    });
     await appendProjectActivity(db, row.id, "PROJECT_CREATED", {
       project: { before: null, after: json(row) },
     });

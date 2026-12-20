@@ -94,8 +94,8 @@ export default function ProjectStages({
         open={!!draft}
         title={draft?.id ? "Edit stage" : "Add stage"}
         busy={busy}
-        onClose={() => {
-          if (leave()) setDraft(null);
+        onClose={async () => {
+          if (await leave()) setDraft(null);
         }}
       >
         {draft && (
@@ -185,8 +185,8 @@ export default function ProjectStages({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => {
-                  if (leave()) setDraft(null);
+                onClick={async () => {
+                  if (await leave()) setDraft(null);
                 }}
                 className={button}
               >

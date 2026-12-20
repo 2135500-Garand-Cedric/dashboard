@@ -19,8 +19,10 @@ function load(file, dependencies = {}) {
   return exports;
 }
 const dates = load("../src/lib/japanese/dates.ts");
-const { buildJapaneseStatistics, statisticsStartDate } = load("../src/lib/japanese/statistics.ts", {
+const { buildJapaneseStatistics, buildLastPracticedStatistics, statisticsStartDate } = load("../src/lib/japanese/statistics.ts", {
   "./dates": dates,
+  "./kanji-writing": load("../src/lib/japanese/kanji-writing.ts"),
+  "./utils": load("../src/lib/japanese/utils.ts"),
 });
 const kanji = load("../src/lib/japanese/kanji-writing.ts");
 const utils = load("../src/lib/japanese/utils.ts");
@@ -203,4 +205,79 @@ test("monthly averages include leap day and carry forward when month-end has no 
   assert.equal(data.days.find((day) => day.date === "2024-02-01").average, 48);
   assert.equal(data.days.find((day) => day.date === "2024-03-01").average, 48);
   assert.equal(data.days.at(-1).average, 77);
+});
+
+test("last-practiced buckets combine all activities and separate saved words and forms", () => {
+  const now = new Date("2026-12-18T12:00:00Z");
+  const activities = Array.from({ length: 5 }, (_, index) => ({
+    id: index + 1,
+    activity: `Activity ${index + 1}`,
+  }));
+  const link = (activityId, date) => ({ activityId, lastPracticed: date ? new Date(date) : null });
+  const words = [{
+    japanese: "食べる", category: { name: "Verb" },
+    activityVocab: [
+      link(1, "2026-12-18T04:59:00Z"), // December 17 in Toronto.
+      link(2, "2026-12-18T05:00:00Z"),
+      link(3, "2026-10-01T12:00:00Z"),
+      link(4, "2025-11-01T12:00:00Z"),
+
+    ],
+    verbForms: [{ activityVocab: [link(1, "2026-12-18T05:00:00Z"), link(5, null)] }],
+  }, {
+    japanese: "かな", category: null, activityVocab: [link(5, null)], verbForms: [],
+  }];
+  const statsFor = (period) => buildLastPracticedStatistics(
+    period, buildJapaneseStatistics(now, [], [], [], [], period).days, activities, words,
+  );
+  const monthly = statsFor("month");
+  assert.equal(monthly.all.days.at(-2).count, 1);
+  assert.equal(monthly.all.days.at(-1).count, 2);
+  assert.equal(monthly.all.withinPeriod, 3);
+  assert.equal(monthly.all.outsidePeriod, 2);
+  assert.equal(monthly.all.undated, 0);
+  assert.deepEqual(monthly.activities.map(({ withinPeriod }) => withinPeriod), [2, 1, 0, 0, 0]);
+  assert.equal(monthly.activities[4].undated, 0);
+  assert.equal(monthly.activities[0].days.at(-1).count, 1);
+
+  const yearly = statsFor("year");
+  assert.equal(yearly.all.days.at(-1).count, 3);
+  assert.equal(yearly.all.days.find(({ date }) => date === "2026-10-01").count, 1);
+  assert.equal(yearly.all.outsidePeriod, 1);
+
+  words[0].activityVocab[0] = link(1, "2026-12-18T07:00:00Z");
+  const refreshed = statsFor("month");
+  assert.equal(refreshed.all.days.at(-2).count, 0);
+  assert.equal(refreshed.all.days.at(-1).count, 3);
+  assert.equal(refreshed.all.withinPeriod, monthly.all.withinPeriod);
+});
+
+test("writing uses eligible base words, including older words missing a link", () => {
+  const link = (status) => ({ activityId: 5, status, lastPracticed: null });
+  const word = (japanese, name, activityVocab) => ({ japanese, category: { name }, activityVocab, verbForms: [] });
+  const verb = word("食べる", "Verb", [link("GOOD")]);
+  verb.verbForms.push({ activityVocab: [link("PERFECT")] });
+  const stats = buildLastPracticedStatistics("month", [], [{ id: 5, activity: "Writing" }], [
+    word("食", "Kanji", [link("PERFECT")]), verb, word("食べ物", "Noun", [link("PERFECT")]),
+    word("たべる", "Verb", [link("PERFECT")]), word("食べて", "Other", []),
+  ]);
+  assert.equal(stats.all.undated, 3);
+  assert.equal(stats.activities[0].average, 50);
+});
+
+test("large date batches reuse a formatter per time zone", (t) => {
+  let zone = "America/Toronto";
+  const scopedDates = load("../src/lib/japanese/dates.ts", {
+    "@/lib/time-zone-context": { getAppTimeZone: () => zone },
+  });
+  const formatter = t.mock.method(Intl, "DateTimeFormat");
+  const instant = new Date("2026-12-20T03:00:00Z");
+  for (let index = 0; index < 3400; index++) {
+    assert.equal(scopedDates.torontoDateKey(instant), "2026-12-19");
+  }
+  zone = "Asia/Tokyo";
+  assert.equal(scopedDates.torontoDateKey(instant), "2026-12-20");
+  zone = "America/Toronto";
+  assert.equal(scopedDates.torontoDateKey(instant), "2026-12-19");
+  assert.equal(formatter.mock.callCount(), 2);
 });

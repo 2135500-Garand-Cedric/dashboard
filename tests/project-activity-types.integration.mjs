@@ -100,6 +100,7 @@ test(
       );
       projects.push(project.id);
       assert.equal(project.activityType.color, a.color);
+      project = await api.projects.projectStageCommand(project.id, { name: "Test", position: 0 }, command(project.revision));
       const stage = project.stages[0];
       const inherited = await api.server.createTodo(
         { title: prefix, projectId: project.id, stageId: stage.id },

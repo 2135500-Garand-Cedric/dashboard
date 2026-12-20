@@ -1,6 +1,11 @@
 "use client";
 import { useCallback, useEffect, useRef } from "react";
 
+import { useSnackbar } from "@/context/SnackbarContext";
+
+const guards = new Set<{ isDirty: () => boolean; discard: () => void }>();
+let replaying = false;
+
 // Browser Back is not reliably cancellable in the App Router. TaskDetails keeps
 // an in-memory draft for that path; explicit exits and reloads are guarded here.
 export function useWorkDraftGuard(dirty: boolean | (() => boolean), onDiscard?: () => void) {
@@ -8,21 +13,27 @@ export function useWorkDraftGuard(dirty: boolean | (() => boolean), onDiscard?: 
     discardRef = useRef(onDiscard);
   dirtyRef.current = dirty;
   discardRef.current = onDiscard;
-  const confirmLeave = useCallback(() => {
-    if (!(typeof dirtyRef.current === "function" ? dirtyRef.current() : dirtyRef.current))
-      return true;
-    if (!window.confirm("Discard your unsaved changes?")) return false;
-    discardRef.current?.();
+  const { confirmAction } = useSnackbar();
+  const isDirty = useCallback(() =>
+    typeof dirtyRef.current === "function" ? dirtyRef.current() : dirtyRef.current, []);
+  const discard = useCallback(() => discardRef.current?.(), []);
+  const confirmLeave = useCallback(async () => {
+    if (!isDirty()) return true;
+    if (!(await confirmAction("Discard", "Discard your unsaved changes?"))) return false;
+    discard();
     return true;
-  }, []);
+  }, [confirmAction, discard, isDirty]);
   useEffect(() => {
+    const guard = { isDirty, discard };
+    guards.add(guard);
     const unload = (event: BeforeUnloadEvent) => {
-      if (typeof dirtyRef.current === "function" ? dirtyRef.current() : dirtyRef.current) {
+      if (isDirty()) {
         event.preventDefault();
         event.returnValue = "";
       }
     };
-    const click = (event: MouseEvent) => {
+    const click = async (event: MouseEvent) => {
+      if (replaying || !isDirty()) return;
       const anchor = (event.target as Element)?.closest?.("a[href]") as HTMLAnchorElement | null;
       if (
         !anchor ||
@@ -36,17 +47,30 @@ export function useWorkDraftGuard(dirty: boolean | (() => boolean), onDiscard?: 
         anchor.href === window.location.href
       )
         return;
-      if (!confirmLeave()) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      // Multiple editors can be open. Ask once before discarding any of them.
+      const drafts = [...guards].filter((entry) => entry.isDirty());
+      if (!(await confirmAction("Discard", "Discard your unsaved changes?"))) return;
+      if (!anchor.isConnected) return;
+      for (const entry of drafts) {
+        if (guards.has(entry)) entry.discard();
+      }
+      // Preserve Next links and the dashboard's custom Back history.
+      replaying = true;
+      try {
+        anchor.click();
+      } finally {
+        replaying = false;
       }
     };
     window.addEventListener("beforeunload", unload);
     document.addEventListener("click", click, true);
     return () => {
+      guards.delete(guard);
       window.removeEventListener("beforeunload", unload);
       document.removeEventListener("click", click, true);
     };
-  }, [confirmLeave]);
+  }, [confirmAction, discard, isDirty]);
   return confirmLeave;
 }

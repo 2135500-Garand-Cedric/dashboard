@@ -43,6 +43,7 @@ import type {
   WorkTodo,
 } from "@/lib/work-management/types";
 import { valueLabel as formatValueLabel } from "@/components/todos/TaskActivityPreview";
+import { focusNoteEnd } from "@/components/shared/focusNoteEnd";
 import TaskModal from "@/components/shared/TaskModal";
 import Link from "next/link";
 import { WORK_STATUSES, STATUS_LABELS } from "@/lib/work-management/types";
@@ -93,7 +94,7 @@ function safeLink(value: string) {
 export function NoteText({ body, urls }: { body: string; urls: string[] }) {
   return (
     <>
-      <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
+      <p className="mt-3 max-w-[80ch] whitespace-pre-wrap break-words text-sm leading-7 [overflow-wrap:anywhere]">
         {body}
       </p>
       {urls.length > 0 && (
@@ -260,7 +261,7 @@ const TaskTimeline = forwardRef<
   },
   ref,
 ) {
-  const { showMessage } = useSnackbar();
+  const { confirmAction, showMessage } = useSnackbar();
   const { timeZone, describeWorkDate } = useDateTime();
   const cached = drafts.get(basePath);
   const [taskStatus, setTaskStatus] = useState(cached?.taskStatus ?? "");
@@ -364,8 +365,8 @@ const TaskTimeline = forwardRef<
       setBusy(false);
     }
   }
-  function start(note: WorkNote | null) {
-    if (dirty && !window.confirm("Discard the unsaved note changes?")) return;
+  async function start(note: WorkNote | null) {
+    if (dirty && !(await confirmAction("Discard", "Discard the unsaved note changes?"))) return;
     drafts.delete(basePath);
     setEditing(note);
     setBody(note?.body ?? "");
@@ -419,11 +420,12 @@ const TaskTimeline = forwardRef<
               disabled={busy}
               aria-label={`Remove note ${note.id}`}
               className="rounded-lg px-3 py-2 text-sm text-rose-500 hover:bg-rose-500/10 disabled:opacity-50"
-              onClick={() => {
+              onClick={async () => {
                 if (
-                  window.confirm(
+                  (await confirmAction(
+                    "Remove",
                     "Remove this note from the current notes? Earlier content remains in revision history; this does not erase it permanently.",
-                  )
+                  ))
                 )
                   void perform(async () => {
                     await writer(
@@ -688,10 +690,17 @@ const TaskTimeline = forwardRef<
       <label className="block text-sm">
         {(!compact || editing) && "Note"}
         <textarea
+          ref={editing && editorOpen ? focusNoteEnd : undefined}
           aria-label="Note text"
           required
           maxLength={50000}
-          rows={compact && !editing ? 2 : 5}
+          rows={compact && !editing ? 2 : 12}
+          onKeyDown={(event) => {
+            if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+              event.preventDefault();
+              if (!busy && body.trim()) event.currentTarget.form?.requestSubmit();
+            }
+          }}
           placeholder={
             compact && !editing ? "Write an update or add a note…" : undefined
           }
@@ -701,7 +710,7 @@ const TaskTimeline = forwardRef<
             if (compact && !editing) setAdding(true);
             setBody(event.target.value);
           }}
-          className={`${inputClass} mt-1`}
+          className={`${inputClass} mt-1 resize-y leading-7 ${compact && !editing ? "focus:min-h-44" : "h-[48dvh] min-h-60"}`}
         />
       </label>
       {!editing &&
@@ -746,8 +755,8 @@ const TaskTimeline = forwardRef<
           <button
             type="button"
             disabled={busy}
-            onClick={() => {
-              if (!dirty || window.confirm("Discard the unsaved note changes?"))
+            onClick={async () => {
+              if (!dirty || (await confirmAction("Discard", "Discard the unsaved note changes?")))
                 discard();
             }}
             className={buttonClass}
@@ -808,6 +817,7 @@ const TaskTimeline = forwardRef<
       )}
       {(!compact || editing) && (
         <TaskModal
+          wide
           open={editorOpen}
           title={editing ? "Edit note" : "Add note"}
           busy={busy}

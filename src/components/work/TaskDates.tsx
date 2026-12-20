@@ -125,7 +125,7 @@ export default forwardRef<
       ...(value?.id ? { id: value.id } : {}),
       kind: value?.at ? "TIME" : "DATE",
       date: value?.date ?? "",
-      local: value?.at ? localParts(value.at, data!.timeZone) : "",
+      local: value?.at ? localParts(value.at, data!.timeZone).slice(0, 16) : "",
       timeZone: data!.timeZone,
       occurrence: "",
       reason: action === "followup-snooze" ? (value?.reason ?? "") : "",
@@ -354,7 +354,7 @@ export default forwardRef<
                       <input
                         aria-label="Local date and time"
                         type="datetime-local"
-                        step="1"
+                        step="60"
                         required
                         value={draft.local}
                         disabled={busy || disabled}

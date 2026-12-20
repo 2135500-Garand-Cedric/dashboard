@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
@@ -100,7 +101,6 @@ test(
       const page = await context.newPage();
       const pageErrors = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
-      page.on("dialog", (dialog) => dialog.accept());
       await page.goto("http://localhost:3000/finance/settings");
       await page.getByRole("link", { name: "Financial accounts", exact: true }).click();
       await page.waitForURL("**/finance/settings/accounts");
@@ -177,6 +177,7 @@ test(
       await page
         .getByRole("button", { name: "Delete expense category Salary", exact: true })
         .click();
+      await chooseSnackbar(page, "Delete");
       await page
         .getByRole("button", { name: "New category", exact: true })
         .waitFor({ state: "visible" });

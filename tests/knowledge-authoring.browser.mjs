@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -125,6 +126,17 @@ test(
           "true",
         );
       }
+      const outer = "> [!OPTIONAL] Details\n> ";
+      await editor.fill(outer);
+      await editor.press("Control+End");
+      await page.getByRole("button", { name: "Warning", exact: true }).click();
+      assert.equal(await editor.inputValue(), outer + "> [!WARNING] \n> > ");
+      await editor.press("Control+z");
+      assert.equal(await editor.inputValue(), outer);
+      await editor.press("Control+Shift+z");
+      assert.equal(await editor.inputValue(), outer + "> [!WARNING] \n> > ");
+      await editor.fill("- ");
+      await editor.press("End");
       await page.keyboard.insertText("First point");
       await page.locator(".knowledge-markdown li").filter({ hasText: "First point" }).waitFor();
       assert.equal(await page.locator('.knowledge-markdown input[type="checkbox"]').count(), 0);
@@ -132,8 +144,8 @@ test(
       modal = page.getByRole("dialog", { name: "Article templates", exact: true });
       await modal.getByRole("searchbox", { name: "Search templates", exact: true }).fill(prefix);
       await modal.getByRole("button", { name: template.name, exact: true }).click();
-      page.once("dialog", (dialog) => dialog.accept());
       await modal.getByRole("button", { name: "Replace article text", exact: true }).click();
+      await chooseSnackbar(page, "Replace");
       await modal.waitFor({ state: "hidden" });
       assert.equal(await editor.inputValue(), templateBody);
       await addImage("network-diagram.png");
@@ -179,8 +191,8 @@ test(
       await page.getByLabel("Title", { exact: true }).fill(`${prefix} discarded`);
       await addImage("unused-image.png");
       const pending = /\/api\/knowledge\/images\/(\d+)\/file/.exec(await editor.inputValue())[0];
-      page.once("dialog", (dialog) => dialog.accept());
       await page.getByRole("link", { name: "Back", exact: false }).click();
+      await chooseSnackbar(page, "Discard");
       await page.waitForURL(base + "/knowledge");
       let status = 200;
       for (let attempt = 0; attempt < 20 && status === 200; attempt++) {

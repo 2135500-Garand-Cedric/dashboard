@@ -66,7 +66,7 @@ test("saved timezone scopes survive awaits without leaking between concurrent re
       { date: null, at: instant, timeZone: "UTC" },
       "Asia/Tokyo",
     ),
-    "2026-11-12 09:30:00",
+    "2026-11-12 09:30",
   );
 });
 

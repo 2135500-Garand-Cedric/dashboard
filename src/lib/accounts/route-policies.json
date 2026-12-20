@@ -212,6 +212,23 @@
       "scope": "own"
     }
   },
+  "/api/events/[id]/attachments": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "calendar.read",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "calendar.update",
+      "scope": "own"
+    },
+    "DELETE": {
+      "guard": "requirePermission",
+      "capability": "calendar.update",
+      "scope": "own"
+    }
+  },
   "/api/events/[id]/activity": {
     "GET": {
       "guard": "requirePermission",
@@ -441,6 +458,18 @@
     "GET": {
       "guard": "requirePermission",
       "capability": "finance.export",
+      "scope": "own"
+    }
+  },
+  "/api/finance/newsletters": {
+    "GET": {
+      "guard": "requirePermission",
+      "capability": "finance.documents",
+      "scope": "own"
+    },
+    "POST": {
+      "guard": "requirePermission",
+      "capability": "finance.import",
       "scope": "own"
     }
   },

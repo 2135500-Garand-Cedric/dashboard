@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import { occasionHref } from "@/lib/calendar-annual";
@@ -50,6 +51,7 @@ async function request<T>(
   return data;
 }
 export default function HolidaySettings() {
+  const { confirmAction } = useSnackbar();
   const [adding, setAdding] = useState(false);
   const [data, setData] = useState<HolidayOverview | null>(null);
   const [country, setCountry] = useState("");
@@ -388,11 +390,12 @@ export default function HolidaySettings() {
                         disabled={busy}
                         aria-label={`Remove ${item.name}, ${item.location}`}
                         className={`${button} border-rose-500/40 text-rose-400`}
-                        onClick={() => {
+                        onClick={async () => {
                           if (
-                            window.confirm(
+                            (await confirmAction(
+                              "Remove",
                               `Remove ${item.name} (${item.countryName} · ${item.location}) from your calendar?`,
-                            )
+                            ))
                           )
                             void mutate(
                               () => request(`/${item.id}`, "DELETE"),

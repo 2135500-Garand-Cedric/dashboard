@@ -160,13 +160,14 @@ test(
         return { result, elapsed: Math.round(performance.now() - start) };
       }
       const totalLinks = await db.activityVocab.count({
-        where: { userId: user.id },
+        where: { userId: user.id, activityId: { not: 5 } },
       });
       const before = await call(
         "/api/japanese-practice/statistics?period=year",
       );
       assert.equal(before.result.summary.vocabularyCount, 3400);
       assert.equal(before.result.summary.average, 0);
+      assert.equal(before.result.lastPracticed.all.undated, totalLinks);
       const targets = await db.activityVocab.findMany({
         where: { userId: user.id, activityId: 1 },
         take: 1000,
@@ -256,6 +257,14 @@ test(
       );
       assert.ok(Math.abs(after.result.summary.average - expected) < 1e-10);
       assert.equal(after.result.summary.practiced, 1000);
+      const recency = after.result.lastPracticed;
+      const combined = await call("/api/japanese-practice/statistics?period=both");
+      assert.deepEqual(combined.result.month, after.result);
+      assert.deepEqual(combined.result.year, (await call("/api/japanese-practice/statistics?period=year")).result);
+      assert.equal(recency.all.withinPeriod, 1000);
+      assert.equal(recency.all.undated, totalLinks - 1000);
+      assert.equal(recency.activities.find(({ id }) => id === 1).withinPeriod, 1000);
+      assert.ok(recency.activities.filter(({ id }) => id !== 1).every(({ withinPeriod }) => withinPeriod === 0));
       console.log(
         JSON.stringify({
           vocabulary: words.length,

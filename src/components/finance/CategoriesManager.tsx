@@ -43,7 +43,7 @@ export default function CategoriesManager() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
-  const { showMessage } = useSnackbar();
+  const { confirmAction, showMessage } = useSnackbar();
   const reset = () => {
     setModalOpen(false);
     setEditingId(null);
@@ -94,7 +94,7 @@ export default function CategoriesManager() {
   async function change(category: FinanceCategory, remove = false) {
     if (
       busy ||
-      (remove && !window.confirm(`Delete the category “${category.name}”?`))
+      (remove && !(await confirmAction("Delete", `Delete the category “${category.name}”?`)))
     )
       return;
     setBusy(true);

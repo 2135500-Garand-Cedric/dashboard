@@ -3,7 +3,7 @@ import { AccessError } from "@/lib/accounts/policy";
 import { shiftDateKey, torontoDateKey, torontoMidnight } from "@/lib/japanese/dates";
 import { vocabularyReadings } from "@/lib/japanese/readings";
 import { buildJapaneseStatistics, statisticsStartDate } from "@/lib/japanese/statistics";
-import { readJapaneseVocabulary, vocabularyProgress } from "@/lib/japanese/vocabulary-progress";
+import { readStatisticsVocabulary, vocabularyProgress } from "@/lib/japanese/vocabulary-progress";
 import {
   choice, choiceField, contains, dateField, dateRange, idField, integer, moduleFields, moduleTool,
   pageField, pagination, paging, term, textField, type ModuleDB, type ModuleResult,
@@ -73,7 +73,7 @@ export async function readJapaneseWords(db: ModuleDB, userId: number, input: unk
   const matched = new Map<number, string>();
   let filter = where;
   if (status) {
-    const [all, activities] = await Promise.all([readJapaneseVocabulary(db, userId), db.activity.findMany({ select: { id: true } })]);
+    const [all, activities] = await Promise.all([readStatisticsVocabulary(db, userId), db.activity.findMany({ select: { id: true } })]);
     const progress = vocabularyProgress(all, activities.map(({ id }) => id));
     all.forEach((word, index) => {
       if (progress[index].worstStatus === status) matched.set(word.id, status);
@@ -118,7 +118,7 @@ export async function readJapanesePractice(db: ModuleDB, userId: number, input: 
   if (view === "progress") {
     const [practices, vocabulary, activities, snapshots] = await Promise.all([
       db.practice.findMany({ where, select: { date: true, activityId: true, wordCount: true, perfectCount: true, goodCount: true, weakCount: true } }),
-      readJapaneseVocabulary(db, userId),
+      readStatisticsVocabulary(db, userId),
       db.activity.findMany({ select: { id: true, activity: true } }),
       db.japaneseProgressSnapshot.findMany({ where: { userId, day: { lte: today } }, select: { day: true, average: true } }),
     ]);

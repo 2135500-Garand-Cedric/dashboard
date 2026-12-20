@@ -122,6 +122,12 @@ test("Phase 6 authorized live reads reconcile with domain calculations and revie
     const search = await read("find_japanese_vocabulary", { japanese: "トショカン" });
     assert.equal(search.output.data.records[0].id, seeded.vocab.id);
     assert.ok(!search.output.sources[1].target);
+    const weak = await read("find_japanese_vocabulary", { reviewStatus: "WEAK", categoryId: seeded.words.id });
+    assert.equal(weak.output.data.records[0].id, seeded.vocab.id);
+    assert.equal(weak.output.data.records[0].reviewStatus, "WEAK");
+    const progress = await read("read_japanese_practice", { view: "progress", period: "year" });
+    assert.equal(progress.output.data.summary.vocabularyCount, 1);
+    assert.equal(progress.output.data.review.WEAK, 1);
     const finance = await read("find_finance_transactions", { id: seeded.expense.id });
     assert.equal(finance.output.data.records[0].description, "Cedar weekend groceries");
     assert.doesNotMatch(JSON.stringify(finance), /Fixture note excluded/);

@@ -118,7 +118,7 @@ export async function boundedBody(request: Request, limit: number) {
   }
   return Buffer.concat(chunks);
 }
-export async function documentForm(request: Request) {
+export async function boundedDocumentForm(request: Request) {
   if (!request.headers.get("content-type")?.startsWith("multipart/form-data;"))
     throw new PrivateFileError("Choose a file using the upload form.");
   let form: FormData;
@@ -130,6 +130,10 @@ export async function documentForm(request: Request) {
     if (error instanceof PrivateFileError) throw error;
     throw new PrivateFileError("The upload form is invalid. Choose your file again.");
   }
+  return form;
+}
+export async function documentForm(request: Request) {
+  const form = await boundedDocumentForm(request);
   const file = form.get("file");
   if (
     [...form.keys()].some((key) => key !== "file") ||

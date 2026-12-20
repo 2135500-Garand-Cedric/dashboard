@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 export default function FinanceNavigation() {
+  const documents = useCapability("finance.documents");
   const settings = useCapability("finance.settings");
   const pathname = usePathname();
   const settingsPage =
@@ -27,6 +28,7 @@ export default function FinanceNavigation() {
         { href: "/finance/expenses", label: "Expenses" },
         { href: "/finance/transfers", label: "Transfers" },
         { href: "/finance/imports", label: "Imports" },
+        ...(documents ? [{ href: "/finance/newsletters", label: "Newsletters" }] : []),
         { href: "/finance/settings", label: "Settings" },
       ]
         .filter((item) => item.href !== "/finance/settings" || settings)

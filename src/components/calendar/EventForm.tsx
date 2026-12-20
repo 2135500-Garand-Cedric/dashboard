@@ -163,7 +163,7 @@ export default function EventForm({
           );
           items.push(...next.items);
         }
-        if (active) setChoices(items);
+        if (active) setChoices(items.filter((task) => !task.archivedAt));
       } catch (error) {
         if (active)
           setError(
@@ -175,7 +175,7 @@ export default function EventForm({
     return () => {
       active = false;
     };
-  }, []);
+  }, [workAllowed]);
   async function submit() {
     if (lock.current) return;
     lock.current = true;
@@ -195,7 +195,8 @@ export default function EventForm({
         kind === "WORK_SESSION" &&
         (timing !== "TIMED" ||
           !end ||
-          links.filter((link) => link.role === "SESSION_TARGET").length !== 1)
+          (links.filter((link) => link.role === "SESSION_TARGET").length !== 1 &&
+            !(event?.kind === "WORK_SESSION" && event.hiddenSessionTarget && !links.length)))
       )
         throw new Error(
           "Choose exact start/end times and one explicit session task.",
@@ -556,8 +557,8 @@ export default function EventForm({
           type="button"
           data-event-cancel
           disabled={saving}
-          onClick={() => {
-            if (confirmLeave()) onCancel();
+          onClick={async () => {
+            if (await confirmLeave()) onCancel();
           }}
           className={button}
         >

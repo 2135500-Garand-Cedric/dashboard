@@ -18,7 +18,7 @@ import {
   Pie,
   Cell,
 } from "recharts";
-import type { JapaneseStatistics, StatisticsPeriod } from "@/lib/japanese/statistics";
+import type { JapaneseStatisticsView, StatisticsPeriod } from "@/lib/japanese/statistics";
 
 const colors = { perfect: "#10b981", good: "#f59e0b", weak: "#f43f5e" };
 const categoryColors = [
@@ -162,10 +162,91 @@ function PeriodBars({
   );
 }
 
+function LastPracticedChart({
+  period,
+  data,
+  activityFilter,
+  onActivityChange,
+}: {
+  period: StatisticsPeriod;
+  data: JapaneseStatisticsView["lastPracticed"];
+  activityFilter: string;
+  onActivityChange: (activity: string) => void;
+}) {
+  const activity = data.activities.find(({ id }) => String(id) === activityFilter);
+  const series = activity ?? data.all;
+  const formatDate = period === "year" ? monthLabel : shortDate;
+  const periodLabel = period === "year" ? "Last 12 months" : "Last 30 days";
+
+  return (
+    <section className="card min-w-0 xl:col-span-2" aria-labelledby="last-practiced-heading">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 id="last-practiced-heading" className="text-lg font-semibold">Vocabulary last practiced</h2>
+        <label className="flex items-center gap-2 text-sm font-medium">
+          Activity
+          <select
+            value={activity ? activityFilter : "all"}
+            onChange={(event) => onActivityChange(event.target.value)}
+            className="min-w-0 rounded-lg border border-card-border bg-card-bg px-3 py-2"
+          >
+            <option value="all">All activities</option>
+            {data.activities.map(({ id, activity }) => (
+              <option key={id} value={id}>{activity}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <dl className="mt-5 flex flex-wrap gap-x-8 gap-y-3 border-b border-card-border pb-4">
+        {[
+          { label: periodLabel, value: series.withinPeriod },
+          { label: "Outside this period", value: series.outsidePeriod },
+          { label: "No recorded date", value: series.undated },
+        ].map(({ label, value }) => (
+          <div key={label}>
+            <dt className="text-sm text-foreground/75">{label}</dt>
+            <dd className="text-xl font-semibold tabular-nums">{value.toLocaleString()}</dd>
+          </div>
+        ))}
+      </dl>
+      {series.withinPeriod ? (
+        <div
+          className="mt-4 h-64 2xl:h-72"
+          role="img"
+          aria-label={`Latest practice dates for ${activity?.activity ?? "all activities"}, ${periodLabel.toLowerCase()}`}
+        >
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={series.days} margin={{ top: 5, right: 8, left: -12 }} accessibilityLayer>
+              <CartesianGrid stroke="var(--card-border)" vertical={false} />
+              <XAxis
+                dataKey="date"
+                tickFormatter={formatDate}
+                minTickGap={28}
+                tick={{ fill: "var(--foreground)", fontSize: 11 }}
+                tickLine={false}
+                axisLine={false}
+              />
+              <YAxis allowDecimals={false} tick={{ fill: "var(--foreground)", fontSize: 11 }} tickLine={false} axisLine={false} />
+              <Tooltip
+                contentStyle={tooltipStyle}
+                labelFormatter={(label) => formatDate(String(label))}
+                cursor={{ fill: "var(--card-border)", opacity: 0.4 }}
+              />
+              <Bar dataKey="count" name="Activity entries" fill="#3b82f6" radius={[3, 3, 0, 0]} maxBarSize={32} isAnimationActive={false} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      ) : (
+        <p className="py-10 text-center text-sm text-foreground/75">No latest practice dates in this period.</p>
+      )}
+    </section>
+  );
+}
+
 export default function JapaneseStatisticsPage() {
   const [period, setPeriod] = useState<StatisticsPeriod>("month");
-  const [storedData, setData] = useState<JapaneseStatistics | null>(null);
-  const data = storedData?.period === period ? storedData : null;
+  const [storedData, setData] = useState<Record<StatisticsPeriod, JapaneseStatisticsView> | null>(null);
+  const [activityFilter, setActivityFilter] = useState("all");
+  const data = storedData?.[period] ?? null;
   const formatDate = period === "year" ? monthLabel : shortDate;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -174,7 +255,7 @@ export default function JapaneseStatisticsPage() {
       setLoading(true);
       setError("");
       try {
-        const response = await fetch(`/api/japanese-practice/statistics?period=${period}`, {
+        const response = await fetch("/api/japanese-practice/statistics?period=both", {
           cache: "no-store",
           signal,
         });
@@ -187,7 +268,7 @@ export default function JapaneseStatisticsPage() {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [period],
+    [],
   );
   useEffect(() => {
     const controller = new AbortController();
@@ -335,6 +416,30 @@ export default function JapaneseStatisticsPage() {
                     />
                   </LineChart>
                 </ResponsiveContainer>
+              </div>
+            </section>
+            <LastPracticedChart
+              period={period}
+              data={data.lastPracticed}
+              activityFilter={activityFilter}
+              onActivityChange={setActivityFilter}
+            />
+            <section className="card xl:col-span-2 min-w-0">
+              <h2 className="text-lg font-semibold">Current vocabulary average by activity</h2>
+              <div className="mt-5 space-y-4">
+                {data.lastPracticed.activities.map(({ id, activity, total, average }, index) => (
+                  <div key={id}>
+                    <div className="mb-1 flex justify-between gap-3 text-sm">
+                      <span>{activity} · {total.toLocaleString()} items</span>
+                      <strong className="tabular-nums">{average === null ? "—" : average.toFixed(2) + "%"}</strong>
+                    </div>
+                    <div className="h-3 overflow-hidden rounded-full bg-foreground/10">
+                      <div className="h-full rounded-full" style={{
+                        width: `${average ?? 0}%`, background: categoryColors[index % categoryColors.length],
+                      }} />
+                    </div>
+                  </div>
+                ))}
               </div>
             </section>
             <section className="card xl:col-span-2 min-w-0">

@@ -17,7 +17,7 @@ export function repeatRule(value: unknown) {
   const body = workBody(value, ["frequency", "until"]);
   if (!FREQUENCIES.includes(String(body.frequency)))
     throw new WorkValidationError(
-      "Choose daily, weekly, monthly or yearly repeat.",
+      "Choose daily, weekly, biweekly, monthly or yearly repeat.",
     );
   return {
     frequency: String(body.frequency),

@@ -242,7 +242,7 @@ export default function TaskDetails({
   todoId: number;
   onClose: () => void;
 }) {
-  const { showMessage } = useSnackbar();
+  const { confirmAction, showMessage } = useSnackbar();
   const editable = useCapability("work.update");
   const assistant = useCapability("assistant.use");
   const filesVisible = useCapability("work.files.read");
@@ -503,7 +503,7 @@ export default function TaskDetails({
       setBusy(false);
     }
   }
-  function close() {
+  async function close() {
     if (
       !busy &&
       !notes.current?.isBusy() &&
@@ -512,7 +512,7 @@ export default function TaskDetails({
       !dates.current?.isBusy() &&
       !membership.current?.isBusy() &&
       !schedule.current?.isBusy() &&
-      confirmLeave()
+      (await confirmLeave())
     )
       onClose();
   }
@@ -667,8 +667,8 @@ export default function TaskDetails({
         type="button"
         disabled={busy}
         className={buttonClass}
-        onClick={() => {
-          if (confirmLeave()) {
+        onClick={async () => {
+          if (await confirmLeave()) {
             adopt(todo!);
             setEditField(null);
             setError("");
@@ -918,8 +918,8 @@ export default function TaskDetails({
                 type="button"
                 disabled={busy}
                 className="underline"
-                onClick={() => {
-                  if (confirmLeave()) void perform(load);
+                onClick={async () => {
+                  if (await confirmLeave()) void perform(load);
                 }}
               >
                 Reload record
@@ -1800,12 +1800,13 @@ export default function TaskDetails({
                           !!todo.dependencyCount ||
                           !!todo.relatedCount
                         }
-                        onClick={() => {
+                        onClick={async () => {
                           if (
-                            confirmLeave() &&
-                            window.confirm(
+                            (await confirmLeave()) &&
+                            (await confirmAction(
+                              "Delete",
                               "Delete this task and its checklist? Linked calendar events and recorded history will be kept.",
-                            )
+                            ))
                           )
                             void perform(async () => {
                               await write.current(

@@ -1,4 +1,5 @@
 "use client";
+import EventFiles from "./EventFiles";
 import Can from "@/components/accounts/Can";
 import { repeatLabels } from "@/components/recurrence/RepeatFields";
 import Link from "next/link";
@@ -231,6 +232,7 @@ export default function EventOverview({
           )}
         </aside>
       </div>
+      <EventFiles key={event.id} eventId={event.id} />
     </article>
   );
 }

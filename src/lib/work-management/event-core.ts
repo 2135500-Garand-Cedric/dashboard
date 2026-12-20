@@ -58,7 +58,7 @@ export function eventDTO(row: CalendarEventRow) {
     conversions: allConversions,
     ...fields
   } = row;
-  const taskLinks = actorCan("work.read") ? linkedTasks : [];
+  const taskLinks = actorCan("work.read") ? linkedTasks.filter((link) => !link.todo.archivedAt) : [];
   const conversions = actorCan("work.read") ? allConversions : [];
   const sole = taskLinks.length === 1 ? taskLinks[0].todo : null;
   return {
@@ -72,7 +72,10 @@ export function eventDTO(row: CalendarEventRow) {
       reviewReason: link.legacyReviewReason,
       task: graphStub(link.todo),
     })),
-    legacyLinkWritable: taskLinks.length <= 1,
+    hiddenSessionTarget: actorCan("work.read") && linkedTasks.some(
+      (link) => link.role === "SESSION_TARGET" && !!link.todo.archivedAt,
+    ),
+    legacyLinkWritable: linkedTasks.length <= 1,
     conversion: conversions[0] ?? null,
     superseded: conversions[0]?.mode === "PLACEHOLDER",
     appTimeZone: getAppTimeZone(),

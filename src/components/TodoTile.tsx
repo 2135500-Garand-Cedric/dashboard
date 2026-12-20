@@ -96,6 +96,7 @@ export default function TodoDashboardTile() {
                   <p className="mb-1 text-xs text-gray-500">
                     {task.reference ?? taskReference(task.id)} ·{" "}
                     {task.activityType?.name ?? "Unclassified"}
+                    {task.project && ` · ${task.project.name}`}
                   </p>
                   <p className="break-words font-medium">{task.title}</p>
                   <div className="mt-1 flex flex-wrap gap-x-3 text-sm">

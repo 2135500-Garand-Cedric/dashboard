@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import { useEffect, useState } from "react";
 import {
   BellIcon,
@@ -75,6 +76,7 @@ async function browserDeviceHash() {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 export default function NotificationSettings() {
+  const { confirmAction } = useSnackbar();
   const { timeZone } = useSettings();
   const [data, setData] = useState<Overview | null>(null),
     [draft, setDraft] = useState<Preferences | null>(null);
@@ -376,8 +378,8 @@ export default function NotificationSettings() {
                       type="button"
                       className={`${button} border-rose-400/40`}
                       disabled={busy}
-                      onClick={() => {
-                        if (window.confirm(`Disable notifications for ${device.label}?`))
+                      onClick={async () => {
+                        if (await confirmAction("Disable", `Disable notifications for ${device.label}?`))
                           void perform(async () => {
                             await request("/subscriptions", "DELETE", { id: device.id });
                             if (device.id === current?.id) {

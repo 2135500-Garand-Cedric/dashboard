@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 import { useCapability } from "@/context/AccessContext";
 import Link from "next/link";
@@ -434,6 +435,7 @@ function History({
   revision: number;
   onRestore: (revision: number) => void;
 }) {
+  const { confirmAction } = useSnackbar();
   const [page, setPage] = useState(1),
     [selected, setSelected] = useState<Revision | null>(null);
   const { data, error, reload } = useKnowledgeRead<Page<Revision>>(
@@ -480,11 +482,12 @@ function History({
               <button
                 className={`${primary} mt-4`}
                 disabled={selected.revision === revision}
-                onClick={() => {
+                onClick={async () => {
                   if (
-                    window.confirm(
+                    (await confirmAction(
+                      "Restore",
                       "Restore this content as a new revision? Related work and files remain unchanged.",
-                    )
+                    ))
                   ) {
                     onRestore(selected.revision);
                     setSelected(null);

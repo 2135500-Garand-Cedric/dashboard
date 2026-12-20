@@ -26,6 +26,7 @@ export interface CalendarEvent {
   allDayStart: string | null;
   allDayEnd: string | null;
   appTimeZone: string;
+  hiddenSessionTarget?: boolean;
   taskLinks: {
     todoId: number;
     role: string;

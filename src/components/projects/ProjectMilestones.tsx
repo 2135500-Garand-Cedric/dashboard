@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 import RepeatedTimeChoice from "@/components/shared/RepeatedTimeChoice";
 import TaskModal from "@/components/shared/TaskModal";
@@ -21,6 +22,7 @@ export default function ProjectMilestones({
   project: WorkProject;
   onChanged: (row: WorkProject) => void;
 }) {
+  const { confirmAction } = useSnackbar();
   const { describeWorkDate } = useDateTime();
   const [items, setItems] = useState<Milestone[] | null>(null),
     [error, setError] = useState(""),
@@ -120,8 +122,8 @@ export default function ProjectMilestones({
         open={!!draft}
         title={draft?.id ? "Edit milestone" : "Add milestone"}
         busy={busy}
-        onClose={() => {
-          if (leave()) setDraft(null);
+        onClose={async () => {
+          if (await leave()) setDraft(null);
         }}
       >
         {draft && (
@@ -226,8 +228,8 @@ export default function ProjectMilestones({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => {
-                  if (leave()) setDraft(null);
+                onClick={async () => {
+                  if (await leave()) setDraft(null);
                 }}
                 className={button}
               >
@@ -302,11 +304,12 @@ export default function ProjectMilestones({
                       type="button"
                       aria-label={`Remove milestone ${row.id}`}
                       disabled={busy || !!draft || !!project.archivedAt}
-                      onClick={() => {
+                      onClick={async () => {
                         if (
-                          window.confirm(
+                          (await confirmAction(
+                            "Remove",
                             "Remove this informational milestone? Its history will remain.",
-                          )
+                          ))
                         )
                           void save({ action: "remove", id: row.id });
                       }}

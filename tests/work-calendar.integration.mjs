@@ -3,6 +3,17 @@ import test from "node:test";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { supportModules, loadWorkModule } from "./helpers/work-support.mjs";
+import { loadWorkServices } from "../scripts/helpers/work-services.mjs";
+
+function calendarService(db, modules) {
+  const services = loadWorkServices(db, { id: 1, role: "OWNER", permissions: [], initialized: true });
+  return loadWorkModule("src/lib/work-management/calendar-server.ts", {
+    ...modules.supportingDeps,
+    "@/lib/birthday-server": services.birthdays,
+    "@/lib/holiday-server": services.holidaySelections,
+  });
+}
+
 test(
   "Phase 07 typed calendar, sessions, explicit conversion and safe reversal",
   { skip: process.env.RUN_WORK_MANAGEMENT_DB_TEST !== "1" },
@@ -16,7 +27,7 @@ test(
       db = new PrismaClient(),
       modules = supportModules(db),
       api = modules.server,
-      cal = loadWorkModule("src/lib/work-management/calendar-server.ts", modules.supportingDeps),
+      cal = calendarService(db, modules),
       dates = loadWorkModule("src/lib/work-management/date-server.ts", modules.supportingDeps);
     const prefix = `__phase07_${randomUUID()}`,
       tasks = [],
@@ -147,6 +158,11 @@ test(
           });
           await reject(patch(ordinary, { linkedTodoId: null }));
           await patchTask(target, { archived: true });
+          const hidden = await fresh(a);
+          assert.deepEqual(hidden.taskLinks.map((link) => link.todoId), [related.id]);
+          assert.equal(hidden.hiddenSessionTarget, true);
+          assert.equal(hidden.legacyLinkWritable, false);
+          assert.equal((await fresh(b)).linkedTodoId, null);
           await reject(
             event({
               kind: "WORK_SESSION",
@@ -155,6 +171,7 @@ test(
             }),
           );
           await patchTask(target, { archived: false });
+          assert.equal((await fresh(b)).linkedTodoId, target.id);
           const raw = await db.event.findUnique({ where: { id: b.id } });
           assert.equal(raw.date.toISOString(), "2026-11-13T15:00:00.000Z");
         },
@@ -163,7 +180,7 @@ test(
         "bounded feed has stable typed IDs, labels, layers, context, TBD and date-only markers",
         async () => {
           contextFixture = await db.activityType.create({
-            data: { name: prefix, color: "#3b82f6", active: true },
+            data: { userId: 1, name: prefix, color: "#3b82f6", active: true },
           });
           const school = contextFixture,
             row = await task({ activityTypeId: school.id }),
@@ -513,10 +530,7 @@ test(
               ),
           };
           const failing = supportModules(failureDb),
-            service = loadWorkModule(
-              "src/lib/work-management/calendar-server.ts",
-              failing.supportingDeps,
-            );
+            service = calendarService(failureDb, failing);
           await assert.rejects(
             service.confirmConversion(
               source.id,
@@ -566,19 +580,23 @@ test(
             404,
           );
           assert.ok(!(await feed()).items.some((item) => item.id === `event:${foreignEvent.id}`));
-          await db.eventTaskLink.create({
-            data: {
-              eventId: source.id,
-              todoId: foreignTask.id,
-              origin: "LEGACY",
-              legacyReviewReason: "CROSS_OWNER",
-              role: "RELATED",
-            },
-          });
-          await db.event.update({
-            where: { id: source.id },
-            data: { linkedTodoId: foreignTask.id },
-          });
+          const legacy = {
+            eventId: source.id,
+            origin: "LEGACY",
+            legacyReviewReason: "CROSS_OWNER",
+            role: "RELATED",
+          };
+          await assert.rejects(
+            db.eventTaskLink.create({ data: { ...legacy, todoId: foreignTask.id } }),
+            /Record ownership mismatch/,
+          );
+          await assert.rejects(
+            db.event.update({ where: { id: source.id }, data: { linkedTodoId: foreignTask.id } }),
+            /Record ownership mismatch|Foreign key constraint/,
+          );
+          // Exercise conversion review without violating the database ownership guard.
+          const owned = await task({});
+          await db.eventTaskLink.create({ data: { ...legacy, todoId: owned.id } });
           assert.ok(!JSON.stringify(await fresh(source)).includes("PRIVATE"));
           await patch(source, { description: "Owned event metadata remains editable" });
           assert.ok(!JSON.stringify(await cal.eventActivity(source.id)).includes("PRIVATE"));

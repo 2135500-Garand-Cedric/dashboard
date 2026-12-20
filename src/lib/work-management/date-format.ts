@@ -37,7 +37,7 @@ export function describeWorkDate(
   return value.date
     ? `${value.date} · date only`
     : value.at
-      ? localParts(value.at, timeZone).replace("T", " ")
+      ? localParts(value.at, timeZone).slice(0, 16).replace("T", " ")
       : "None";
 }
 

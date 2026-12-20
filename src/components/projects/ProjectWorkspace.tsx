@@ -77,7 +77,7 @@ export default function ProjectWorkspace({ id }: { id: number }) {
   const canEdit = useCapability("projects.update");
   const canReadWork = useCapability("work.read");
   const assistant = useCapability("assistant.use");
-  const { showMessage } = useSnackbar();
+  const { confirmAction, showMessage } = useSnackbar();
   const actions = useRef<HTMLDetailsElement>(null);
   const [project, setProject] = useState<WorkProject | null>(null),
     [error, setError] = useState(""),
@@ -275,7 +275,7 @@ export default function ProjectWorkspace({ id }: { id: number }) {
                         onClick={() => {
                           actions.current?.removeAttribute("open");
                           void perform(async () => {
-                            if (!leave()) return;
+                            if (!(await leave())) return;
                             if (
                               ["complete", "cancel", "archive"].includes(action)
                             ) {
@@ -286,9 +286,10 @@ export default function ProjectWorkspace({ id }: { id: number }) {
                               setAck(false);
                               setSummary("");
                             } else if (
-                              window.confirm(
+                              (await confirmAction(
+                                action === "restore" ? "Restore" : "Reopen",
                                 `${action === "restore" ? "Restore" : "Reopen"} this project?`,
-                              )
+                              ))
                             ) {
                               setProject(
                                 await writer.current<WorkProject>(

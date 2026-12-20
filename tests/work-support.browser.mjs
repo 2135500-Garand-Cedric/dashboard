@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createRequire } from "node:module";
@@ -126,8 +127,8 @@ test(
           await notes.getByRole("textbox", { name: "Note text", exact: true }).inputValue(),
           "Retained stale note draft",
         );
-        page.once("dialog", (dialog) => dialog.accept());
         await activate(notes.getByRole("button", { name: "Cancel note edit", exact: true }));
+        await chooseSnackbar(page, "Discard");
         await page.reload();
         await activate(notes.getByRole("button", { name: "Notes only", exact: true }));
         await notes.getByText("Changed in another tab", { exact: true }).first().waitFor();
@@ -162,8 +163,8 @@ test(
           .getByRole("alert")
           .filter({ hasText: "previous selection was kept" })
           .waitFor();
-        page.once("dialog", (dialog) => dialog.dismiss());
         await activate(details.getByRole("button", { name: "Back", exact: true }));
+        await chooseSnackbar(page, "Cancel");
         const [uploadResponse] = await Promise.all([
           page.waitForResponse(
             (response) =>
@@ -220,10 +221,10 @@ test(
         await attachments
           .getByRole("img", { name: "scan.pdf PDF preview, page 1", exact: true })
           .waitFor();
-        page.once("dialog", (dialog) => dialog.accept());
         await activate(
           attachments.getByRole("button", { name: `Remove attachment ${image.id}`, exact: true }),
         );
+        await chooseSnackbar(page, "Remove");
         await attachments.getByText("Attachment removed.", { exact: true }).waitFor();
         assert.equal(
           (await request.get(`${base}/api/todos/${task.id}/attachments/${image.id}/file`)).status(),
@@ -238,8 +239,8 @@ test(
         await page.getByRole("status").filter({ hasText: "Attachment saved." }).waitFor();
         await activate(notes.getByRole("button", { name: "Notes only", exact: true }));
         card = notes.getByRole("article", { name: `Note ${saved.id}`, exact: true });
-        page.once("dialog", (dialog) => dialog.accept());
         await activate(card.getByRole("button", { name: `Remove note ${saved.id}`, exact: true }));
+        await chooseSnackbar(page, "Remove");
         await notes
           .getByText("Note removed. Earlier versions remain in revision history.", { exact: true })
           .waitFor();

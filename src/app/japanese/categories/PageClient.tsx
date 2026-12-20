@@ -20,7 +20,7 @@ type Category = {
 
 export default function CategoriesPage() {
   const back = useDashboardBack("/japanese/vocabulary");
-  const { showMessage } = useSnackbar();
+  const { confirmAction, showMessage } = useSnackbar();
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCategoryName, setNewCategoryName] = useState("");
@@ -143,7 +143,7 @@ export default function CategoriesPage() {
       return;
     }
 
-    if (!confirm("Are you sure you want to delete this category?")) return;
+    if (!(await confirmAction("Delete", "Are you sure you want to delete this category?"))) return;
 
     try {
       const res = await fetch(`/api/japanese-practice/categories/${id}`, {
