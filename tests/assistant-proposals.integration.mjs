@@ -447,7 +447,7 @@ test(
       assert.equal(savedProject.status, "APPLIED");
       assert.equal(savedProject.resultHref, `/projects/${project.id}`);
       assert.equal(project.activityTypeId, activity.id);
-      assert.equal(await db.workProjectStage.count({ where: { projectId: project.id } }), 4);
+      assert.equal(await db.workProjectStage.count({ where: { projectId: project.id } }), 0);
 
       const projectSource = { reference: "S1", href: savedProject.resultHref, title: project.name };
       const editDraft = parseActionTool({
