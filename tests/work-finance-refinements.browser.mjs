@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -169,10 +170,10 @@ test(
         await modal.getByLabel(name, { exact: true }).fill("2027-06-15T10:30");
         assert.equal((await modal.getByLabel(name, { exact: true }).inputValue()).length, 16);
       }
-      page.once("dialog", (dialog) => dialog.accept());
       await modal
         .getByRole("button", { name: "Close New event or work session", exact: true })
         .click();
+      await chooseSnackbar(page, "Discard");
       await modal.waitFor({ state: "hidden" });
       await page.goto(base + "/finance/expenses/new");
       const currency = page.getByLabel("Receipt currency", { exact: true });

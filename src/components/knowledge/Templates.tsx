@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 import Link from "next/link";
 import DashboardBackLink from "@/components/DashboardBack";
@@ -55,6 +56,7 @@ function TemplateChoices({
   type: string;
   onApply: (text: string, replace: boolean) => void;
 }) {
+  const { confirmAction } = useSnackbar();
   const [q, setQ] = useState(""),
     [page, setPage] = useState(1),
     [selected, setSelected] = useState<TemplateText | null>(null),
@@ -193,10 +195,10 @@ function TemplateChoices({
             </button>
             <button
               className={button}
-              onClick={() => {
+              onClick={async () => {
                 if (
                   !body ||
-                  window.confirm("Replace the article text with this template?")
+                  (await confirmAction("Replace", "Replace the article text with this template?"))
                 )
                   onApply(selected.body, true);
               }}

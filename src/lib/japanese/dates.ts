@@ -1,12 +1,23 @@
 import { getAppTimeZone } from "@/lib/time-zone-context";
 
+// Intl formatters allocate native ICU memory. Reuse one per zone instead of
+// constructing thousands per statistics request, and bound the process cache.
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
 export function torontoDateKey(date: Date): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: getAppTimeZone(),
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
+  const timeZone = getAppTimeZone();
+  let formatter = dayFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    if (dayFormatters.size >= 32) dayFormatters.delete(dayFormatters.keys().next().value!);
+    dayFormatters.set(timeZone, formatter);
+  }
+  return formatter.format(date);
 }
 
 export function shiftDateKey(key: string, days: number): string {

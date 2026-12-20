@@ -1,3 +1,6 @@
+import { getKnownKanji, isKanjiWritingEligible, KANJI_WRITING_ACTIVITY_ID } from "./kanji-writing";
+import { activityScore } from "./utils";
+import { categoryKind } from "./category-kind";
 import { shiftDateKey, torontoDateKey } from "./dates";
 
 type Counts = { perfect: number; good: number; weak: number; total: number };
@@ -39,11 +42,13 @@ export function buildJapaneseStatistics(
     average: null as number | null,
   }));
   const byDay = new Map(days.map((day) => [day.date, day]));
-  const bucketKey = (date: Date) =>
-    period === "year" ? `${torontoDateKey(date).slice(0, 7)}-01` : torontoDateKey(date);
+  function bucket(date: Date) {
+    const key = torontoDateKey(date);
+    if (key > today) return;
+    return byDay.get(period === "year" ? `${key.slice(0, 7)}-01` : key);
+  }
   for (const practice of practices) {
-    if (torontoDateKey(practice.date) > today) continue;
-    const day = byDay.get(bucketKey(practice.date));
+    const day = bucket(practice.date);
     if (!day) continue;
     const counts = practice.activityId === 5 ? day.kanji : day.vocab;
     counts.perfect += practice.perfectCount;
@@ -55,8 +60,7 @@ export function buildJapaneseStatistics(
   vocabulary.forEach((word, index) => {
     const name = word.category?.name || "Uncategorized";
     categories.set(name, (categories.get(name) || 0) + 1);
-    if (torontoDateKey(word.addedDate) > today) return;
-    const day = byDay.get(bucketKey(word.addedDate));
+    const day = bucket(word.addedDate);
     if (!day) return;
     const status = progress[index].worstStatus;
     if (status === "PERFECT") day.added.perfect += 1;
@@ -97,7 +101,7 @@ export function buildJapaneseStatistics(
 
 export type JapaneseStatistics = ReturnType<typeof buildJapaneseStatistics>;
 
-type LastPracticedLink = { activityId: number; lastPracticed: Date | null };
+type LastPracticedLink = { status: string; activityId: number; lastPracticed: Date | null };
 type LastPracticedSeries = {
   days: { date: string; count: number }[];
   withinPeriod: number;
@@ -110,6 +114,8 @@ export function buildLastPracticedStatistics(
   days: { date: string }[],
   activities: { id: number; activity: string }[],
   vocabulary: {
+    japanese: string | null;
+    category: { name: string; kind?: string } | null;
     activityVocab: LastPracticedLink[];
     verbForms: { activityVocab: LastPracticedLink[] }[];
   }[],
@@ -124,13 +130,15 @@ export function buildLastPracticedStatistics(
   }
 
   const all = emptySeries();
-  const byActivity = new Map(activities.map((activity) => [activity.id, { ...activity, ...emptySeries() }]));
+  const byActivity = new Map(activities.map((activity) => [activity.id, { ...activity, ...emptySeries(), total: 0, points: 0 }]));
   const positions = new Map(days.map(({ date }, index) => [date, index]));
   const dateKeys = new Map<number, string>();
 
   function count(link: LastPracticedLink) {
     const activity = byActivity.get(link.activityId);
     if (!activity) return;
+    activity.total++;
+    activity.points += activityScore(link.status) * 100;
     if (!link.lastPracticed) {
       all.undated++;
       activity.undated++;
@@ -155,12 +163,31 @@ export function buildLastPracticedStatistics(
     activity.days[position].count++;
   }
 
+  const known = getKnownKanji(vocabulary);
   for (const word of vocabulary) {
-    word.activityVocab.forEach(count);
-    for (const form of word.verbForms) form.activityVocab.forEach(count);
+    const writing = isKanjiWritingEligible(word.japanese, known);
+    for (const link of word.activityVocab) {
+      if (link.activityId !== KANJI_WRITING_ACTIVITY_ID || writing) count(link);
+    }
+    // Practice creates missing writing links for older eligible words on demand.
+    if (writing && !word.activityVocab.some((link) => link.activityId === KANJI_WRITING_ACTIVITY_ID)) {
+      count({ activityId: KANJI_WRITING_ACTIVITY_ID, status: "WEAK", lastPracticed: null });
+    }
+    if (categoryKind(word.category) === "VERB") {
+      for (const form of word.verbForms) {
+        for (const link of form.activityVocab) {
+          if (link.activityId !== KANJI_WRITING_ACTIVITY_ID) count(link);
+        }
+      }
+    }
   }
 
-  return { all, activities: [...byActivity.values()] };
+  return {
+    all,
+    activities: [...byActivity.values()].map(({ points, ...series }) => ({
+      ...series, average: series.total ? points / series.total : null,
+    })),
+  };
 }
 
 export type JapaneseStatisticsView = JapaneseStatistics & {

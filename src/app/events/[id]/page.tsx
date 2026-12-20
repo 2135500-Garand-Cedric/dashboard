@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 import DashboardBackLink from "@/components/DashboardBack";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -13,6 +14,7 @@ import EventConversion from "@/components/calendar/EventConversion";
 const button =
   "rounded-lg border border-card-border px-3 py-2 text-sm disabled:opacity-50";
 export default function EventPage() {
+  const { confirmAction } = useSnackbar();
   const { timeZone } = useSettings();
   const params = useParams(),
     router = useRouter(),
@@ -85,11 +87,12 @@ export default function EventPage() {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => {
+                  onClick={async () => {
                     if (
-                      window.confirm(
+                      (await confirmAction(
+                        "Delete",
                         "Delete only this event/session? Linked tasks and conversion history will remain.",
-                      )
+                      ))
                     )
                       void perform(async () => {
                         await writer.current(

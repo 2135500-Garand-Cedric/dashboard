@@ -102,7 +102,48 @@ export async function readJapaneseVocabulary(
       },
     }),
   ]);
-  type Link = (typeof links)[number];
+  return assembleVocabulary(vocabulary, forms, links);
+}
+
+// Statistics never render translations, readings or conjugated text.
+export async function readStatisticsVocabulary(
+  db: import("@/generated/prisma").Prisma.TransactionClient,
+  userId: number,
+) {
+  const [words, forms, links] = await Promise.all([
+    db.vocabulary.findMany({
+      where: { userId },
+      select: {
+        id: true, japanese: true, addedDate: true,
+        category: { select: { name: true, kind: true } },
+      },
+      orderBy: { english: "asc" },
+    }),
+    db.verbForm.findMany({
+      where: { userId },
+      select: { id: true, baseVocabId: true },
+    }),
+    // Use the flat, parameterized query for the largest table to avoid Prisma
+    // model hydration for tens of thousands of practice records.
+    db.$queryRaw<{
+      activityId: number;
+      status: string;
+      lastPracticed: Date | null;
+      vocabId: number | null;
+      verbFormId: number | null;
+    }[]>`
+      SELECT "activityId", status, "lastPracticed", "vocabId", "verbFormId"
+      FROM "ActivityVocab" WHERE "userId" = ${userId}
+    `,
+  ]);
+  return assembleVocabulary(words, forms, links);
+}
+
+function assembleVocabulary<
+  Word extends { id: number },
+  Form extends { id: number; baseVocabId: number },
+  Link extends { vocabId: number | null; verbFormId: number | null },
+>(vocabulary: Word[], forms: Form[], links: Link[]) {
   const baseLinks = new Map<number, Link[]>(),
     formLinks = new Map<number, Link[]>();
   for (const link of links) {

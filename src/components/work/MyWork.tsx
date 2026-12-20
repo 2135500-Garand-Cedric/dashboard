@@ -353,7 +353,7 @@ export default function MyWork() {
                       key={task.id}
                       task={task}
                       href={taskHref(task.id)}
-                      metadata={{ status: true }}
+                      metadata={{ status: true, project: true }}
                       secondary={
                         [
                           task.isBlocked && "Blocked",
@@ -519,7 +519,7 @@ export default function MyWork() {
                     key={task.id}
                     task={task}
                     href={taskHref(task.id)}
-                    metadata={{}}
+                    metadata={{ project: true }}
                     secondary={
                       <span
                         className={
@@ -561,7 +561,7 @@ export default function MyWork() {
                     task={task}
                     href={taskHref(task.id)}
                     hideDeadline
-                    metadata={{}}
+                    metadata={{ project: true }}
                     secondary={dates
                       .map(({ kind }) =>
                         kind === "deadline"

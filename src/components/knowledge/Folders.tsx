@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import {
@@ -260,6 +261,7 @@ function FolderForm({
   onSaved: (folder: Folder) => void;
   onBusy: (busy: boolean) => void;
 }) {
+  const { confirmAction } = useSnackbar();
   const [name, setName] = useState(folder?.name || ""),
     [parent, setParent] = useState<number | null>(folder ? folder.parentId : parentId),
     [color, setColor] = useState(folder?.color || "#60a5fa"),
@@ -371,12 +373,13 @@ function FolderForm({
               type="button"
               className={button}
               disabled={busy || (!!folder.effectiveArchived && !folder.archivedAt)}
-              onClick={() => {
+              onClick={async () => {
                 if (
                   folder.archivedAt ||
-                  window.confirm(
+                  (await confirmAction(
+                    "Archive",
                     "Archive this folder and hide its contents from the active view? All articles, subfolders, and links will be kept.",
-                  )
+                  ))
                 )
                   void save(!folder.archivedAt);
               }}

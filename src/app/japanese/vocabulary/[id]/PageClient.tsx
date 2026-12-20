@@ -67,7 +67,7 @@ export default function VocabularyEditPage() {
   const vocabId = Number(params.id);
   const router = useRouter();
   const back = useDashboardBack("/japanese/vocabulary");
-  const { showMessage } = useSnackbar();
+  const { confirmAction, showMessage } = useSnackbar();
 
   const [vocab, setVocab] = useState<Vocabulary | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -166,7 +166,7 @@ export default function VocabularyEditPage() {
   };
 
   const deleteVocabulary = async () => {
-    if (confirm("Are you sure you want to delete this vocabulary?")) {
+    if (await confirmAction("Delete", "Are you sure you want to delete this vocabulary?")) {
       const res = await fetch(`/api/japanese-practice/vocabulary/${vocabId}`, { method: "DELETE" });
       if (res.ok) {
         showMessage("Vocabulary deleted successfully!");

@@ -44,7 +44,7 @@ const eventFields = {
   },
   timeZone: { ...optionalText, description: "IANA time zone for TIMED events. Use null for ALL_DAY." },
   endOccurrence: startFields.startOccurrence,
-  frequency: choice("DAILY", "WEEKLY", "MONTHLY", "YEARLY", "NONE"),
+  frequency: choice("DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY", "YEARLY", "NONE"),
   repeatUntil: optionalText,
 };
 const scope = choice("CURRENT", "SERIES");

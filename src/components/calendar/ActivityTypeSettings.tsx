@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 import { useEffect, useRef, useState } from "react";
 import { workRead } from "@/lib/work-management/client";
@@ -10,6 +11,7 @@ export default function ActivityTypeSettings({
   onClose: () => void;
   onChanged: () => void;
 }) {
+  const { confirmAction } = useSnackbar();
   const ref = useRef<HTMLDialogElement>(null),
     [items, setItems] = useState<Label[]>([]),
     [name, setName] = useState(""),
@@ -133,11 +135,12 @@ export default function ActivityTypeSettings({
             <Can capability="activity.manage">
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (
-                    window.confirm(
+                    (await confirmAction(
+                      "Delete",
                       "Delete this label? Events keep their timing and task links.",
-                    )
+                    ))
                   )
                     void change(`/api/activity-types/${item.id}`, "DELETE");
                 }}

@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 
-export const FREQUENCIES = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
+export const FREQUENCIES = ["DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY", "YEARLY"];
 export function dateInZone(now, zone) {
   return DateTime.fromJSDate(new Date(now), { zone }).toISODate();
 }
@@ -23,6 +23,7 @@ export function occurrenceDates(anchor, frequency, from, through) {
     const days = Math.round(day.diff(base, "days").days);
     if (
       frequency === "DAILY" ||
+      (frequency === "BIWEEKLY" && days % 14 === 0) ||
       (frequency === "WEEKLY" && days % 7 === 0) ||
       (frequency === "MONTHLY" && day.day === base.day) ||
       (frequency === "YEARLY" && day.month === base.month && day.day === base.day)
@@ -128,11 +129,12 @@ export function nextOccurrenceDates(anchor, frequency, from, count = 4) {
   const start = DateTime.fromISO(from, { zone: "UTC" });
   if (!base.isValid || !start.isValid || !FREQUENCIES.includes(frequency))
     throw new Error("Invalid recurrence dates or frequency.");
-  const unit = { DAILY: "days", WEEKLY: "weeks", MONTHLY: "months", YEARLY: "years" }[frequency];
-  let index = Math.max(0, Math.floor(start.diff(base, unit).as(unit)));
+  const unit = { DAILY: "days", WEEKLY: "weeks", BIWEEKLY: "weeks", MONTHLY: "months", YEARLY: "years" }[frequency];
+  const stride = frequency === "BIWEEKLY" ? 2 : 1;
+  let index = Math.max(0, Math.floor(start.diff(base, unit).as(unit) / stride));
   const result = [];
   for (let attempts = 0; result.length < count && attempts < count * 5 + 20; attempts++, index++) {
-    const candidate = base.plus({ [unit]: index });
+    const candidate = base.plus({ [unit]: index * stride });
     if (!candidate.isValid || candidate.year > 9999) break;
     if ((frequency === "MONTHLY" || frequency === "YEARLY") && candidate.day !== base.day) continue;
     if (candidate >= start) result.push(candidate.toISODate());

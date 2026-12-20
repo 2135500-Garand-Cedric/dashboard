@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -100,9 +101,10 @@ test(
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     let task, project;
-    const outside = async (dialog) => {
+    const outside = async (dialog, dirty = false) => {
       const box = await dialog.boundingBox();
       await page.mouse.click(Math.max(2, box.x - 8), box.y + 10);
+      if (dirty) await chooseSnackbar(page, "Discard");
       await dialog.waitFor({ state: "hidden" });
     };
     try {
@@ -194,8 +196,7 @@ test(
       assert.equal(await eventModal.getByLabel("Start repeated time", { exact: true }).count(), 0);
       await eventModal.getByLabel("Start date and time", { exact: true }).fill("2026-11-01T01:30");
       await eventModal.getByLabel("Start repeated time", { exact: true }).waitFor();
-      page.once("dialog", (dialog) => dialog.accept());
-      await outside(eventModal);
+      await outside(eventModal, true);
       assert.deepEqual(errors, []);
       console.log(
         "Verified saved volume/no autoplay/page persistence, finance summary/full width, task/project note modals and retained drafts, DST choices, and manual archive/status changes.",

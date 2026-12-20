@@ -33,6 +33,27 @@ type VocabularySort = {
   direction: "asc" | "desc";
 };
 
+function exportVocabulary(words: Vocabulary[]) {
+  const rows = [
+    ["Japanese", "Readings", "English", "Category", "Starred"],
+    ...words.map((word) => [
+      word.japanese, vocabularyReadings(word).join(" / "), word.english,
+      word.category_name, word.starred ? "Yes" : "No",
+    ]),
+  ];
+  function cell(value = "") {
+    const text = value ?? "";
+    const prefix = /^\s*[=+@-]/.test(text) ? "'" : "";
+    return '"' + prefix + text.replaceAll('"', '""') + '"';
+  }
+  const csv = rows.map((row) => row.map(cell).join(",")).join("\r\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+  link.download = "japanese-vocabulary.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 export default function VocabularyPage() {
   const canManage = useCapability("japanese.vocabulary.manage");
   const canPractice = useCapability("japanese.practice");
@@ -80,7 +101,7 @@ export default function VocabularyPage() {
 
     fetchData();
     loadCategories();
-  }, []);
+  }, [showMessage]);
 
   const toggleStar = async (vocabId: number, currentStarred: boolean) => {
     if (!canManage) return;
@@ -167,6 +188,14 @@ export default function VocabularyPage() {
       style={{ background: "var(--background)", color: "var(--foreground)" }}
     >
       <div className="flex flex-wrap justify-end gap-2 mb-4">
+        <button
+          type="button"
+          className="rounded-lg border border-card-border px-4 py-2 text-sm disabled:opacity-50"
+          disabled={!filteredVocab.length}
+          onClick={() => exportVocabulary(filteredVocab)}
+        >
+          Export CSV ({filteredVocab.length})
+        </button>
         {canPractice && (
           <Link
             href="/japanese/practice"

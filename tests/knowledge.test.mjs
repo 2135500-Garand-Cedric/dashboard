@@ -61,7 +61,7 @@ test("Knowledge renderer never runs HTML, embeds or remote images", () => {
   assert.ok(!html.includes('src="https://evil.example'));
   assert.ok(!html.includes('href="javascript:'));
   assert.ok(html.includes('src="/api/knowledge/1/attachments/2/file"'));
-  assert.ok(!html.includes('type="checkbox"'));
+  assert.ok(html.includes('type="checkbox"'));
   assert.ok(html.includes("Done"));
   assert.ok(html.includes("Copy"));
   for (const href of [
@@ -120,4 +120,83 @@ test("formatting places the caret inside closing Markdown markers", () => {
   assert.equal(format.formatInsertion("heading").value, "## ");
   assert.equal(format.formatInsertion("checklist").value, "- ");
   assert.equal(format.formatInsertion("bold").caret, 2);
+});
+
+test("external addresses and labeled links open separately, and local images can enlarge", () => {
+  const body = "https://example.org and [help](https://example.com/help)\n\n![diagram](/api/knowledge/images/7/file)";
+  const html = renderToStaticMarkup(React.createElement(renderer, { body }));
+  assert.equal(html.match(/target="_blank"/g)?.length, 2);
+  assert.equal(html.match(/rel="noopener noreferrer"/g)?.length, 2);
+  assert.match(html, /aria-label="Enlarge image diagram"/);
+});
+
+test("procedure blocks preserve nested Markdown and links in both branches", () => {
+  const body = [
+    "> [!WARNING] **Before starting**", "> Read [the guide](/knowledge/1).", "",
+    "> [!OPTIONAL] Save a copy", ">", "> 1. Select **Export**", "> 2. Save", "",
+    "> [!IF] Is it ready?", "> Open [instructions](/knowledge/2).", "",
+    "> [!ELSE]", "> Try [recovery](/knowledge/3).", "",
+    "> [!TIP]", "> Use `Save`.", "", "> [!SUCCESS] Complete", "> Done.",
+  ].join("\n");
+  const html = renderToStaticMarkup(React.createElement(renderer, { body }));
+  assert.deepEqual(markdown.articleLinks(body), [1, 2, 3]);
+  for (const part of ["Warning", "<strong>Before starting</strong>", "<details", "<ol", "Export",
+      "Is it ready?", ">Yes</button>", ">No</button>", "instructions", "recovery", "Tip", "Success"]) {
+    assert.ok(html.includes(part), part);
+  }
+  assert.doesNotMatch(html, /\[!/);
+});
+
+test("literal blocks, normal quotes, orphan else and non-list brackets stay readable", () => {
+  const body = "~~~md\n> [!WARNING] Literal\n~~~\n\n> Just text\n\n> [!ELSE]\n> Keep this\n\n[x] Text\n\n- [ ] Pending\n- [x] Done";
+  const html = renderToStaticMarkup(React.createElement(renderer, { body }));
+  assert.match(html, /\[!WARNING\] Literal/);
+  assert.match(html, /\[!ELSE\]/);
+  assert.match(html, /\[x\] Text/);
+  assert.equal(html.match(/type="checkbox"/g)?.length, 2);
+  assert.equal(html.match(/checked=""/g)?.length, 1);
+  assert.doesNotMatch(html, /<aside/);
+});
+
+test("block insertion quotes each selected line and keeps the alternate path", () => {
+  const sample = format.articleBlocks.find(item => item.label === "If / else");
+  const { value, caret } = format.insertArticleBlock(sample.example, "one\n\ntwo");
+  assert.match(value, /> one\n> \n> two\n\n> \[!ELSE\]/);
+  assert.ok(value.slice(0, caret).endsWith("?"));
+});
+
+test("quick insert creates empty Markdown blocks and places the cursor after the marker", () => {
+  for (const { kind } of format.articleBlocks) {
+    const { value, caret } = format.quickBlock(kind, "", 0, 0);
+    const marker = kind === "CHECKLIST" ? "- [ ] " : `> [!${kind}] `;
+    assert.equal(value.slice(0, caret), marker);
+    assert.equal(value.includes("[!ELSE]"), kind === "IF");
+  }
+  const body = "Intro\nfirst\nsecond\nEnd";
+  const block = format.quickBlock("WARNING", body, 6, 18);
+  assert.equal(block.value, "\n> [!WARNING] \n> first\n> second\n");
+  assert.equal(format.quickBlock("CHECKLIST", body, 6, 18).value, "\n- [ ] first\n- [ ] second\n");
+});
+
+test("nested tools preserve quote depth, selection, both branches and following text", () => {
+  const warning = format.articleBlocks.find(block => block.kind === "WARNING");
+  const body = "> [!OPTIONAL] Backup\n> First\n> Second\n> Continue";
+  const start = body.indexOf("First");
+  const end = body.indexOf("\n> Continue");
+  const wrapped = format.editorBlock(warning, body, start, end, false);
+  const result = body.slice(0, start) + wrapped.value + body.slice(end);
+  assert.equal(result, "> [!OPTIONAL] Backup\n> > [!WARNING] \n> > First\n> > Second\n>\n> Continue");
+  assert.equal(result.slice(0, start + wrapped.caret).split("\n").at(-1), "> > [!WARNING] ");
+  const html = renderToStaticMarkup(React.createElement(renderer, { body: result }));
+  assert.match(html, /<details.*<aside.*Second.*<\/aside>.*Continue.*<\/details>/s);
+
+  const decision = format.articleBlocks.find(block => block.kind === "IF");
+  const parent = "> > ";
+  const example = format.editorBlock(decision, parent, 4, 4, true);
+  assert.match(parent + example.value, /^> > > \[!IF\].*\n> > > \[!ELSE\]\n> > > Create/s);
+  const pasted = format.nestBlock(parent, 4, 4, decision.example, decision.example.length);
+  assert.equal(pasted.value, example.value);
+  assert.equal(pasted.caret, pasted.value.length);
+  const bare = format.editorBlock(warning, ">", 1, 1, false);
+  assert.equal(">" + bare.value, "> > [!WARNING] \n> > ");
 });

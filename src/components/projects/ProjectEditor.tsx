@@ -183,8 +183,8 @@ export default function ProjectEditor({
         <button
           type="button"
           disabled={busy}
-          onClick={() => {
-            if (leave()) onCancel();
+          onClick={async () => {
+            if (await leave()) onCancel();
           }}
           className="rounded border border-card-border px-4 py-2 text-sm"
         >

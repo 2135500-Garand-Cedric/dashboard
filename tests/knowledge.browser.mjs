@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -163,8 +164,8 @@ test(
         ),
       );
       await page.getByRole("link", { name: "Back", exact: false }).click({ trial: true });
-      page.once("dialog", (dialog) => dialog.dismiss());
       await page.getByRole("link", { name: "Back", exact: false }).click();
+      await chooseSnackbar(page, "Cancel");
       assert.ok(page.url().endsWith("/edit"));
       await page.getByRole("button", { name: "Save article", exact: true }).click();
       await page.waitForURL(new RegExp(`/knowledge/${articleId}$`));
@@ -172,8 +173,8 @@ test(
       await page.getByRole("button", { name: /Revision 1 · CREATED/ }).click();
       const history = page.getByRole("dialog", { name: "Revision 1", exact: true });
       await history.waitFor();
-      page.once("dialog", (dialog) => dialog.accept());
       await history.getByRole("button", { name: "Restore this content", exact: true }).click();
+      await chooseSnackbar(page, "Restore");
       await page.getByRole("heading", { name: "Recovery", exact: true }).waitFor();
       for (const width of [390, 768, 1440, 2560]) {
         await page.setViewportSize({ width, height: 900 });

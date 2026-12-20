@@ -53,7 +53,7 @@ export default function EventConversion({
     ),
     [date, setDate] = useState(event.allDayStart ?? ""),
     [local, setLocal] = useState(
-      event.date ? localParts(event.date, event.appTimeZone) : "",
+      event.date ? localParts(event.date, event.appTimeZone).slice(0, 16) : "",
     ),
     [zone] = useState(event.appTimeZone),
     [occurrence, setOccurrence] = useState("");
@@ -283,7 +283,7 @@ export default function EventConversion({
                     Keep as a real event related to the task
                   </option>
                   <option value="PLACEHOLDER">
-                    Legacy deadline placeholder — supersede display
+                    Replace a deadline-only event with the task deadline
                   </option>
                 </select>
               </label>
@@ -394,7 +394,7 @@ export default function EventConversion({
                         <input
                           aria-label="Converted deadline time"
                           type="datetime-local"
-                          step="1"
+                          step="60"
                           required
                           value={local}
                           onChange={(e) => {

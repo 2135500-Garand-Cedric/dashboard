@@ -67,3 +67,17 @@ test("event reminder overrides inherit, disable or use a bounded explicit offset
   for (const minutes of ["15", -2, 1.5, 99999])
     assert.throws(() => core.parseEventFields({ reminderMinutes: minutes }), /reminder/);
 });
+
+test("archived links are hidden without erasing the stored event relationships", () => {
+  const row = {
+    conversions: [],
+    taskLinks: [
+      { todoId: 1, role: "RELATED", todo: { id: 1, userId: 1, archivedAt: new Date() } },
+      { todoId: 2, role: "RELATED", todo: { id: 2, userId: 1, archivedAt: null } },
+    ],
+  };
+  const event = core.eventDTO(row);
+  assert.deepEqual(event.taskLinks.map((link) => link.todoId), [2]);
+  assert.equal(event.linkedTodoId, 2);
+  assert.equal(row.taskLinks.length, 2);
+});

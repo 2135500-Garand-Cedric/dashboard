@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import { useEffect, useRef, useState } from "react";
 import { createWorkWriter } from "@/lib/work-management/client";
 import { useInitialTaskLoad, useTaskRead } from "@/components/work/TaskInitialLoad";
@@ -29,6 +30,7 @@ export default function RecurrenceControl({
   onChanged: () => void;
   disabled?: boolean;
 }) {
+  const { confirmAction } = useSnackbar();
   const read = useTaskRead();
   const [series, setSeries] = useState<Series | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -64,9 +66,10 @@ export default function RecurrenceControl({
     if (lock.current) return;
     if (
       (stop || !frequency) &&
-      !window.confirm(
+      !(await confirmAction(
+        "Stop repeating",
         "Stop repeating? Untouched future copies will be removed. This occurrence, past history and edited copies will stay.",
-      )
+      ))
     )
       return;
     lock.current = true;

@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createRequire } from "node:module";
@@ -185,12 +186,14 @@ test(
           await details
             .getByRole("textbox", { name: "Task title", exact: true })
             .fill(`${prefix} unsaved`);
-          page.once("dialog", (dialog) => dialog.dismiss());
           await back.click();
+          await chooseSnackbar(page, "Cancel");
           assert.ok(await details.isVisible(), "Cancelled discard keeps the task page open.");
-          page.once("dialog", (dialog) => dialog.accept());
+          await back.click();
+          await chooseSnackbar(page, "Discard");
+        } else {
+          await back.click();
         }
-        await back.click();
         await page.waitForURL((url) => url.pathname === "/todos");
         await page.getByRole("button", { name: "Hide search and filters", exact: true }).click();
         await nav("Settings");

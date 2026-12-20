@@ -133,6 +133,11 @@ test(
       await firstCard
         .getByRole("button", { name: "Edit", exact: true })
         .click();
+      await page.waitForFunction(() => {
+        const field = document.activeElement;
+        return field?.tagName === "TEXTAREA" && field.id.startsWith("note-") &&
+          field.selectionStart === field.value.length && field.selectionEnd === field.value.length;
+      });
       await firstCard
         .getByLabel("Edit note", { exact: true })
         .fill(prefix + " local edit");

@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createRequire } from "node:module";
@@ -152,8 +153,8 @@ test(
         await section.getByText("Notification preferences saved.", { exact: true }).waitFor();
         assert.equal(model.settings.leadMinutes, 60);
         assert.equal(model.settings.dateOnlyTime, "08:30");
-        page.once("dialog", (dialog) => dialog.accept());
         await section.getByRole("button", { name: "Disable device" }).click();
+        await chooseSnackbar(page, "Disable");
         await section.getByText("No devices enabled yet.", { exact: true }).waitFor();
         assert.equal(
           await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),

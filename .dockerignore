@@ -29,3 +29,6 @@ src/generated/prisma
 *.key
 coverage
 dev
+
+# Local documents and troubleshooting samples
+debug-files/

@@ -1,4 +1,5 @@
 "use client";
+import { useSnackbar } from "@/context/SnackbarContext";
 import Can from "@/components/accounts/Can";
 /* eslint-disable @next/next/no-img-element -- Authenticated originals bypass the public image optimizer. */
 import { useRef, useState } from "react";
@@ -37,6 +38,7 @@ export function InlineImages({
   onInsert: (markdown: string) => void;
   body: string;
 }) {
+  const { confirmAction } = useSnackbar();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [refresh, setRefresh] = useState(0),
@@ -101,9 +103,10 @@ export function InlineImages({
   }
   async function remove(image: ImageRecord) {
     if (
-      !window.confirm(
+      !(await confirmAction(
+        "Remove",
         "Remove this original image? Saved article revisions that use it will no longer display it.",
-      )
+      ))
     )
       return;
     setBusy(true);
@@ -182,9 +185,10 @@ export function InlineImages({
                 !articleId
                   ? async () => {
                       if (
-                        !window.confirm(
+                        !(await confirmAction(
+                          "Restart",
                           "Start adding unsaved images again? Remove any old image lines from the article and reinsert the images you want to keep.",
-                        )
+                        ))
                       )
                         return;
                       if (draftId)

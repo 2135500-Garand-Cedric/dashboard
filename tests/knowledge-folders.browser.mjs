@@ -1,3 +1,4 @@
+import { chooseSnackbar } from "./snackbar.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -154,11 +155,11 @@ test(
         .waitFor();
       assert.equal((await request(`/api/knowledge/${id}`)).folderId, child.id);
       await page.getByRole("button", { name: "Manage folder", exact: true }).click();
-      page.once("dialog", (dialog) => dialog.accept());
       await page
         .getByRole("dialog", { name: "Manage folder", exact: true })
         .getByRole("button", { name: "Archive folder", exact: true })
         .click();
+      await chooseSnackbar(page, "Archive");
       await page
         .getByRole("dialog", { name: "Manage folder", exact: true })
         .waitFor({ state: "hidden" });

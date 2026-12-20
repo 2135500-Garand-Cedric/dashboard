@@ -760,6 +760,28 @@ test(
           assert.equal(stopped.recurrence.active, false);
         },
       );
+      await t.test("biweekly tasks and events use the same inclusive fortnightly schedule", async () => {
+        const recurrence = { frequency: "BIWEEKLY", until: shiftDate(today, 42) };
+        const todo = await server.createTodo({
+          title: "Fortnightly review",
+          firstDeadline: { kind: "DATE", date: today },
+          recurrence,
+        }, command());
+        const event = await server.createEvent({
+          title: "Fortnightly check-in",
+          timing: { kind: "ALL_DAY", startDate: today, endExclusive: shiftDate(today, 1) },
+          recurrence,
+        }, command());
+        for (const [model, id] of [[db.todo, todo.recurrenceId], [db.event, event.recurrenceId]]) {
+          assert.ok(id);
+          const rows = await model.findMany({
+            where: { recurrenceId: id },
+            select: { recurrenceDate: true },
+            orderBy: { recurrenceDate: "asc" },
+          });
+          assert.deepEqual(rows.map((row) => row.recurrenceDate), [0, 14, 28, 42].map((days) => shiftDate(today, days)));
+        }
+      });
     } finally {
       await db.$disconnect();
     }

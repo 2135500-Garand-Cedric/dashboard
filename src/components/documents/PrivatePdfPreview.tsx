@@ -28,16 +28,16 @@ export default function PrivatePdfPreview({
   }, []);
   useEffect(() => {
     let cancelled = false;
-    let loading: ReturnType<typeof import("pdfjs-dist").getDocument> | undefined;
+    let loading: ReturnType<typeof import("pdfjs-dist/legacy/build/pdf.mjs").getDocument> | undefined;
     setDocument(null);
     setPage(1);
     setError("");
     setRendering(true);
-    void import("pdfjs-dist")
+    void import("pdfjs-dist/legacy/build/pdf.mjs")
       .then((pdfjs) => {
         if (cancelled) return;
         pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-          "pdfjs-dist/build/pdf.worker.min.mjs",
+          "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
           import.meta.url,
         ).toString();
         loading = pdfjs.getDocument({
@@ -45,6 +45,7 @@ export default function PrivatePdfPreview({
           enableXfa: false,
           useSystemFonts: true,
           useWasm: false,
+          wasmUrl: new URL("/pdfjs/", window.location.origin).href,
           maxImageSize: 40000000,
           canvasMaxAreaInBytes: 32000000,
         });

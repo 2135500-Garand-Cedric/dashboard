@@ -5,12 +5,14 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 export default function TaskModal({
   open,
   title,
+  wide = false,
   busy = false,
   onClose,
   children,
 }: {
   open: boolean;
   title: string;
+  wide?: boolean;
   busy?: boolean;
   onClose: () => void;
   children: ReactNode;
@@ -31,7 +33,7 @@ export default function TaskModal({
     <dialog
       ref={dialog}
       aria-labelledby={titleId}
-      className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-2xl border border-card-border bg-card-bg p-5 text-foreground shadow-2xl backdrop:bg-black/60 sm:p-6"
+      className={`fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] ${wide ? "max-w-4xl" : "max-w-xl"} overflow-y-auto rounded-2xl border border-card-border bg-card-bg p-5 text-foreground shadow-2xl backdrop:bg-black/60 sm:p-6`}
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onClose();

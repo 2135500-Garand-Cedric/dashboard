@@ -77,6 +77,7 @@ const calendarChoices: Record<string, Record<string, string>> = {
   scope: { CURRENT: "This occurrence", SERIES: "Entire series" },
   frequency: {
     DAILY: "Daily",
+    BIWEEKLY: "Every two weeks",
     WEEKLY: "Weekly",
     MONTHLY: "Monthly",
     YEARLY: "Yearly",

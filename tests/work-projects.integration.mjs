@@ -85,7 +85,16 @@ test(
           a = results[0];
           projectIds.push(a.id);
           b = await project("B");
-          assert.equal(a.stages.length, 4);
+          assert.deepEqual(a.stages, []);
+          assert.deepEqual(b.stages, []);
+          async function addStages(project) {
+            for (const name of ["Requirements", "Implementation", "Testing", "Launch"]) {
+              project = await api.projectStageCommand(project.id, { name, position: project.stages.length }, command(project));
+            }
+            return project;
+          }
+          a = await addStages(a);
+          b = await addStages(b);
           assert.deepEqual(
             a.stages.map((row) => row.name),
             ["Requirements", "Implementation", "Testing", "Launch"],
