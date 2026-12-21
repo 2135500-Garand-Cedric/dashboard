@@ -64,7 +64,8 @@ function tool(
 }
 
 export const maxCalendarLookupPage = 313;
-export const maxCalendarLookupDays = 14;
+const calendarWindowDays = 14;
+export const maxCalendarLookupDays = 31;
 
 const registry = {
   find_tasks: {
@@ -72,7 +73,7 @@ const registry = {
     capability: "work.read",
     definition: tool(
       "find_tasks",
-      "Find tasks by ID, title, or activity type name. Use activityType to narrow a title search. Ask if ambiguous. For a unique task, select description, people, checklist, or summary (dates and status). Use no offset unless continuing a partial description.",
+      "Find by ID, title or activityType. For edits, use summary with a confirmed ID or unique title. Ask if ambiguous or proposalTarget:false. Details: dates/status (summary), description, people, checklist. Offset only to continue descriptions.",
       {
         ...lookupFields,
         detail: {
@@ -173,8 +174,69 @@ export type AssistantReadResult =
       hasMore: boolean;
       totalCount?: number;
       nextPage?: number;
+      dateRange?: { from: string; through: string; windows: number; unfiltered: boolean; page: number };
     }
   | { status: "invalid" | "unavailable" };
+
+// Resolve an explicit named month or a pair of dates independently of the model.
+export function requestedCalendarRange(message: string) {
+  if (!/\b(?:calendar|agenda|commitments)\b/i.test(message)) return;
+  const dates = [...message.matchAll(/\b\d{4}-\d\d-\d\d\b/g)].map(([date]) => date);
+  if (dates.length === 2) {
+    try {
+      const [from, through] = dates.map(calendarDate);
+      const days = (Date.parse(through) - Date.parse(from)) / 86400000 + 1;
+      if (days > 0 && days <= maxCalendarLookupDays) return { from, through };
+    } catch {
+      return;
+    }
+  }
+  const months = "January February March April May June July August September October November December".split(" ");
+  const matches = [...message.matchAll(new RegExp("\\b(" + months.join("|") + ") (20\\d\\d)\\b", "gi"))];
+  if (matches.length !== 1) return;
+  const [, name, year] = matches[0];
+  const month = months.findIndex((label) => label.toLowerCase() === name.toLowerCase()) + 1;
+  return {
+    from: year + "-" + String(month).padStart(2, "0") + "-01",
+    through: new Date(Date.UTC(Number(year), month, 0)).toISOString().slice(0, 10),
+  };
+}
+
+export type CalendarPageProof = {
+  from: string; through: string; page: number; total: number; hasMore: boolean; keys: string[];
+};
+
+export function coversCalendarRange(range: { from: string; through: string }, observations: CalendarPageProof[]) {
+  const groups = new Map<string, Map<number, CalendarPageProof>>();
+  for (const observation of observations) {
+    const key = observation.from + "/" + observation.through;
+    const pages = groups.get(key) ?? new Map<number, CalendarPageProof>();
+    pages.set(observation.page, observation);
+    groups.set(key, pages);
+  }
+  const intervals: CalendarPageProof[] = [];
+  for (const pages of groups.values()) {
+    const first = pages.get(1);
+    if (!first) continue;
+    const keys = new Set<string>();
+    for (let page = 1; pages.has(page); page++) {
+      const next = pages.get(page)!;
+      if (first.total !== next.total || next.keys.some((key) => keys.has(key))) break;
+      for (const key of next.keys) keys.add(key);
+      if (!next.hasMore) {
+        if (keys.size === first.total) intervals.push(first);
+        break;
+      }
+    }
+  }
+  let day = range.from;
+  for (const interval of intervals.sort((a, b) => a.from.localeCompare(b.from))) {
+    if (interval.from > day) break;
+    if (interval.through >= day) day = nextCalendarDate(interval.through);
+    if (day > range.through) return true;
+  }
+  return false;
+}
 
 export function assistantReadTools(
   actor: Actor,
@@ -337,7 +399,7 @@ function calendarLookup(value: unknown, timeZone: string) {
     history: "true",
   });
   if (layer) params.set("layers", layer);
-  return { params, page, ...search };
+  return { params, page, ...search, from, endDate };
 }
 
 async function recordsFor(
@@ -532,9 +594,20 @@ export async function calendarRecords(
       return { status: "ok", timeZone, records: [], totalCount: 0, hasMore: false };
     if (!requested) params.set("layers", layers.join(","));
     const offset = (lookup.page - 1) * calendarPageSize;
-    const { items } = await runAsActor(actor, () =>
-      runInTimeZone(timeZone, () => calendarFeed(params, db)),
-    );
+    const windows: URLSearchParams[] = [];
+    for (let day = lookup.from!; day < lookup.endDate!;) {
+      const next = new Date(Date.parse(day) + calendarWindowDays * 86400000).toISOString().slice(0, 10);
+      const end = next < lookup.endDate! ? next : lookup.endDate!;
+      const window = new URLSearchParams(params);
+      window.set("start", dayStart(day, timeZone).toISOString());
+      window.set("end", dayStart(end, timeZone).toISOString());
+      windows.push(window);
+      day = end;
+    }
+    const pages = await runAsActor(actor, () => runInTimeZone(timeZone, () =>
+      Promise.all(windows.map((window) => calendarFeed(window, db)))));
+    const items = [...new Map(pages.flatMap(({ items }) => items).map((item) =>
+      [JSON.stringify([item.id, item.start]), item] as const)).values()];
     const ordered = items
       .filter(({ title, extendedProps }) => {
         const label = (extendedProps.plainTitle ?? title).toLowerCase();
@@ -584,6 +657,11 @@ export async function calendarRecords(
       timeZone,
       records,
       totalCount: ordered.length,
+      dateRange: {
+        from: lookup.from!, through: new Date(Date.parse(lookup.endDate!) - 86400000).toISOString().slice(0, 10),
+        windows: windows.length, page: lookup.page,
+        unfiltered: !requested && !lookup.terms.length && !lookup.activityType,
+      },
       hasMore,
       ...(hasMore ? { nextPage: lookup.page + 1 } : {}),
     };

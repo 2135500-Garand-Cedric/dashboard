@@ -48,3 +48,12 @@ test("historical pagination only records complete coverage for compatible contig
   assert.deepEqual(queryPageCoverage([first, { ...last, rowKeys: [10] }]), []);
   assert.deepEqual(queryPageCoverage([first, { ...last, totalCount: 3 }]), []);
 });
+
+test("short referential follow-ups retain a bounded recent scope", () => {
+  const { selectConversationTurns } = load("src/lib/assistant/conversation-context.ts");
+  const newest = Array.from({ length: 12 }, (_, i) => ({ prompt: "Alpha " + i, answer: "", sources: [], provenance: [] }));
+  for (const message of ["Which one should I prioritize?", "What about the other one?", "Why?", "Move its deadline.", "When should I work on it?"]) {
+    assert.deepEqual(selectConversationTurns(newest, message).map(({ index }) => index), [0, 1, 2]);
+  }
+  assert.equal(selectConversationTurns(newest, "Show Japanese progress.").length, 0);
+});

@@ -151,7 +151,7 @@ export function turnPaths(turn: Pick<HistoricalTurn, "sources" | "provenance">) 
 const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}-]{3,}/gu) ?? []);
 const stopWords = words("the and for with this that those from into about when what which how did does are was were can could tell show please tasks project projects calendar deadline today tomorrow earlier");
 
-const followUpLanguage = /\b(?:it|its|they|them|those|that|these|ones|earlier|previous|same|why|follow up|this (?:task|project|event)|which (?:category|merchant))\b/i;
+const followUpLanguage = /\b(?:it|its|they|them|those|that|these|ones|which one|(?:the )?other one|earlier|previous|same|why|follow up|this (?:task|project|event)|which (?:category|merchant))\b/i;
 
 export function usesConversationReference(message: string) {
   return followUpLanguage.test(message);
@@ -165,6 +165,9 @@ export function selectConversationTurns<T extends HistoricalTurn>(newest: T[], m
       ...objects(turn.provenance).filter(({ query }) => query).map(({ query }) => JSON.stringify(query))].join(" "));
     return { turn, index, score: terms.filter((term) => haystack.has(term)).length };
   });
+  // Short anaphoric questions often have no shared keywords. Keep the
+  // immediately preceding scope ahead of older coincidental keyword hits.
+  if (followUp && message.length <= 100) return ranked.slice(0, 3);
   return ranked.filter(({ index, score }) => score > 0 || (followUp && index < 3))
     .sort((a, b) => b.score - a.score || a.index - b.index).slice(0, 6);
 }
@@ -176,6 +179,7 @@ export async function conversationContext(db: DB, authority: Authority, newest: 
   const references = new Map<string, Promise<Reference | null>>();
   const stable = new Map<string, Reference>();
   const observations: Prisma.JsonObject[] = [];
+  let focusedTask: string | undefined;
   let recentModule: AssistantReadSource | undefined;
   const authorizedPaths = new Set<string>();
   const proofs: SearchProof[] = [];
@@ -194,6 +198,19 @@ export async function conversationContext(db: DB, authority: Authority, newest: 
     }));
     if (resolved.some((record) => !record)) continue;
     recentModule ??= resolved.find((record) => record && ["finance", "japanese", "notepad", "knowledge", "files"].includes(record.module))?.module;
+    if (index === 0) {
+      const tasks = new Set(objects(turn.sources).map(({ href }) => href)
+        .filter((path): path is string => typeof path === "string" && /^\/todos\/\d+$/.test(path)));
+      // A grouped review may cite no rows in its text. Only recover a
+      // named referent if it was read and still resolves in this turn.
+      if (!tasks.size) {
+        for (const record of resolved) {
+          if (record?.module === "tasks" && record.id && record.title &&
+              turn.prompt.toLowerCase().includes(record.title.toLowerCase())) tasks.add(record.href);
+        }
+      }
+      if (tasks.size === 1) focusedTask = [...tasks][0];
+    }
     const labels = new Map(objects(turn.sources).map(({ reference, href }) => {
       const record = resolved.find((field) => field?.href === href);
       return [reference, record?.id ? ` (${record.entity} ID ${record.id})` : ""];
@@ -221,7 +238,7 @@ export async function conversationContext(db: DB, authority: Authority, newest: 
   const history = authorized.sort((a, b) => b.index - a.index).flatMap(({ prompt, answer }) => [
     { role: "user" as const, content: prompt }, { role: "assistant" as const, content: answer },
   ]);
-  return { history, records: [...stable.values()], recentModule, observations, proofs, paths: [...authorizedPaths], omitted: newest.length - history.length / 2 };
+  return { history, focusedTask, records: [...stable.values()], recentModule, observations, proofs, paths: [...authorizedPaths], omitted: newest.length - history.length / 2 };
 }
 
 

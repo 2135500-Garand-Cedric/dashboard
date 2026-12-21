@@ -92,6 +92,7 @@ There is no dedicated portfolio module in the app routes. General record deletio
 
 - Phase 4 preserves validated query scope, filters, archive selection, grouping, authorized source metadata, exact result count, and query time where available. Persist these with the conversation and recheck access before reusing them.
 - Phase 7 renders safe Markdown headings, lists, tables, fenced code blocks, paragraphs, and inline citations. It handles unfinished Markdown in a streaming preview and replaces the preview with the validated final response. Sanitize rendered content and link protocols.
+- Phase 7 uses a Notepad-specific link label for saved note receipts. Replace the current “Open saved task” label with “Open saved note” when the receipt links to Notepad.
 - Phase 7 builds filtered destinations and collection-level source cards from stored provenance through trusted application code. Use existing dashboard filters, validate each filter, and recheck the viewer's authorization. For the two-project incomplete task count, All Work should open with both project filters set, archived records excluded, and `DONE` and `CANCELLED` excluded. Show the historical count and query time separately from the dashboard's current filtered results. Explain unsupported filters in the destination. Model-generated URLs cannot supply these destinations.
 
 ### Phase 1–3 manual acceptance regression

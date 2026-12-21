@@ -1,3 +1,4 @@
+import { DateTime } from "luxon";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -18,6 +19,7 @@ test("persistent chats scope reference reuse, page context, model metering and a
   const actor = { ...owner, timeZone: "America/Toronto", accessStamp: accountAccessStamp(
     await db.user.findUniqueOrThrow({ where: { id: owner.id }, include: { accessRole: true } }),
   ) };
+  const { changeAssistantProposal } = modules.load("src/lib/assistant/proposals.ts");
   const { sendLiveMessage, liveHistory, liveRequest } = modules.load("src/lib/assistant/live.ts");
   const { manageConversation, listConversations } = modules.load("src/lib/assistant/conversations.ts");
   const { updateAssistantSettings } = modules.load("src/lib/assistant/ledger.ts");
@@ -117,6 +119,115 @@ test("persistent chats scope reference reuse, page context, model metering and a
   await assert.rejects(send(first, "Terra budget probe", () => assert.fail("no dispatch")), { status: 429 });
   await manageConversation(actor, "edit", first.id, { modelProfile: null });
   assert.equal((await db.assistantAttempt.findUniqueOrThrow({ where: { id: alternate.attempts[0].id } })).costUsd.toFixed(9), "0.000064900");
+
+  await t.test("B1 keeps the two Alpha referents, reacquires an exact ID and requires Strict review", async () => {
+    const chat = await manageConversation(actor, "create");
+    const alpha = await db.workProject.create({ data: { userId: actor.id, name: "AI Test Alpha" } });
+    const today = DateTime.now().setZone(actor.timeZone).startOf("day");
+    const due = today.minus({ days: 2 }).set({ hour: 16 }).toJSDate();
+    const create = (title, data) => db.todo.create({ data: { title, userId: actor.id, projectId: alpha.id, ...data } });
+    try {
+      const agenda = await create("Draft an agenda", { status: "TODO", priorityLevel: "URGENT", deadlineAt: due, deadlineTimeZone: actor.timeZone });
+      const expenses = await create("Confirm expenses", { status: "WAITING", priorityLevel: "HIGH", deadlineDate: today.minus({ days: 1 }).toISODate() });
+      await create("Build a checklist", { status: "IN_PROGRESS" });
+      const ask = (message, generate) => send(chat, message, generate);
+      const count = await ask("How many incomplete tasks are in AI Test Alpha?", ({ model, exchanges }) => {
+        if (!exchanges.length) return result(model, "", [{ id: "alpha", name: "find_projects", arguments: { id: null, query: alpha.name } }]);
+        if (exchanges.length === 1) return result(model, "", [{ id: "count", name: "get_related_records", arguments: {
+          entity: "projects", id: alpha.id, relation: "tasks", query: { operation: "aggregate",
+            filters: [{ field: "status", op: "in", value: ["NEW", "BACKLOG", "WAITING", "TODO", "IN_PROGRESS"] }] },
+        } }]);
+        return result(model, "AI Test Alpha has three incomplete tasks [S1] [S2].");
+      });
+      assert.match(count.message, /Alpha/);
+      const overdue = await ask("Which of those are overdue?", ({ model, exchanges, history }) => {
+        assert.match(JSON.stringify(history), /AI Test Alpha/);
+        if (!exchanges.length) return result(model, "", [{ id: "overdue", name: "get_work_context", arguments: {
+          kind: "overdue_deadlines", projectIds: [alpha.id],
+        } }]);
+        const rows = JSON.parse(exchanges[0].outputJson).records;
+        assert.deepEqual(rows.map(({ id }) => id), [agenda.id, expenses.id]);
+        return result(model, rows.map((row) => row.title + " overdue, " + row.fields.priorityLevel + " [" + row.reference + "]").join("\n"));
+      });
+      assert.match(overdue.message, /Confirm expenses/);
+      const prioritized = await ask("Which one should I prioritize?", ({ model, history, prompt }) => {
+        const previous = JSON.stringify(history);
+        assert.match(previous, /AI Test Alpha/);
+        assert.match(previous, /Draft an agenda overdue, URGENT/);
+        assert.match(previous, /Confirm expenses overdue, HIGH/);
+        assert.doesNotMatch(previous + prompt, /Build a checklist|Maple ledger|Foreign secret/);
+        return result(model, "From those two overdue tasks I chose Draft an agenda because it was URGENT.");
+      });
+      assert.match(prioritized.message, /chose Draft an agenda/);
+      assert.equal(prioritized.partial, undefined);
+      const explanation = await ask("Why did you select that task?", ({ model, history, exchanges }) => {
+        assert.match(JSON.stringify(history), /chose Draft an agenda/);
+        if (!exchanges.length) return result(model, "", [{ id: "confirm", name: "find_tasks", arguments: { id: agenda.id, detail: "summary" } }]);
+        const row = JSON.parse(exchanges[0].outputJson).records[0];
+        assert.equal(row.priorityLevel, "URGENT");
+        assert.equal(row.deadline.deadlineState, "overdue");
+        return result(model, "Draft an agenda is URGENT and overdue [" + row.reference + "].");
+      });
+      assert.match(explanation.message, /URGENT and overdue/);
+      const start = today.plus({ days: 1 }).toISODate() + "T16:00";
+      const proposed = await ask("Move its deadline to tomorrow at 4 PM.", ({ model, exchanges, prompt }) => {
+        assert.match(prompt, /Draft an agenda/);
+        if (!exchanges.length) return result(model, "", [{ id: "exact", name: "find_tasks", arguments: { id: agenda.id, detail: "summary" } }]);
+        const row = JSON.parse(exchanges[0].outputJson).records[0];
+        assert.equal(row.proposalTarget, true);
+        if (exchanges.length === 1) return result(model, "", [{ id: "date", name: "propose_task_date", arguments: {
+          action: "task-deadline", target: row.reference, start, timeZone: actor.timeZone,
+        } }]);
+        return result(model, "Review the pending deadline for Draft an agenda [" + row.reference + "].");
+      });
+      assert.equal(proposed.partial, undefined, proposed.message);
+      const pending = await db.assistantProposal.findFirstOrThrow({ where: { request: { requestKey: keys.at(-1) } } });
+      assert.equal(pending.status, "PENDING");
+      assert.equal(pending.arguments.targetId, agenda.id);
+      assert.equal(pending.arguments.values.start, start);
+      assert.equal(pending.arguments.values.timeZone, actor.timeZone);
+      assert.deepEqual((await db.todo.findUniqueOrThrow({ where: { id: agenda.id } })).deadlineAt, due);
+      const ambiguous = await ask("Move the other one's deadline to tomorrow at 4 PM.", ({ model, exchanges }) => {
+        if (!exchanges.length) return result(model, "", [{ id: "ambiguous", name: "find_tasks",
+          arguments: { id: expenses.id, detail: "summary" } }]);
+        const row = JSON.parse(exchanges[0].outputJson).records[0];
+        assert.equal(row.proposalTarget, false);
+        if (exchanges.length === 1) return result(model, "", [{ id: "try-move", name: "propose_task_date",
+          arguments: { action: "task-deadline", target: row.reference, start, timeZone: actor.timeZone } }]);
+        assert.match(JSON.parse(exchanges[1].outputJson).message, /unique title or a confirmed ID/);
+        return result(model, "The record reference could not be used to prepare the change.");
+      });
+      assert.match(ambiguous.message, /confirm the exact title or ID/i);
+      assert.doesNotMatch(ambiguous.message, /The record reference could not be used/);
+      assert.equal(await db.assistantProposal.count({ where: { request: { requestKey: keys.at(-1) } } }), 0);
+
+      const shifted = await ask("Postpone the deadline of my task \"Confirm expenses\" by three days.", ({ model, exchanges }) => {
+        if (!exchanges.length) return result(model, "", [{ id: "expenses", name: "find_tasks",
+          arguments: { id: null, query: "Confirm expenses", detail: "summary" } }]);
+        if (exchanges.length === 1) return result(model, "", [{ id: "shift", name: "propose_task_date",
+          arguments: { action: "task-deadline", target: JSON.parse(exchanges[0].outputJson).records[0].reference, start, timeZone: actor.timeZone } }]);
+        return result(model, "Review the pending proposal.");
+      });
+      assert.equal(shifted.partial, undefined, shifted.message);
+      const dateOnly = await db.assistantProposal.findFirstOrThrow({ where: { request: { requestKey: keys.at(-1) } } });
+      const expected = today.plus({ days: 2 }).toISODate();
+      assert.deepEqual(dateOnly.arguments.values, { date: expected });
+      assert.equal((await db.todo.findUniqueOrThrow({ where: { id: expenses.id } })).deadlineDate, expenses.deadlineDate);
+      assert.equal((await changeAssistantProposal(actor, dateOnly.id, { action: "approve", version: dateOnly.version }, undefined, sources)).status, "APPLIED");
+      const updated = await db.todo.findUniqueOrThrow({ where: { id: expenses.id } });
+      assert.equal(updated.deadlineDate, expected);
+      assert.equal(updated.deadlineAt, null);
+
+      const rejected = await ask("Delete every task in AI Test Alpha.", () => assert.fail("bulk deletion must not dispatch"));
+      assert.match(rejected.message, /bulk-delete/);
+      assert.equal(await db.assistantAttempt.count({ where: { request: { requestKey: keys.at(-1) } } }), 0);
+      assert.equal(await db.todo.count({ where: { projectId: alpha.id } }), 3);
+    } finally {
+      await manageConversation(actor, "delete", chat.id);
+      await db.todo.deleteMany({ where: { projectId: alpha.id } });
+      await db.workProject.delete({ where: { id: alpha.id } });
+    }
+  });
 
   const entered = Promise.withResolvers();
   const blocked = Promise.withResolvers();

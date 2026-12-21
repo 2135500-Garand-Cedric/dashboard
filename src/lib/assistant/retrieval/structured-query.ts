@@ -1,5 +1,5 @@
 import "server-only";
-import { modelTime } from "../temporal";
+import { effectiveDeadline, modelTime } from "../temporal";
 import type { Prisma } from "@/generated/prisma";
 import type { Actor } from "@/lib/accounts/context.mjs";
 import { AccessError, allowedFields } from "@/lib/accounts/policy";
@@ -274,6 +274,59 @@ function metricValues(metrics: Metric[], row: GroupRow | Record<string, RecordRo
   }));
 }
 
+const deadlineKeys = new Set(["deadlineDate", "deadlineAt"]);
+
+// Each partition is already ordered by its own deadline column. Only its
+// prefix through this page can contribute, even if every result is timed.
+async function orderedTaskPage(
+  read: ReturnType<Entity["reader"]>, entity: Entity, where: Where, select: Record<string, true>,
+  order: Sort[], skip: number, take: number, zone: string,
+) {
+  const sorts = order.map((part) => Object.entries(part)[0]);
+  const first = sorts.findIndex(([field]) => deadlineKeys.has(field));
+  const keys = sorts.filter(([key], index) => !deadlineKeys.has(key) || index === first);
+  const columns = selectFields(["id", ...deadlineKeys, ...keys.map(([key]) => key)]);
+  const partitions = await Promise.all(["deadlineDate", "deadlineAt", null].map((column) =>
+    read.findMany({
+      where: { AND: [where, column ? { [column]: { not: null } } : { deadlineDate: null, deadlineAt: null }] },
+      select: columns,
+      orderBy: keys.flatMap(([key, direction], i) => i !== first ? [{ [key]: direction }] :
+        column ? [{ [column]: direction }] : []),
+      skip: 0, take: skip + take,
+    }),
+  ));
+  const times = new Map<string, number>();
+  function instant(row: RecordRow) {
+    if (row.deadlineAt instanceof Date) return row.deadlineAt.getTime();
+    const day = String(row.deadlineDate ?? "");
+    if (!times.has(day)) times.set(day, effectiveDeadline(row, zone).time);
+    return times.get(day)!;
+  }
+  const sorted = partitions.flat().sort((a, b) => {
+    for (const [key, direction] of keys) {
+      const sign = direction === "asc" ? 1 : -1;
+      if (deadlineKeys.has(key)) {
+        const x = instant(a), y = instant(b);
+        if (x !== y) return x === Infinity ? 1 : y === Infinity ? -1 : sign * (x - y);
+      } else {
+        const x = a[key], y = b[key];
+        if (x === y) continue;
+        if (x === null || y === null) return x === null ? sign : -sign;
+        const values = entity.fields[key].values;
+        const diff = values ? values.indexOf(String(x)) - values.indexOf(String(y)) :
+          x instanceof Date && y instanceof Date ? x.getTime() - y.getTime() : x < y ? -1 : 1;
+        if (diff) return sign * diff;
+      }
+    }
+    return 0;
+  });
+  const ids = sorted.slice(skip, skip + take).map(({ id }) => id);
+  const page = await read.findMany({
+    where: { AND: [where, { id: { in: ids } }] }, select, orderBy: [{ id: "asc" }], skip: 0, take,
+  });
+  return page.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+}
+
 export async function queryRecords(db: Prisma.TransactionClient, actor: Actor, query: Query, extra: Where = {}, now = new Date()): Promise<StructuredResult> {
   const { entity, operation, archive, page, limit, requestedLimit, selected, group, metrics, order, filters } = query;
   const where: Where = { AND: [entity.scope(actor, archive), filters, extra] };
@@ -286,9 +339,11 @@ export async function queryRecords(db: Prisma.TransactionClient, actor: Actor, q
   if (operation === "list") {
     const includeDeadline = entity.name === "tasks" && selected.some((field) => field === "deadlineDate" || field === "deadlineAt");
     const deadlineFields = includeDeadline ? ["status", "priorityLevel", "archivedAt", "deadlineDate", "deadlineAt"] : [];
-    const rows = totalCount > skip ? await read.findMany({
-      where, select: selectFields(["id", entity.titleField, ...selected, ...deadlineFields]), orderBy: order, skip, take: limit,
-    }) : [];
+    const select = selectFields(["id", entity.titleField, ...selected, ...deadlineFields]);
+    const byDeadline = entity.name === "tasks" && order.some((part) => deadlineKeys.has(Object.keys(part)[0]));
+    const rows = totalCount <= skip ? [] : byDeadline
+      ? await orderedTaskPage(read, entity, where, select, order, skip, limit, actor.timeZone || APP_TIME_ZONE)
+      : await read.findMany({ where, select, orderBy: order, skip, take: limit });
     const records = rows.map((row) => recordView(entity, selected, row));
     let summary: Record<string, unknown> | undefined;
     if (includeDeadline) {

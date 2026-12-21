@@ -3,7 +3,7 @@ import type { Actor } from "@/lib/accounts/context.mjs";
 import { type ProviderTool } from "@/lib/ai/provider";
 import { actionPlanTool, type PlanAuthority } from "./action-plan";
 import { assistantActionTools } from "./action-tools";
-import { hasActionIntent } from "./live-prompt";
+import { focusedNotepad, hasActionIntent } from "./live-prompt";
 import { knowledgeActionTools, knowledgeAppendTools } from "./knowledge-proposals";
 import { knowledgeSearchTool } from "./knowledge-sources";
 import { assistantReadTools, type AssistantReadAuthority, type AssistantReadSource } from "./read-tools";
@@ -59,7 +59,7 @@ export function liveCapabilities(
         const name = tool.name;
         const group = name.startsWith("propose_finance_") ? "financeActions"
           : name.startsWith("propose_japanese_") ? "japaneseActions"
-          : name === "propose_notepad_edit" ? "noteActions"
+          : name.startsWith("propose_notepad_") ? "noteActions"
           : name === "propose_task_date" ? "dates" : "individual";
         add(group, [tool]);
       }
@@ -70,7 +70,10 @@ export function liveCapabilities(
     add("files", assistantTaskFileTools(authority).filter(({ name }) => !options.readOnly || name === "show_task_files"));
   }
 
-  const contentIntent = /\b(?:knowledge|procedure|documentation|troubleshoot\w*|instructions?|manual|notepad|notes?|descriptions?|documented|article|excerpt|error code|procédure|dépannage|article)\b/i.test(options.message);
+  const writingDescription = /\b(?:create|add|make|update|change)\b.*\btasks?\b/i.test(options.message) &&
+    !/\b(?:search|lookup|look up|find|existing description|from (?:the|my) description)\b/i.test(options.message);
+  const contentMessage = writingDescription ? options.message.replace(/\bdescriptions?\b/gi, "") : options.message;
+  const contentIntent = /\b(?:knowledge|procedure|documentation|troubleshoot\w*|instructions?|manual|notepad|notes?|descriptions?|documented|article|excerpt|error code|procédure|dépannage|article)\b/i.test(contentMessage);
   const mixed = /\b(?:find|search|research|compare|relevant|related|sources|summarize)\b/i.test(options.message);
   if (options.workspaceSearch && !options.drafting && !options.attachFile && (contentIntent || (!options.scopedTasks && mixed)))
     add("content", searchTool(authority));
@@ -79,7 +82,9 @@ export function liveCapabilities(
     for (const group of ["plans", "individual", "dates", "financeActions", "japaneseActions", "noteActions", "knowledgeDraft"] as const)
       active.delete(group);
   }
-  const intended = moduleIntent(options.message, options.contextModule);
+  const intended = moduleIntent(/\b(?:task|deadline)\b/i.test(contentMessage)
+    ? contentMessage.replace(/(["“])[^"”\n]{1,160}["”]|(?<!\w)'[^'\n]{1,160}'/g, "")
+    : contentMessage, options.contextModule);
   for (const group of ["finance", "japanese", "notepad", "knowledgeRead", "documents"] as const) {
     if (intended.has(group)) continue;
     active.delete(group);
@@ -87,7 +92,7 @@ export function liveCapabilities(
   }
   if (!intended.has("finance")) active.delete("financeActions");
   if (!intended.has("japanese")) active.delete("japaneseActions");
-  if (!intended.has("notepad") && !/\bnote\b/i.test(options.message)) active.delete("noteActions");
+  if (!intended.has("notepad") && !/\b(?:note|bloc-notes)\b/i.test(options.message)) active.delete("noteActions");
   if (!intended.has("knowledgeRead")) active.delete("knowledgeDraft");
   const focusedModules = intended.size > 0 && [...intended].some((family) => catalog.has(family)) &&
     !/\b(?:tasks?|projects?|calendar|agenda|commitments?|schedule|availability|deadlines?|work sessions?)\b/i.test(options.message);
@@ -127,12 +132,29 @@ export function liveCapabilities(
     if (!options.filesRequested) active.delete("files");
   }
   if (dependent) {
+    if (writingDescription && !contentIntent && !/\b(?:calendar|availability|sessions?|events?)\b/i.test(options.message)) {
+      active.delete("structured");
+      active.delete("context");
+      active.delete("calendar");
+    }
     active.delete("individual");
     active.delete("dates");
     if (!options.filesRequested && !options.attachFile) active.delete("files");
   }
+  const noteFocus = !options.drafting && !options.attachFile ? focusedNotepad(options.message, options.contextModule) : undefined;
+  if (noteFocus && (catalog.has("notepad") || catalog.has("noteActions"))) {
+    for (const group of catalog.keys()) {
+      if (group === "notepad" || (group === "noteActions" && noteFocus === "write") ||
+          (group === "content" && noteFocus === "read")) {
+        active.add(group);
+      } else {
+        catalog.delete(group);
+        active.delete(group);
+      }
+    }
+  }
   const authorized = [...catalog.keys()];
-  const reason = options.drafting ? "knowledge" : availability ? "domain-context" : contextualDeadline ? "contextual-task" : contentIntent && catalog.has("content") ? "workspace-content" : dependent ? "dependent-action"
+  const reason = noteFocus && catalog.has("notepad") ? "notepad-focused" : options.drafting ? "knowledge" : availability ? "domain-context" : contextualDeadline ? "contextual-task" : contentIntent && catalog.has("content") ? "workspace-content" : dependent ? "dependent-action"
     : existingDeadline ? "task-deadline" : options.readOnly ? "read-only" : "authorized-all";
   function tools() {
     const offered = [...catalog].flatMap(([key, members]) => active.has(key) ? members : []);

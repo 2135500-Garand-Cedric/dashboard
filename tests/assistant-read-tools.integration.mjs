@@ -340,7 +340,7 @@ test(
       );
       assert.deepEqual((await calendar({ id: oldEvent.id, from: null, through: null })).records.map(({ id }) => id), [oldEvent.id]);
       assert.deepEqual(
-        await calendar({ id: null, from: "2026-11-01", through: "2026-12-01" }),
+        await calendar({ id: null, from: "2026-11-01", through: "2026-12-02" }),
         { status: "invalid" },
       );
 

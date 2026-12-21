@@ -1,11 +1,11 @@
 import "server-only";
 import type { ProviderToolExchange } from "@/lib/ai/provider";
-import { dateSortInstant } from "@/lib/work-management/dates";
+import { effectiveDeadline } from "./temporal";
 import { taskQueryEvidence, resolvedProjectEvidence } from "./task-query-evidence";
 import type { AssistantSourceLink } from "./contracts";
 
 type ListIntent = NonNullable<ReturnType<typeof taskListIntent>>;
-type TaskRow = { id: number; title: string; reference: string; fields: Record<string, string | number | null>; deadline?: { deadlineState: string }; clippedFields?: string[] };
+type TaskRow = { id: number; title: string; reference: string; fields: Record<string, string | number | null>; deadline?: { deadlineState: string; attention?: string }; clippedFields?: string[] };
 type ListPage = { clipped?: boolean; page: number; pageSize: number; hasMore: boolean; totalCount: number; records: TaskRow[]; source?: string };
 type Series = { ids: number[]; pages: Map<number, ListPage> };
 const listQualifiers = new Set("including completed tasks include their priority status deadline and project stage sort them by with without deadlines at the end make sure you retrieve all matching records not just first page every pages do any changes".split(" "));
@@ -119,21 +119,18 @@ export function verifyTaskList(intent: ListIntent, exchanges: readonly ProviderT
   ));
   const complete = recordsComplete && !missingFields.length;
   if (intent.deadlineOrder) {
-    const key = ({ fields }: TaskRow) => dateSortInstant({
-      date: typeof fields.deadlineDate === "string" ? fields.deadlineDate : null,
-      at: typeof fields.deadlineAt === "string" ? new Date(fields.deadlineAt) : null, timeZone: zone,
-    }, "deadline", zone);
+    const key = ({ fields }: TaskRow) => effectiveDeadline(fields, zone).time;
     rows.sort((a, b) => key(a) - key(b) || a.id - b.id);
   }
-  const rendered = rows.map(({ title, reference, fields }) => {
+  const rendered = rows.map(({ title, reference, fields, deadline }) => {
     citations.set(reference, authorized.get(reference)!);
     const project = projects.find(({ id }) => id === fields.projectId);
     const details = intent.fields.filter((field) => field !== "deadlineAt").map((field) =>
-      field === "deadlineDate" ? fields.deadlineAt ?? fields.deadlineDate ??
-          (Object.hasOwn(fields, "deadlineAt") && Object.hasOwn(fields, "deadlineDate") ? "no deadline" : undefined)
-        : field === "stageId" ? project?.stages?.find(({ id }) => id === fields.stageId)?.name ?? fields.stageId
+      field === "deadlineDate" ? effectiveDeadline(fields, zone).label
+        : field === "stageId" ? project?.stages?.find(({ id }) => id === fields.stageId)?.name ?? (fields.stageId === null ? "No stage" : fields.stageId)
         : fields[field],
     ).filter((value) => value != null).map((value) => String(value).replace(/[\[\]\r\n]/g, " "));
+    if (!intent.fields.includes("status") && (fields.status === "WAITING" || deadline?.attention === "waiting")) details.push("WAITING");
     return `- ${title.replace(/[\[\]\r\n]/g, " ")}${details.length ? ` · ${details.join(" · ")}` : ""} [${reference}]`;
   });
   const projectCounts = projects.map(({ id, title }) => ({ title, count: completeByProject.get(id)?.length,
@@ -159,7 +156,9 @@ export function verifyTaskList(intent: ListIntent, exchanges: readonly ProviderT
   ].join("\n");
   return {
     complete, recordsComplete, missing, missingFields, observed: rows.length, projects: projectCounts, factText,
-    items: rows.map(({ title, reference }) => ({ title, reference })),
+    items: rows.map(({ title, reference, fields, deadline }) => ({
+      title, reference, waiting: fields.status === "WAITING" || deadline?.attention === "waiting",
+    })),
     reply: rendered.length || citations.size ? {
       text: intent.needsAnalysis ? `${factText}\nThe verified list is available. Some requested details or analysis remain incomplete.` : factText,
       sources: [...citations.values()], partial: !complete || intent.needsAnalysis,

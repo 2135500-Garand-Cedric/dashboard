@@ -260,8 +260,10 @@ function normalizedFields(operation: PlanOperation) {
   return values;
 }
 
-export async function checkPlan(db: DB, authority: PlanAuthority, operations: PlanOperation[], sources: AssistantSourceLink[]): Promise<CheckedOperation[]> {
+export async function checkPlan(db: DB, authority: PlanAuthority, operations: PlanOperation[], sources: AssistantSourceLink[], postponeDays?: number): Promise<CheckedOperation[]> {
   const errors: string[] = [];
+  if (postponeDays && operations.filter(({ type }) => type === "task-deadline").length > 1)
+    invalid("Choose one deadline to postpone at a time.");
   for (const operation of operations) {
     if (!canPlan(authority, operation.type)) throw new AccessError("This action is not enabled for the Assistant.", 403);
     const values = normalizedFields(operation);
@@ -354,7 +356,13 @@ export async function checkPlan(db: DB, authority: PlanAuthority, operations: Pl
         } else workText(draft.values.item, "checklist item", 200);
         result = { ...normalized, reviewed: { ...normalized, title, before: {}, changes }, snapshot: null };
       } else {
-        const inspected = await inspectDraft(db, authority.actor, draft);
+        const inspected = await inspectDraft(db, authority.actor, draft, true, postponeDays);
+        if (operation.type === "task-deadline" && postponeDays) {
+          // Store the absolute reviewed wall time. Rechecking or approving
+          // the proposal must never apply the relative offset a second time.
+          normalized.fields = Object.entries(inspected.args.values)
+            .filter(([, value]) => value != null).map(([name, value]) => ({ name, value }));
+        }
         const key = inspected.preview.target?.href;
         if (key && existing.has(key)) invalid("Combine edits to the same existing record into one operation.");
         if (key) existing.add(key);

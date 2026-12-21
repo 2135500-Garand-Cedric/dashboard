@@ -185,6 +185,19 @@ test("structured retrieval applies a common ownership scope to exact SQL queries
     assert.equal(scopedDeadlines.records[0].id, timedOverdue.id);
     assert.equal(scopedDeadlines.records[0].fields.deadlineLocal, "2021-01-01T10:00:00");
     assert.equal(scopedDeadlines.records[0].deadline.deadlineState, "overdue");
+    const scoped = { userId: member.id, projectId: scopeProject.id };
+    const day = await db.todo.create({ data: { ...scoped, title: "End of day", deadlineDate: "2021-01-01" } });
+    const absent = await db.todo.create({ data: { ...scoped, title: "Unscheduled" } });
+    for (const direction of ["asc", "desc"]) {
+      const ids = [];
+      for (const page of [1, 2, 3]) {
+        const result = await runTool("get_related_records", { ...datedArgs, id: scopeProject.id,
+          query: { ...datedArgs.query, sort: [{ field: "deadlineDate", direction }], limit: 1, page } });
+        ids.push(result.records[0].id);
+      }
+      assert.deepEqual(ids, direction === "asc" ? [timedOverdue.id, day.id, absent.id] : [day.id, timedOverdue.id, absent.id]);
+    }
+    await db.todo.deleteMany({ where: { id: { in: [day.id, absent.id] } } });
     assert.equal((await runTool("get_work_context", { kind: "overdue_deadlines", projectIds: [foreignProject.id] })).status, "unavailable");
     const availability = {
       kind: "available_slots", from: "2026-12-09", through: "2026-12-09",

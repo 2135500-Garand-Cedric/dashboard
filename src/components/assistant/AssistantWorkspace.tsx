@@ -14,6 +14,7 @@ import { assistantDebugFilename, assistantFetch, assistantResponse, parseAssista
 const debugPreference = "dashboard.assistant.captureRequests";
 
 export default function AssistantWorkspace({
+  providerMode,
   pagePath,
   canReadUsage,
   owner,
@@ -21,6 +22,7 @@ export default function AssistantWorkspace({
   knowledge,
   canAttachTaskFiles,
 }: {
+  providerMode?: AssistantDebugRound["providerMode"];
   pagePath?: string;
   canReadUsage: boolean;
   owner: boolean;
@@ -70,6 +72,12 @@ export default function AssistantWorkspace({
   return (
     <div className="mx-auto w-full max-w-4xl space-y-5 pb-12 pt-8 md:pt-2">
       <h1 className="text-2xl font-bold">Assistant</h1>
+      {providerMode && (
+        <p className="rounded-lg border px-3 py-2 text-sm font-semibold">
+          {providerMode === "mock" ? "Mock provider · scripted responses" :
+            providerMode === "OpenAI" ? "OpenAI · paid requests enabled" : "Provider disabled"}
+        </p>
+      )}
       {tabs.length > 1 && (
         <nav aria-label="Assistant views" className="flex flex-wrap gap-2">
           {tabs.map(({ key, label }) => (
@@ -260,6 +268,8 @@ function DebugPanel({ enabled, setEnabled, revision }: {
           {round.fulfillment && <p className="mt-2 text-sm">Fulfillment · {round.fulfillment.replaceAll("-", " ")}</p>}
           {round.automaticPages && <p className="mt-2 text-sm">Automatic pages · {round.automaticPages.accepted} accepted of {round.automaticPages.attempted} attempted{round.automaticPages.stopReason && ` · ${round.automaticPages.stopReason.replaceAll("-", " ")}`}</p>}
           {round.retrieval && <p className="mt-2 text-sm">Tool retrieval · {round.retrieval.succeeded} succeeded · {round.retrieval.failed} failed</p>}
+          {round.recommendationCheck && <p>Recommendation check · {round.recommendationCheck.replaceAll("-", " ")}</p>}
+          {round.availabilityCheck && <p>Calendar availability · {round.availabilityCheck.replaceAll("-", " ")}</p>}
           {round.modelValidation && (
             <p className="mt-2 text-sm">
               Model reply validation · {round.modelValidation.status === "accepted"
@@ -273,6 +283,7 @@ function DebugPanel({ enabled, setEnabled, revision }: {
               {round.finalResponse.strategy && ` · ${round.finalResponse.strategy.replaceAll("-", " ")}`}
             </p>
           )}
+          {round.providerMode && <p>Provider · {round.providerMode}</p>}
           {round.providerRequestId && (
             <p className="mt-2 break-all text-sm">
               Provider request · {round.providerRequestId}

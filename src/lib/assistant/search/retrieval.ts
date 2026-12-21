@@ -100,7 +100,17 @@ export function rankSearchCandidates(keyword: Candidate[], semantic: Candidate[]
   const documents = new Map<string, number>();
   const bodies = new Set<string>();
   const selected: Candidate[] = [];
-  for (const { row } of ordered) {
+  // Give relevant distinct sources a chance before returning a second excerpt.
+  // A targeted section request is already scoped to one source.
+  const firstBySource = new Set<string>();
+  const first = ordered.filter(({ row }) => {
+    const key = searchSourceKey(row);
+    if (firstBySource.has(key)) return false;
+    firstBySource.add(key);
+    return true;
+  });
+  const firstRows = new Set(first);
+  for (const { row } of [...first, ...ordered.filter((entry) => !firstRows.has(entry))]) {
     const document = searchSourceKey(row);
     const count = documents.get(document) ?? 0;
     const body = searchTerms(row.body.trim()).replace(/\s+/g, " ");
@@ -187,6 +197,9 @@ export async function searchWorkspace(authority: AssistantReadAuthority, input: 
             WHEN strpos(split_part(c.terms, chr(10), 1), ${normalized}) > 0 THEN 3 ELSE 0 END
           + CASE WHEN ${page?.entity === "projects" ? page.id ?? 0 : 0} = d."projectId" THEN 0.2
             WHEN ${page?.entity === "tasks" ? page.id ?? 0 : 0} = d."taskId" THEN 0.2 ELSE 0 END
+           + (SELECT count(*)::float / ${Math.max(1, tokens.length)}
+             FROM unnest(ARRAY[${Prisma.join(tokens.length ? tokens : [""])}]::text[]) AS q(term)
+             WHERE to_tsvector('simple', c.terms) @@ plainto_tsquery('simple', q.term))
           + ts_rank_cd(to_tsvector('simple', c.terms), to_tsquery('simple', ${terms}))
           + ts_rank_cd(to_tsvector('simple', c.terms), phraseto_tsquery('simple', ${normalized}))) AS score
         ${corpus(userId, scope)}

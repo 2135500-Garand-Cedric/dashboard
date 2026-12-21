@@ -73,6 +73,10 @@ test("Phase 6 authorized live reads reconcile with domain calculations and revie
   }
   const decide = (row, action = "approve", active = sources) => changeAssistantProposal(actor, row.id, { action, version: row.version }, undefined, active);
   const january = { period: "month", periodKey: "2026-01", currency: "CAD" };
+  const januaryEvents = await Promise.all([
+    db.event.create({ data: { userId: actor.id, title: "Spanning commitment", allDayStart: "2026-01-13", allDayEnd: "2026-01-17" } }),
+    db.event.create({ data: { userId: actor.id, title: "Final January commitment", allDayStart: "2026-01-30", allDayEnd: "2026-01-31" } }),
+  ]);
   try {
     const reportPage = await db.$transaction((tx) => resolveDashboardContext(tx, authority,
       `/finance?from=2026-01-01&to=2026-01-31&currency=CAD&account=${seeded.cad.id}`));
@@ -135,6 +139,8 @@ test("Phase 6 authorized live reads reconcile with domain calculations and revie
     assert.equal(largest.output.data.records[0].id, seeded.expense.id);
     assert.equal(largest.output.data.totalCount, 2);
     const usd = await read("read_finance_report", { ...january, currency: "USD" });
+    assert.equal(usd.output.data.currencyScope, "USD");
+    assert.equal(usd.output.data.currencyConversion, "none");
     assert.equal(usd.output.data.totals.expenses, "300.0000");
     const claims = await read("read_finance_reimbursements", { currency: "CAD", status: "outstanding" });
     assert.equal(claims.output.data.outstanding, "10.0000");
@@ -249,10 +255,30 @@ test("Phase 6 authorized live reads reconcile with domain calculations and revie
     assert.equal(await db.knowledgePublication.count({ where: { articleId: seeded.article.id } }), 0);
     await db.knowledgeFolder.update({ where: { id: seeded.folder.id }, data: { archivedAt: new Date() } });
     assert.deepEqual((await read("read_knowledge", { id: seeded.article.id })).output.data.records, []);
+    const januaryScope = { kind: "agenda", from: "2026-01-01", through: "2026-01-31" };
+    const month = await send("Compare Finance spending, Japanese practice and Calendar commitments for January 2026.", [
+      [call("read_finance_report", january), call("read_japanese_practice", { from: januaryScope.from, to: januaryScope.through }),
+        call("get_work_context", { ...januaryScope, through: "2026-01-14" })],
+      [call("get_work_context", { ...januaryScope, from: "2026-01-15", through: "2026-01-28" })],
+      [call("read_finance_report", { ...january, currency: "USD" })],
+      ({ exchanges }) => {
+        const read = exchanges.map(({ outputJson }) => JSON.parse(outputJson)).find(({ summary }) => summary?.windows === 3);
+        assert.ok(read);
+        assert.equal(read.records.filter(({ title }) => title === "Spanning commitment").length, 1);
+        assert.ok(read.records.some(({ title }) => title === "Final January commitment"));
+        return "Separate CAD and USD reports, January practice, and month-end Calendar commitments were verified [" + read.records.at(-1).reference + "].";
+      },
+    ]);
+    assert.equal(month.partial, undefined, month.message);
+    assert.equal(debug.at(-1).calendarCoverage.complete, true);
+    assert.match(month.message, /USD: spending 300\.0000/);
+    assert.match(month.message, /CAD: spending/);
+
   } finally {
     await db.assistantRequest.deleteMany({ where: { userId: actor.id, requestKey: { in: keys } } });
     await db.assistantConversation.delete({ where: { id: conversation.id } });
     await db.notepadNote.delete({ where: { id: foreign.id } });
+    await db.event.deleteMany({ where: { id: { in: januaryEvents.map(({ id }) => id) } } });
     await seeded.cleanup();
     await fixture.cleanup();
     await db.$disconnect();

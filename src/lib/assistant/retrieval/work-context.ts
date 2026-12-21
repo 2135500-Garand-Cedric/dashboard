@@ -1,11 +1,11 @@
 import "server-only";
-import { modelTime } from "../temporal";
+import { effectiveDeadline, modelTime } from "../temporal";
 import { deadlineState } from "@/lib/work-management/planning-rules";
 import type { Prisma } from "@/generated/prisma";
 import { runAsActor } from "@/lib/accounts/context.mjs";
 import { AccessError, allowedFields } from "@/lib/accounts/policy";
 import { runInTimeZone } from "@/lib/time-zone-context";
-import { calendarDate, dateSortInstant, localToday } from "@/lib/work-management/dates";
+import { calendarDate, localToday } from "@/lib/work-management/dates";
 import { parseWorkQuery, workQueryWhere } from "@/lib/work-management/query";
 import { projectCounts } from "@/lib/work-management/project-server";
 import { weeklyPeriod, shiftDay } from "@/lib/weekly-report/period";
@@ -79,7 +79,7 @@ async function deadlinePage(
     if (row.deadlineAt) return { row, time: row.deadlineAt.getTime() };
     const day = row.deadlineDate!;
     if (!byDate.has(day))
-      byDate.set(day, dateSortInstant({ date: day, at: null, timeZone: null }, "deadline", timeZone));
+      byDate.set(day, effectiveDeadline(row, timeZone).time);
     return { row, time: byDate.get(day)! };
   }).sort((a, b) => a.time - b.time || a.row.id - b.row.id);
   const fields = Object.keys(select).filter((key) => key !== "title" && key !== "id");
@@ -124,7 +124,7 @@ export async function workContext(
       totalCount: result.totalCount,
       hasMore: result.hasMore,
       nextPage: result.nextPage,
-      summary: { from, through, timeZone, scope: "Calendar dashboard feed" },
+      summary: { from, through, timeZone, windows: result.dateRange?.windows, scope: "Calendar dashboard feed" },
       records: result.records.map(({ id, title, href, kind, status, startAt, endAt, startLocal, endLocal, allDayStart, allDayEndExclusive }) => ({
         id, title, href,
         fields: {

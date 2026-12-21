@@ -77,3 +77,8 @@ export function enabledAssistantSourcesForActions() {
     available.includes(source as AssistantReadSource),
   );
 }
+
+export function assistantProviderMode(ready: boolean) {
+  if (process.env.NODE_OPTIONS?.includes("assistant-http-provider.mjs")) return "mock";
+  return ready ? "OpenAI" : "disabled";
+}

@@ -98,7 +98,7 @@ export async function readFinanceReport(db: ModuleDB, userId: number, input: unk
     sources: [{ href: "/finance", title: `Finance report · ${filters.from} to ${filters.to} · ${currency}` }],
     facts: `${filters.from} to ${filters.to}${scope ? ` (${scope})` : ""}, ${currency}: spending ${totals.expenses} (purchases ${totals.purchases}, refunds ${totals.refunds}), income ${totals.income}, net ${totals.net}.`,
     data: {
-      view, filters: { ...filters }, totals: { ...totals }, previous: { ...previous, totals: { ...previous.totals } },
+      view, currencyScope: currency, currencyConversion: "none", filters: { ...filters }, totals: { ...totals }, previous: { ...previous, totals: { ...previous.totals } },
       breakdown: groups.slice(0, 12).map((group) => ({ ...group })),
       breakdownCount: groups.length,
       averageDailySpendingRoundedDown: moneyText(moneyUnits(totals.expenses) / BigInt(Math.round((Date.parse(filters.to) - Date.parse(filters.from)) / 86400000) + 1)),

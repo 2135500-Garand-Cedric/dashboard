@@ -109,3 +109,28 @@ test("complete record coverage can have a missing deadline field without missing
   assert.match(coverage.factText, /North — 1/);
   assert.doesNotMatch(coverage.factText, /no deadline/);
 });
+
+test("verified list renders Toronto deadlines and distinguishes a waiting recommendation", () => {
+  const { composeTaskList } = load("src/lib/assistant/live-composition.ts");
+  const requested = taskListIntent("List every task in North and South. Include their deadlines.");
+  const waiting = page(10, 1, [20], 1, false, {
+    fields: { status: "WAITING", deadlineDate: null, deadlineAt: "2026-12-18T21:00:00.000Z" },
+  });
+  const undated = page(11, 1, [22], 1, false, {
+    fields: { status: "TODO", deadlineDate: null, deadlineAt: null },
+  });
+  const evidence = verifyTaskList(requested, [...lookups, waiting, undated], sources, zone);
+  const answer = composeTaskList(evidence, { text: "Recommendations\nCheck Task 20 [S20]", sources }, true);
+  assert.match(answer.text, /Task 20 · 2026-12-18 16:00 America\/Toronto · WAITING/);
+  assert.match(answer.text, /Task 22 · no deadline/);
+  assert.match(answer.text, /Recommendations\n.*WAITING.*blocker/);
+});
+
+test("direct create and update requests require action evidence while questions remain read-only", () => {
+  const { requestsMutation } = load("src/lib/assistant/live-prompt.ts");
+  assert.ok(requestsMutation('Create a high-priority task called "Backups".'));
+  assert.ok(requestsMutation("Could you please update the deadline of this task?"));
+  assert.ok(requestsMutation("I want you to change the priority of task 12."));
+  assert.equal(requestsMutation("How do I update a task?"), false);
+  assert.equal(requestsMutation("List my tasks and recommend which to complete first."), false);
+});

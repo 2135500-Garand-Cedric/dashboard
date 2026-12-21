@@ -1,0 +1,18 @@
+# Overlay for dev/acceptance/compose.yml. Use scripts/assistant-acceptance.mjs.
+services:
+  web:
+    volumes:
+      - ../../scripts/assistant-acceptance-network.mjs:/app/acceptance-network.mjs:ro
+    command:
+      - sh
+      - -ec
+      - |
+        export NEXTAUTH_SECRET=$$(node -p 'require("crypto").randomBytes(32).toString("hex")')
+        exec node node_modules/next/dist/bin/next dev --hostname 0.0.0.0 --port 3000
+    environment:
+      OPENAI_API_KEY: ${ASSISTANT_ACCEPTANCE_KEY:?Development key required}
+      ASSISTANT_EVALUATION_FINGERPRINT: ${ASSISTANT_ACCEPTANCE_REVIEWED:?Reviewed fingerprint required}
+      ASSISTANT_ACCEPTANCE_REAL: "1"
+      NODE_OPTIONS: --import=/app/acceptance-network.mjs
+      RUN_ASSISTANT_STREAM_HTTP_TEST: "0"
+      ASSISTANT_MANUAL_MOCK: "0"

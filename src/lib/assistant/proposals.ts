@@ -150,7 +150,7 @@ export function referenceId(
   const source = sources.find((row) => !row.readOnly && row.reference === reference);
   const match = new RegExp(`^/${entity}/([1-9]\\d*)$`).exec(source?.href ?? "");
   if (!match)
-    throw new AccessError("Choose an exact record from a lookup first.", 400);
+    throw new AccessError("Choose an exact record from a lookup first. For tasks use find_tasks with a unique title or a confirmed ID and summary detail. If ambiguous, ask which task. Use only the new action-ready reference.", 400);
   return workId(match[1]);
 }
 
@@ -195,6 +195,7 @@ export async function inspectDraft(
   actor: Actor,
   draft: ProposalDraft,
   checkLinks = true,
+  postponeDays?: number,
 ): Promise<{ args: Stored; preview: Preview }> {
   const { kind } = draft;
   if (isModuleAction(kind)) return withDomainActor(actor, () => inspectModuleAction(db, actor.id, { ...draft, kind }));
@@ -204,7 +205,7 @@ export async function inspectDraft(
     );
   if (isCalendarProposal(kind))
     return withDomainActor(actor, () =>
-      inspectCalendarDraft(db, actor, { ...draft, kind }),
+      inspectCalendarDraft(db, actor, { ...draft, kind }, postponeDays),
     );
   if (isTaskDetailProposal(kind))
     return inspectTaskDetailDraft(db, actor.id, draft.targetId, kind, draft.values);
@@ -352,12 +353,13 @@ export async function validateProposalDraft(
   draft: ProposalDraft,
   stamp: string,
   gateVersion: number,
+  postponeDays?: number,
 ) {
   return prisma.$transaction(async (db) => {
     const token = await authorize(db, actor, draft.kind);
     if (token.accessStamp !== stamp || token.gateVersion !== gateVersion)
       throw new AccessError("Assistant access changed.", 409);
-    return inspectDraft(db, actor, draft);
+    return inspectDraft(db, actor, draft, true, postponeDays);
   });
 }
 

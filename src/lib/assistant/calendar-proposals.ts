@@ -1,4 +1,4 @@
-import { normalizeWallTime } from "./temporal";
+import { normalizeWallTime, shiftedDeadline } from "./temporal";
 import type { Prisma } from "@/generated/prisma";
 import type { Actor } from "@/lib/accounts/context.mjs";
 import {
@@ -226,6 +226,7 @@ async function inspectTaskDate(
   draft: CalendarDraft,
   accountZone: string,
   provisional?: { title: string; status: string },
+  postponeDays?: number,
 ) {
   const fields = allowedFields(draft.values, [
     "date",
@@ -242,6 +243,10 @@ async function inspectTaskDate(
     deadlineDate: null, deadlineAt: null, deadlineTimeZone: null,
   } : await ownedTask(db, actor, draft.targetId);
   const values: AssistantProposalValues = {};
+  if (draft.kind === "task-deadline" && postponeDays && !provisional) {
+    for (const key of ["start", "date", "timeZone", "startOccurrence"]) delete fields[key];
+    Object.assign(fields, shiftedDeadline(task, postponeDays, accountZone));
+  }
   const { zone, date, parsed } = taskDateInput(fields, accountZone);
   if (date.kind === "DATE") values.date = date.date;
   else
@@ -757,6 +762,7 @@ export async function inspectCalendarDraft(
   db: DB,
   actor: Actor,
   draft: CalendarDraft,
+  postponeDays?: number,
 ): Promise<{
   args: {
     targetId: number | null;
@@ -768,7 +774,7 @@ export async function inspectCalendarDraft(
 }> {
   const zone = actor.timeZone || APP_TIME_ZONE;
   return draft.kind === "task-deadline" || draft.kind === "task-followup"
-    ? inspectTaskDate(db, actor, draft, zone)
+    ? inspectTaskDate(db, actor, draft, zone, undefined, postponeDays)
     : inspectEvent(db, actor, draft, zone);
 }
 

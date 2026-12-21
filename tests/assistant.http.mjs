@@ -134,7 +134,7 @@ test(
     const failedRelatedKey = randomUUID();
     const omittedScopeKey = randomUUID();
     const completeScopeKey = randomUUID();
-    const overflowKey = randomUUID();
+    const overflowKey = randomUUID(), slotsKey = randomUUID(), disconnectKey = randomUUID(), ignoredKey = randomUUID();
     const gapKey = randomUUID();
     const tableKey = randomUUID();
     const tableFallbackKey = randomUUID();
@@ -383,7 +383,7 @@ test(
         }
 
         for (const [requestKey, message, strategy] of [
-          [tableKey, taskStagePrompt, "model"], [tableFallbackKey, taskStagePrompt.toLowerCase(), "structured"],
+          [tableKey, taskStagePrompt, "structured"], [tableFallbackKey, taskStagePrompt.toLowerCase(), "structured"],
         ]) {
           const response = await post(owner, { key: requestKey, message }, true);
           const result = JSON.parse((await response.text()).trim().split("\n").at(-1)).result;
@@ -445,7 +445,8 @@ test(
           const result = JSON.parse((await overflow.text()).trim().split("\n").at(-1)).result;
           assert.equal(result.status, "SUCCEEDED", result.message);
           assert.equal(result.partial, undefined, result.message);
-          assert.match(result.message, /three overdue tasks.*saved Calendar commitment/);
+          assert.match(result.message, /Verified overdue tasks[\s\S]*Acceptance Calendar commitment/);
+          assert.match(result.message, /Available windows\n- 10:00–12:00.*\n- 13:00–15:00/);
           const saved = await db.assistantRequest.findUniqueOrThrow({
             where: { userId_requestKey: { userId: owner.id, requestKey: overflowKey } }, include: { attempts: true },
           });
@@ -454,6 +455,38 @@ test(
           assert.equal(saved.debugRounds[1].previousToolResults.length, 4);
           assert.deepEqual(saved.debugRounds.at(-1).workloadCoverage, { missing: [] });
           assert.equal(saved.debugRounds.at(-1).unresolved.optionalReads, 1);
+          assert.equal(saved.debugRounds.at(-1).providerMode, "mock");
+          const ignored = await post(owner, { key: ignoredKey, message: "Create a task called Unscripted action." }, true);
+          const incomplete = JSON.parse((await ignored.text()).trim().split("\n").at(-1)).result;
+          assert.match(incomplete.message, /No changes were made/);
+          assert.equal(incomplete.partial, true);
+          const ignoredRequest = await db.assistantRequest.findUniqueOrThrow({
+            where: { userId_requestKey: { userId: owner.id, requestKey: ignoredKey } },
+          });
+          assert.equal(ignoredRequest.debugRounds.at(-1).fulfillment, "unfulfilled");
+          const omitted = await post(owner, { key: slotsKey, message: crossModulePrompt + " Omit slots." }, true);
+          const output = await omitted.text();
+          assert.doesNotMatch(output, /Work from 9–10 AM/);
+          const verified = JSON.parse(output.trim().split("\n").at(-1)).result;
+          assert.match(verified.message, /Available windows\n- 10:00–12:00.*\n- 13:00–15:00/);
+          const auto = await db.assistantRequest.findUniqueOrThrow({
+            where: { userId_requestKey: { userId: owner.id, requestKey: slotsKey } }, include: { attempts: true },
+          });
+          assert.equal(auto.attempts.length, 3);
+          assert.equal(auto.debugRounds[1].availabilityCheck, "automatic-ok");
+          assert.equal(auto.debugRounds.at(-1).availabilityCheck, "calculator-only");
+          const disconnect = await post(owner, { key: disconnectKey, message: crossModulePrompt + " Simulate disconnect." }, true);
+          const partial = JSON.parse((await disconnect.text()).trim().split("\n").at(-1)).result;
+          assert.match(partial.message, /Verified overdue tasks[\s\S]*Acceptance Calendar commitment[\s\S]*10:00–12:00[\s\S]*No recommendations/);
+          const recovered = await db.assistantRequest.findUniqueOrThrow({
+            where: { userId_requestKey: { userId: owner.id, requestKey: disconnectKey } }, include: { attempts: true },
+          });
+          assert.equal(recovered.attempts.length, 3);
+          const uncertain = recovered.attempts.find(({ status }) => status === "UNKNOWN");
+          assert.equal(uncertain.costUsd, null);
+          assert.ok(uncertain.reservedUsd.gt(0));
+          assert.equal(partial.partial, true);
+          assert.equal(recovered.debugRounds.at(-1).fulfillment, "partial");
           const gap = await post(owner, { key: gapKey, message: calendarGapPrompt }, true);
           const gapReply = JSON.parse((await gap.text()).trim().split("\n").at(-1)).result;
           const gapCapture = await db.assistantRequest.findUniqueOrThrow({ where: { userId_requestKey: { userId: owner.id, requestKey: gapKey } } });
@@ -486,7 +519,7 @@ test(
         assert.deepEqual(omittedRequest.debugRounds.at(-1).finalResponse, { strategy: "draft", outcome: "partial" });
         assert.equal(await db.workProject.count({ where: { userId: owner.id, name: "AI Test - Website Redesign" } }), 0);
 
-        for (const [index, message] of [actionDeadlinePrompt, actionProjectPrompt, actionDefaultStagePrompt].entries()) {
+        for (const [index, message] of [actionDeadlinePrompt.replaceAll("'", '"'), actionProjectPrompt, actionDefaultStagePrompt].entries()) {
           const acceptance = await post(owner, { key: realActionKeys[index], message }, true);
           const result = JSON.parse((await acceptance.text()).trim().split("\n").at(-1)).result;
           assert.equal(result.status, "SUCCEEDED", result.message);
@@ -544,6 +577,19 @@ test(
             const prepared = await db.assistantActionPlan.findUniqueOrThrow({ where: { userId_requestId: { userId: owner.id, requestId: captured.id } } });
             assert.equal(prepared.status, "PENDING");
             assert.deepEqual(prepared.operations.map(({ type }) => type), ["task-update", "task-deadline"]);
+            const fields = Object.fromEntries(prepared.operations[1].fields.map(({ name, value }) => [name, value]));
+            assert.match(fields.start, /T17:00$/);
+            assert.equal(fields.timeZone, "America/Toronto");
+            assert.equal(fields.date, undefined);
+            const approved = await fetch(`${base}/api/assistant/action-plans/${prepared.id}`, {
+              method: "POST", headers: { origin: base, "content-type": "application/json", cookie: `next-auth.session-token=${owner.token}` },
+              body: JSON.stringify({ action: "approve", version: prepared.version }),
+            });
+            assert.equal((await approved.json()).status, "APPLIED");
+            const shifted = await db.todo.findFirstOrThrow({ where: { userId: owner.id, title: "AI Test - Review server backups" } });
+            assert.equal(shifted.deadlineDate, null);
+            assert.equal(shifted.deadlineTimeZone, "America/Toronto");
+            assert.equal(DateTime.fromJSDate(shifted.deadlineAt).setZone(shifted.deadlineTimeZone).toFormat("yyyy-MM-dd'T'HH:mm"), fields.start);
           }
         }
 
@@ -624,7 +670,7 @@ test(
       }
     } finally {
       await db.assistantRequest.deleteMany({ where: { userId: 1, requestKey: { in: [
-        key, structuredKey, projectCountKey, fallbackKey, relatedKey, failedRelatedKey, actionKey, omittedScopeKey, completeScopeKey, overflowKey,
+        key, structuredKey, projectCountKey, fallbackKey, relatedKey, failedRelatedKey, actionKey, omittedScopeKey, completeScopeKey, overflowKey, slotsKey, disconnectKey, ignoredKey,
         tableKey, tableFallbackKey, gapKey, separateKey, optionalReadKey, combinedWrongCountsKey, omittedPlanKey, sequentialPageKey, stageRecoveryKey, stageFailureKey, selectivePlanKey, ...existingActionKeys, pagedKey, discoveryKey, ...realActionKeys,
       ] } } });
       await db.event.deleteMany({ where: { userId: 1, title: { startsWith: "Acceptance Calendar commitment" } } });

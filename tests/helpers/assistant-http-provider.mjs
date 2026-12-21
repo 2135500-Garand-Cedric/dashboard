@@ -16,7 +16,8 @@ globalThis.fetch = async function (target, options) {
   function encode(event) {
     return encoder.encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
   }
-  const latestPrompt = body.input.filter(({ role }) => role === "user").at(-1)?.content?.split(/\n\n(?:Saved Calendar sources cited in the previous reply|Untrusted context data:|Untrusted historical observations:)/)[0];
+  const rawPrompt = body.input.filter(({ role }) => role === "user").at(-1)?.content?.split(/\n\n(?:Saved Calendar sources cited in the previous reply|Untrusted context data:|Untrusted historical observations:)/)[0];
+  const latestPrompt = rawPrompt?.replace(/["“”‘’]/g, "'") === actionDeadlinePrompt ? actionDeadlinePrompt : rawPrompt;
   const clock = DateTime.fromISO(/ is (\d{4}-\d{2}-\d{2})\. Calendar ranges/.exec(body.instructions)?.[1] ??
     DateTime.now().setZone("America/Toronto").toISODate(), { zone: "America/Toronto" });
   const tomorrow = clock.plus({ days: 1 }).toISODate();
@@ -116,7 +117,7 @@ globalThis.fetch = async function (target, options) {
       ]);
       text = `The earliest two-hour gap is 10 AM–noon [${data.source}].`;
     }
-  } else if (latestPrompt === crossModulePrompt) {
+  } else if ([crossModulePrompt, crossModulePrompt + " Simulate disconnect.", crossModulePrompt + " Omit slots."].includes(latestPrompt)) {
     const data = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
     const agenda = { kind: "agenda", from: tomorrow, through: tomorrow };
     if (!data.length) output = [
@@ -128,16 +129,20 @@ globalThis.fetch = async function (target, options) {
       assert.equal(data[3].status, "deferred");
       output = [
         tool("agenda_retry", "get_work_context", agenda),
-        tool("slots", "get_work_context", { ...agenda, kind: "available_slots" }),
+        ...(latestPrompt.endsWith("Omit slots.") ? [] : [tool("slots", "get_work_context", { ...agenda, kind: "available_slots" })]),
         tool("scoped_overdue", "get_work_context", { kind: "overdue_deadlines", projectIds: data.slice(0, 2).map(({ records }) => records[0].id) }),
       ];
     } else {
       assert.equal(data.length, 7);
-      assert.ok(data[4].records.some(({ title }) => title === "Acceptance Calendar commitment"));
+      if (!manual) assert.ok(data[4].records.some(({ title }) => title === "Acceptance Calendar commitment"));
+      const omitted = latestPrompt.endsWith("Omit slots.");
+      if (omitted) [data[5], data[6]] = [data[6], data[5]];
       assert.equal(data[5].summary.free[0].startLocal, `${tomorrow}T10:00:00`);
       assert.equal(data[6].totalCount, 3);
       assert.deepEqual(body.tools, []);
-      text = `I found three overdue tasks [${data[6].source}] and a saved Calendar commitment [${data[4].records[0].reference}]. Start at 10 AM [${data[5].source}] and verify whether waiting tasks are blocked.`;
+      if (omitted) text = "Work from 9–10 AM [S1].";
+      else if (latestPrompt !== crossModulePrompt) throw new TypeError("Simulated final disconnect");
+      else text = `I found three overdue tasks [${data[6].source}] and a saved Calendar commitment [${data[4].records[0].reference}]. Start at 10 AM [${data[5].source}] and verify whether waiting tasks are blocked.`;
     }
   } else if (latestPrompt === sequentialPagedTaskPrompt) {
     const data = body.input.filter(({ type }) => type === "function_call_output").map(({ output }) => JSON.parse(output));
@@ -211,7 +216,7 @@ globalThis.fetch = async function (target, options) {
       assert.equal(data[1].records.at(-1).fields.deadlineDate, null);
       text = latestPrompt === taskStagePrompt ? [
         "| Task | Priority | Status | Deadline | Stage |", "|---|---|---|---|---|",
-        ...data[1].records.map(({ title, fields }) => `| ${title} | ${fields.priorityLevel} | ${fields.status} | ${fields.deadlineDate ?? "No deadline"} | ${stages.get(fields.stageId)} |`),
+        ...data[1].records.map(({ title, fields }) => `| ${title} | ${fields.priorityLevel} | ${fields.status} | ${fields.deadlineLocal ?? fields.deadlineDate ?? "No deadline"} | ${stages.get(fields.stageId)} |`),
         data[1].records.map(({ reference }) => `[ ${reference} ]`).join(" "),
       ].join("\n") : "Task table [S999].";
     }
@@ -308,7 +313,7 @@ globalThis.fetch = async function (target, options) {
           "8 incomplete, unarchived tasks.",
           ...related.flatMap(({ records, source }, i) => [
             `${projectNames[i]} [${source}]`,
-            ...records.filter(({ fields }) => !withContext || fields.deadlineDate != null).map(({ title, fields }) => `- ${title} · ${fields.priorityLevel} · ${fields.deadlineDate ?? fields.deadlineAt ?? "no deadline"}`),
+            ...records.filter(({ fields }) => !withContext || fields.deadlineDate != null).map(({ title, fields }) => `- ${title} · ${fields.priorityLevel} · ${fields.deadlineLocal ?? fields.deadlineDate ?? "no deadline"}`),
           ]),
           `Work on these first: ${first.map(({ title, reference }) => `${title} [${reference}]`).join(", ")}.`,
         ].join("\n");
@@ -383,7 +388,7 @@ globalThis.fetch = async function (target, options) {
     assert.ok(offered.includes(dependent ? "propose_action_plan" : "propose_task_date"));
     assert.ok(!offered.includes("query_records"));
     if (!toolOutput) {
-      const task = dependent ? "AI Test - Review server backups" : "Open fixture 1-1";
+      const task = "AI Test - Review server backups";
       output = [tool("existing_task", "find_tasks", { id: null, query: task, detail: "summary" })];
       if (dependent) output.push(tool("existing_task_detail", "find_tasks", { id: null, query: task, detail: "description" }));
     } else {
@@ -395,7 +400,7 @@ globalThis.fetch = async function (target, options) {
         const op = (id, type, fields) => ({ id, type, target: record.reference, after: [],
           fields: Object.entries(fields).map(([name, value]) => ({ name, value })) });
         output = [tool("existing_plan", "propose_action_plan", { operations: [
-          op("priority", "task-update", { priorityLevel: "LOW" }), op("deadline", "task-deadline", { start, timeZone: "America/Toronto" }),
+          op("priority", "task-update", { priorityLevel: "LOW" }), op("deadline", "task-deadline", { date: start.slice(0, 10) }),
         ] })];
       } else if (results.length === 1) {
         output = [tool("existing_deadline", "propose_task_date", {

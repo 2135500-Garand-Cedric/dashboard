@@ -6,12 +6,38 @@ import type { AssistantSourceLink } from "./contracts";
 import { maxParallelToolCalls } from "@/lib/ai/provider";
 
 const courtesy = /^(?:(?:please|(?:can|could|would) you)\s+)*/i;
-const actionWords = /\b(?:create|add|update|edit|rewrite|move|delete|archive|complete|attach|upload|schedule|remove|set|draft|publish|mark|cancel|approve|assign|reschedule|rename|link|prepare|propose|send|change|save|reopen|restore|duplicate|unlink|append|overwrite)\b/i;
+const actionWords = /\b(?:create|add|update|edit|rewrite|move|delete|archive|complete|attach|upload|schedule|remove|set|draft|publish|mark|cancel|approve|assign|reschedule|postpone|delay|extend|push back|rename|link|prepare|propose|send|change|save|reopen|restore|duplicate|unlink|append|overwrite)\b/i;
 
 export function hasActionIntent(message: string) {
   return actionWords.test(message) || /\bcapture (?:exactly|exactement)\b/i.test(message) ||
     /^(?:record|log|capture|make|correct)\s+(?!sure\b)/i.test(message.trim().replace(courtesy, "")) ||
     /\band\s+(?:record|log|capture|make|correct)\s+(?:an?|the|this|my|new)\b/i.test(message);
+}
+
+export function withoutQuotedContent(message: string) {
+  return message.replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|(?<!\w)'[^'\n]*'/g, " ");
+}
+
+export function focusedNotepad(message: string, context?: string) {
+  const request = withoutQuotedContent(message).trim().replace(courtesy, "");
+  if (/\b(?:tasks?|projects?|calendar|events?|finance|japanese|knowledge|articles?)\b/i.test(request)) return;
+  if (!/\b(?:notepad|notes?|bloc-notes)\b/i.test(request) && context !== "notepad") return;
+  if (!/\b(?:notepad|notes?|bloc-notes)\b/i.test(request) && !/\b(?:it|this|that)\b/i.test(request)) return;
+  if (/^(?:create|add|write|save|draft|make|capture|append|edit|replace|rewrite|update)\b/i.test(request) ||
+      /^dans le bloc-notes,\s*capture\b/i.test(request)) return "write";
+  if (/^(?:find|search|show|read|list|summarize|compare|look up|retrieve)\b/i.test(request)) return "read";
+}
+
+export function unsupportedBulkDeletion(message: string) {
+  return /^(?:delete|remove|erase|purge)\s+(?:(?:all|every|each)\b[^.!?]{0,90}\btasks?\b|(?:the )?tasks?\s+(?:in|from)\b)/i
+    .test(message.trim().replace(courtesy, ""));
+}
+
+export function requestsMutation(message: string) {
+  const request = message.trim().replace(courtesy, "")
+    .replace(/^i (?:want|need|would like) you to /i, "");
+  return /^(?:create|add|update|edit|make (?!sure)|move|change|set|rename|assign|reschedule|postpone|delay|extend|push back|schedule|mark|archive|delete|remove|link|unlink|append|record|log|reopen|restore|save|complete)\b/i.test(request) &&
+    /\b(?:tasks?|todos?|projects?|stages?|deadlines?|events?|meetings?|sessions?|notes?|articles?|records?|expenses?|transactions?|vocabulary|priority|status|this|that|its?)\b/i.test(request);
 }
 
 export function isClearReadOnlyLookup(message: string) {
@@ -35,7 +61,7 @@ export function readOnlyTaskCountIntent(message: string) {
 
 const retrievalInstructions = [
   "For exact counts or grouped statistics use query_records aggregate. One grouped query supplies the scoped totalCount and breakdown. For an exhaustive list, follow nextPage at the returned pageSize. Prefer a null limit. Follow the requested archive scope.",
-  "Reuse verified deadlines and project counts. Fresh lookup facts supersede older replies. Put cited advice under Recommendations. Schedule non-overlapping blocks. Keep dates, instants and page totals distinct. Verify dependencies before calling a WAITING task actionable, or qualify the recommendation. Use get_work_context with resolved projectIds for scoped deadlines and its available_slots calculation for free windows. Present startLocal/endLocal in the supplied timeZone; start/end are absolute instants. An empty prerequisites list does not make a WAITING task actionable.",
+  "Reuse verified deadlines and project counts. Fresh lookup facts supersede older replies. Put cited advice under Recommendations. Schedule non-overlapping blocks. Keep dates, instants and page totals distinct. Verify dependencies before calling a WAITING task actionable, or qualify the recommendation. Use get_work_context with resolved projectIds for scoped deadlines and its available_slots calculation for free windows. Use deadlineLocal for timed deadlines even when deadlineDate is null. Present startLocal/endLocal in the supplied timeZone; start/end are absolute instants. An empty prerequisites list does not make a WAITING task actionable.",
   "For dated Calendar requests, search all layers unless a kind is specified. Combine dates and title keywords when both are given. Put a named course or activity in activityType and title words in query. Ask when matches are ambiguous or partial.",
 ];
 

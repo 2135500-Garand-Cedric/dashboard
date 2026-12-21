@@ -55,7 +55,7 @@ function view(row: Row, modules?: readonly AssistantReadSource[]): ActionPlanVie
   };
 }
 
-export async function prepareActionPlan(authority: PlanAuthority, value: unknown, refs: AssistantSourceLink[]) {
+export async function prepareActionPlan(authority: PlanAuthority, value: unknown, refs: AssistantSourceLink[], postponeDays?: number) {
   const operations = parsePlan(value);
   try {
     return await prisma.$transaction(async (db) => {
@@ -65,7 +65,7 @@ export async function prepareActionPlan(authority: PlanAuthority, value: unknown
       if (policy.paused || stamp !== authority.accessStamp || policy.gateVersion !== authority.gateVersion)
         throw new AccessError("Assistant access changed.", 409);
       const saved = refs.filter(({ readOnly }) => !readOnly);
-      const checked = await checkPlan(db, authority, operations, saved);
+      const checked = await checkPlan(db, authority, operations, saved, postponeDays);
       const sources: SavedSources = { modules: [...authority.sources], refs: saved };
       return { operations: checked, sources };
     });

@@ -77,8 +77,22 @@ test("verified lists replace incorrect project counts and retain grounded recomm
   assert.equal(composeTaskList(evidence, { ...model, text: model.text + " [S2]", sources: [source, { reference: "S2" }] }, true), undefined);
 });
 
+test("D9 date-range coverage requires contiguous dates and every page", () => {
+  const { coversCalendarRange, requestedCalendarRange } = load("src/lib/assistant/read-tools.ts");
+  const range = requestedCalendarRange("Summarize Finance, Japanese and Calendar commitments for January 2026.");
+  assert.deepEqual(range, { from: "2026-01-01", through: "2026-01-31" });
+  const first = { from: range.from, through: "2026-01-14", page: 1, total: 2, hasMore: true, keys: ["event-a"] };
+  const next = { ...first, page: 2, hasMore: false, keys: ["event-b"] };
+  const middle = { from: "2026-01-15", through: "2026-01-28", page: 1, total: 0, hasMore: false, keys: [] };
+  const end = { ...middle, from: "2026-01-29", through: range.through };
+  assert.equal(coversCalendarRange(range, [first, next, middle]), false);
+  assert.equal(coversCalendarRange(range, [first, middle, end]), false);
+  assert.equal(coversCalendarRange(range, [first, { ...next, keys: first.keys }, middle, end]), false);
+  assert.equal(coversCalendarRange(range, [first, next, middle, end]), true);
+});
+
 test("workload proof keeps task and Calendar obligations separate and excludes unrelated or unauthorized evidence", () => {
-  const { verifyWorkload, workloadIntent } = load("src/lib/assistant/workload-evidence.ts");
+  const { verifyWorkload, workloadFallback, workloadIntent } = load("src/lib/assistant/workload-evidence.ts");
   const intent = workloadIntent("Analyze overdue tasks in North and South, check the calendar tomorrow, and recommend when to work.");
   const now = new Date("2026-12-10T17:00Z");
   const links = [
@@ -108,6 +122,11 @@ test("workload proof keeps task and Calendar obligations separate and excludes u
   assert.deepEqual(verify(deadlines([10]), deadlines([11]), agenda, availability), []);
   assert.deepEqual(verify(complete, calendar("agenda", "S999"), availability), ["Calendar agenda"]);
   assert.deepEqual(verify(complete, agenda, calendar("calendar_availability", "S5", "2026-12-12")), ["Calendar availability"]);
+  const partial = workloadFallback(intent, [...lookups, complete, agenda], links, now, zone, true);
+  assert.equal(partial.partial, true);
+  assert.match(partial.text, /Verified overdue tasks/);
+  assert.match(partial.text, /could not verify a work period/);
+  assert.doesNotMatch(partial.text, /Available windows/);
 });
 
 test("grouped field contract advertises literal keys and normalizes only known required annotations", () => {
@@ -145,4 +164,55 @@ test("neutral chat keeps actions out of the initial catalog while authorized act
     ...options, message: "Dans le bloc-notes, capture exactement « Relancer le fournisseur jeudi ».",
   });
   assert.ok(note.tools().some(({ name }) => name === "propose_notepad_note"));
+});
+
+test("A3 accepts cited alternate rankings but rejects an ungrounded item or cross-scope citation", () => {
+  const items = ["Draft an agenda", "Confirm expenses", "Build a checklist"].map((title, i) =>
+    ({ title, reference: "S" + (i + 1), waiting: i === 1 }));
+  const evidence = { complete: true, items, factText: "Verified 8 matching tasks.", projects: [{ title: "Alpha" }],
+    reply: { sources: items } };
+  const text = [
+    "Alpha has 99 incomplete tasks.", "### My top three picks for today",
+    "1. Draft an agenda first [S1].",
+    "2. Confirm expenses is WAITING. Resolve the blocker before starting [S2].",
+    "3. Build a checklist [S3].",
+  ].join("\n");
+  const debug = {};
+  const answer = composeTaskList(evidence, { text, sources: items }, true, debug);
+  assert.equal(debug.recommendationCheck, "grounded-ranking");
+  assert.match(answer.text, /Verified 8 matching tasks/);
+  assert.doesNotMatch(answer.text, /99/);
+  assert.equal(answer.text.match(/WAITING/g).length, 1);
+  assert.match(answer.text, /3\. Build a checklist/);
+  assert.equal(composeTaskList(evidence, { text: text.replace("[S3]", ""), sources: items }, true, debug), undefined);
+  assert.equal(debug.recommendationCheck, "ungrounded-entry");
+  assert.equal(composeTaskList(evidence, { text: text + " [S9]", sources: [...items, { reference: "S9" }] }, true, debug), undefined);
+  assert.equal(debug.recommendationCheck, "out-of-scope");
+});
+
+test("A13 shifts calendar days at the original wall time across DST and preserves date-only deadlines", () => {
+  const { postponementDays, shiftedDeadline } = load("src/lib/assistant/temporal.ts");
+  const days = postponementDays("Change the priority to low and postpone its deadline by three days.");
+  assert.equal(days, 3);
+  assert.equal(postponementDays('Postpone the deadline of my task "Confirm expenses" by three days.'), 3);
+  const shift = (instant) => shiftedDeadline({ deadlineAt: new Date(instant), deadlineTimeZone: zone }, days, "UTC");
+  assert.deepEqual(shift("2026-12-21T22:00Z"), { start: "2026-12-24T17:00", timeZone: zone });
+  assert.deepEqual(shift("2026-03-06T22:00Z"), { start: "2026-03-09T17:00", timeZone: zone });
+  assert.deepEqual(shiftedDeadline({ deadlineDate: "2026-12-30" }, days, zone), { date: "2027-01-02" });
+  assert.throws(() => shiftedDeadline({}, days, zone), /no current deadline/);
+  assert.equal(postponementDays("Postpone its deadline by 3 days at 4 PM."), undefined);
+  assert.equal(postponementDays("Create a task with a deadline in three days."), undefined);
+});
+
+test("A8 description input stays in the dependent-action catalog and A17 is explicitly unsupported", () => {
+  const opts = { message: 'Create a high-priority task called "Backups" with a deadline tomorrow at 5 PM. Add a description explaining the backups.',
+    readOnly: false, drafting: false, filesRequested: false, scopedTasks: false, workspaceSearch: true };
+  const catalog = liveCapabilities(actor, authority, sources, authority, opts);
+  assert.equal(catalog.reason, "dependent-action");
+  assert.ok(catalog.tools().some(({ name }) => name === "propose_action_plan"));
+  assert.ok(catalog.tools().length <= 5);
+  const { unsupportedBulkDeletion } = load("src/lib/assistant/live-prompt.ts");
+  assert.ok(unsupportedBulkDeletion("Please delete every task in AI Test Alpha."));
+  assert.equal(unsupportedBulkDeletion("Explain how to delete all tasks."), false);
+  assert.equal(unsupportedBulkDeletion("Create a task called delete all tasks."), false);
 });

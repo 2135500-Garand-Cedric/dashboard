@@ -30,7 +30,7 @@ export type KnowledgeSourceView = {
 };
 
 export type AssistantDebugRound = {
-  workspaceSearch?: { mode: string; keywordCandidates: number; semanticCandidates: number; elapsedMs: number; excerpts: number };
+  workspaceSearch?: { mode: string; keywordCandidates: number; semanticCandidates: number; elapsedMs: number; excerpts: number; sourceTypes?: string[] };
   conversationContext?: { turns: number; records: number; observations: number; supportingTokens: number; pageModule?: string };
   catalog?: { tools: string[]; reason: string; authorizedFamilies?: string[]; added?: string[]; removed?: string[] };
   timing?: { providerMs: number; remainingMs: number; firstTextMs?: number };
@@ -43,6 +43,9 @@ export type AssistantDebugRound = {
   fulfillment?: "verified-scope" | "partial" | "unfulfilled" | "awaiting-approval" | "scope-not-inferred";
   workloadCoverage?: { missing: string[] };
   countCoverage?: "single-snapshot" | "separate-snapshots" | "partial" | "unverified";
+  recommendationCheck?: string;
+  availabilityCheck?: string;
+  calendarCoverage?: { from: string; through: string; pages: number; complete: boolean };
   listCoverage?: { missing: string[]; observed: number; missingFields?: string[]; modelOmittedItems?: boolean };
   admission?: InputAdmission;
   modelValidation?: ReplyValidation;
@@ -64,6 +67,7 @@ export type AssistantDebugRound = {
   request?: string;
   response?: string;
   responseTruncated?: boolean;
+  providerMode?: "mock" | "OpenAI" | "disabled";
   providerRequestId?: string;
   estimatedInputTokens?: number;
   observedInputTokens?: number;
